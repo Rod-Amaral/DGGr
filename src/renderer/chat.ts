@@ -211,12 +211,14 @@ export class Chat implements RenderContext {
       } catch {
         /* keep previous */
       }
-      if (this.emotes.all.length === 0 || previousKey !== this.config.cacheKey) {
+      // Also retries assets that failed to load last time (the CDN is sometimes slow).
+      if (this.emotes.all.length === 0 || this.flairs.list.length === 0 || previousKey !== this.config.cacheKey) {
         await this.loadEmotesAndFlairs();
       }
       return this.config.wsUrl;
     };
     this.bridge.auth.onChanged(() => this.reconnect());
+    this.bridge.onNotificationClick(({ kind, nick }) => this.onNotificationClick(kind, nick));
     this.bridge.onMenuCommand((command) => {
       if (command === 'reconnect') this.reconnect();
       else if (command === 'open-settings') this.menus.toggle('settings');
@@ -243,10 +245,17 @@ export class Chat implements RenderContext {
     const flairBase = `${this.config.cdn}/flairs`;
     const key = encodeURIComponent(this.config.cacheKey);
     this.loadCss(`${flairBase}/flairs.css?_=${key}`, 'flairs');
-    try {
-      this.flairs.set(parseFlairs(await this.api.getJson(`${flairBase}/flairs.json?_=${key}`, false)));
-    } catch {
-      /* keep the previous flairs */
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const flairs = parseFlairs(await this.api.getJson(`${flairBase}/flairs.json?_=${key}`, false));
+        if (flairs.length > 0) {
+          this.flairs.set(flairs);
+          for (const w of this.windows.values()) this.updateFlairColors(w);
+          break;
+        }
+      } catch {
+        /* retry, then keep the previous flairs */
+      }
     }
     this.menus.get('emotes')?.invalidate();
     this.menus.get('users')?.redraw();
@@ -528,14 +537,11 @@ export class Chat implements RenderContext {
 
     this.input.trackMention(message);
 
-    if (
-      !this.backlogLoading &&
-      message.highlighted &&
-      this.bool('notificationhighlight') &&
-      this.isAway() &&
-      !message.ignored
-    ) {
-      this.notify(`${message.user!.displayName} said ...`, message.message, message.timestamp.valueOf());
+    // Desktop notification for mentions/highlights while you're not looking at
+    // the app (minimised, in the tray, or another window in front). Whether
+    // it's shown is the app preference "Notify when mentioned" (main process).
+    if (!this.backlogLoading && message.highlighted && !message.ignored && message.user && this.isAway()) {
+      this.notify('mention', `${message.user.displayName} mentioned you`, message.message);
     }
     win.update();
   }
@@ -579,6 +585,16 @@ export class Chat implements RenderContext {
     this.mainWindow.update();
   }
 
+  /** Flairs arrived after messages were drawn: give their names the colour flair class. */
+  private updateFlairColors(win: ChatWindow): void {
+    for (const m of win.messages) {
+      const el = m.el?.querySelector(':scope > .user');
+      if (!m.user || !el) continue;
+      const color = this.flairs.colorFlair(m.user);
+      if (color && !el.classList.contains(color.name)) el.classList.add(color.name);
+    }
+  }
+
   /** Re-applies settings-driven state to every message of a window. */
   updateMessages(win: ChatWindow): void {
     win.messages.forEach((message, i) => {
@@ -617,19 +633,23 @@ export class Chat implements RenderContext {
     return document.hidden || !document.hasFocus();
   }
 
-  notify(title: string, body: string, timestamp: number): void {
+  /** Desktop notification, shown by the main process (it applies the app prefs). */
+  notify(kind: 'mention' | 'whisper', title: string, body: string, nick?: string): void {
     this.bridge.attention();
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    try {
-      const n = new Notification(title, { body, tag: `dgg${timestamp}`, icon: 'assets/icon.png', silent: false });
-      n.onclick = () => {
-        this.bridge.focusWindow();
-        n.close();
-      };
-      if (this.bool('notificationtimeout')) setTimeout(() => n.close(), 8000);
-    } catch {
-      /* notifications unavailable */
+    const text = body.substring(0, 4).toLowerCase() === '/me ' ? body.substring(4) : body;
+    this.bridge.notify({ kind, title, body: text, nick });
+  }
+
+  /** Clicking a notification: show what it was about. */
+  private onNotificationClick(kind: 'mention' | 'whisper', nick?: string): void {
+    closeMenus(this);
+    if (kind === 'whisper' && nick) {
+      this.openConversation(nick);
+      return;
     }
+    this.windowToFront(MAIN);
+    this.mainWindow.scrollBottom();
+    this.input.focus();
   }
 
   // -------------------------------------------------------------------------
@@ -1150,9 +1170,7 @@ export class Chat implements RenderContext {
       m.target = this.user.username;
       this.addMessage(m);
     }
-    if (this.bool('notificationwhisper') && this.isAway()) {
-      this.notify(`${data.nick} whispered ...`, data.data, data.timestamp);
-    }
+    if (this.isAway()) this.notify('whisper', `${data.nick} whispered`, data.data, data.nick);
     const win = this.getWindow(n);
     if (win) {
       const m = new UserMessage(data.data, user, data.timestamp);

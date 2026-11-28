@@ -16,14 +16,13 @@ Parity with the web chat:
 - **Settings:** synced with your destiny.gg profile.
 - **Input and notifications:** autocomplete, input history, notifications.
 
-Desktop extras: always on top, zoom, remembered window, spellcheck, right-click copy/paste, taskbar flash/badge.
+Desktop extras: **runs in the background in the system tray** (closing the window keeps you connected), **desktop notifications when you're mentioned or whispered** (click to jump back in), optional start at login, always on top, zoom, remembered window, spellcheck, right-click copy/paste.
 
 ## Install
 
 Download the build for your OS: Windows installer or portable, Linux AppImage/deb/tar.gz, or macOS dmg (built in CI). Or build it yourself (below).
 
 - Builds are unsigned. Windows SmartScreen: **More info › Run anyway**. macOS: right-click › **Open** (`xattr -cr "/Applications/DGG Chat.app"` if it says "damaged").
-- Windows notifications need the installer version.
 
 ## Logging in
 

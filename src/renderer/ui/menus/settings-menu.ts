@@ -1,4 +1,5 @@
 import type { Chat } from '../../chat';
+import type { AppPrefKey, AppPrefs } from '../../../shared/ipc';
 import type { SettingValue } from '../../core/settings';
 import { h } from '../dom';
 import { Menu } from './base';
@@ -57,14 +58,6 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
     ],
   },
   {
-    title: 'Notifications',
-    fields: [
-      { kind: 'check', key: 'notificationhighlight', label: 'Notify when highlighted' },
-      { kind: 'check', key: 'notificationwhisper', label: 'Notify on whispers' },
-      { kind: 'check', key: 'notificationtimeout', label: 'Close notifications after a few seconds' },
-    ],
-  },
-  {
     title: 'Whispers',
     fields: [{ kind: 'check', key: 'showhispersinchat', label: 'Show whispers in chat' }],
   },
@@ -92,6 +85,8 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
 export class SettingsMenu extends Menu {
   private inputs = new Map<string, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>();
   private account: HTMLElement;
+  private prefInputs = new Map<AppPrefKey, HTMLInputElement>();
+  private prefNote!: HTMLElement;
 
   constructor(chat: Chat, button: HTMLElement) {
     super(chat, 'settings', 'Settings', { button, className: 'settings-menu' });
@@ -100,8 +95,50 @@ export class SettingsMenu extends Menu {
       for (const field of section.fields) box.append(this.field(field));
       this.body.append(box);
     }
+    this.body.append(this.buildAppSection());
     this.account = h('div', { class: 'settings-account' });
     this.body.append(h('section', { class: 'settings-section' }, h('h4', null, 'Account & app'), this.account));
+    chat.bridge.prefs.onChanged((prefs) => this.applyPrefs(prefs));
+  }
+
+  /** App-only options, kept by the main process (not synced to destiny.gg). */
+  private buildAppSection(): HTMLElement {
+    const box = h('section', { class: 'settings-section' }, h('h4', null, 'Notifications & background'));
+    const fields: [AppPrefKey, string, string][] = [
+      [
+        'notifyMentions',
+        'Notify when mentioned',
+        'Desktop notification when someone mentions you (or a highlight matches) while the app is in the background',
+      ],
+      ['notifyWhispers', 'Notify on whispers', 'Desktop notification for whispers while the app is in the background'],
+      [
+        'closeToTray',
+        'Keep running in the tray when closed',
+        'Closing the window keeps the chat connected in the system tray',
+      ],
+      ['startAtLogin', 'Start when I log in to my computer', 'Starts quietly in the tray'],
+    ];
+    for (const [key, label, title] of fields) {
+      const input = h('input', { type: 'checkbox', name: `app-${key}` });
+      input.addEventListener('change', () => this.chat.bridge.prefs.set(key, input.checked));
+      this.prefInputs.set(key, input);
+      box.append(h('label', { class: 'setting check', title }, input, h('span', null, label)));
+    }
+    this.prefNote = h(
+      'p',
+      { class: 'muted small', hidden: true },
+      'Start at login is only available in the installed app.',
+    );
+    box.append(this.prefNote);
+    return box;
+  }
+
+  private applyPrefs(prefs: AppPrefs | null): void {
+    if (!prefs) return;
+    for (const [key, input] of this.prefInputs) input.checked = prefs[key] === true;
+    const login = this.prefInputs.get('startAtLogin');
+    if (login) login.disabled = !prefs.canStartAtLogin;
+    this.prefNote.hidden = prefs.canStartAtLogin;
   }
 
   private field(field: Field): HTMLElement {
@@ -111,9 +148,6 @@ export class SettingsMenu extends Menu {
         const value = field.inverted ? !input.checked : input.checked;
         this.chat.set(field.key, value);
         if (field.key === 'focusmentioned') this.chat.focus.rebuild();
-        if ((field.key === 'notificationwhisper' || field.key === 'notificationhighlight') && value) {
-          void Notification.requestPermission?.();
-        }
       });
       this.inputs.set(field.key, input);
       return h(
@@ -165,6 +199,7 @@ export class SettingsMenu extends Menu {
   }
 
   protected override onShow(): void {
+    void this.chat.bridge.prefs.get().then((prefs) => this.applyPrefs(prefs));
     this.refresh();
   }
 

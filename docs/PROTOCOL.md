@@ -94,6 +94,7 @@ Message hash (spotlight key, dedup): `md5("" + timestampMs + (userId ?? "") + te
 - **Combos:** a `MSG` whose text (minus any `/command`) is an emote the author can use, and equals the previous line's text, turns the previous line into (or extends) a combo. Any other new line completes the combo. `data-combo-group` is `x2/x5/x10/x20/x30/x50`.
 - **Own messages:** shown immediately, then matched against the server echo by nick + text (`unresolved`). Sending an emote-only line skips the local echo, so combos work.
 - **Rejected messages:** after `ERR` with one of `MESSAGE_REJECTED_ERRORS`, the newest pending own message is the rejected one. This app marks it as failed.
+- **Notifications (deviation):** the website shows browser notifications based on the synced settings `notificationhighlight`/`notificationwhisper`. This app instead uses its own app-only preferences (on by default) and native notifications, and leaves those synced values untouched.
 - **Votes:** while a poll runs, a message that is just a number in `1..options` is sent as `CASTVOTE`.
 
 ## HTTP endpoints

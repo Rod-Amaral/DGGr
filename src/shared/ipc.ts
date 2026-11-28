@@ -25,6 +25,11 @@ export const IPC = {
   menuCommand: 'dgg:menu-command',
   cookieSubmit: 'dgg:cookie-login',
   cookieCancel: 'dgg:cookie-cancel',
+  notify: 'dgg:notify',
+  notificationClick: 'dgg:notification-click',
+  prefsGet: 'dgg:prefs-get',
+  prefsSet: 'dgg:prefs-set',
+  prefsChanged: 'dgg:prefs-changed',
 } as const;
 
 /** Events the main process forwards from the chat websocket. */
@@ -69,6 +74,33 @@ export interface AppInfo {
   chrome: string;
 }
 
+export type NotificationKind = 'mention' | 'whisper';
+
+/** A desktop notification the chat asks the main process to show. */
+export interface DesktopNotification {
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  /** For whispers: who sent it (clicking opens that conversation). */
+  nick?: string;
+}
+
+/** App-only preferences (kept by the main process, never synced to destiny.gg). */
+export interface AppPrefs {
+  /** Closing the window keeps the app running in the tray. */
+  closeToTray: boolean;
+  /** Start (hidden, in the tray) when the user logs in to the computer. */
+  startAtLogin: boolean;
+  /** Desktop notification when someone mentions you / your highlights match. */
+  notifyMentions: boolean;
+  /** Desktop notification for whispers. */
+  notifyWhispers: boolean;
+  /** False for development builds (no stable executable to register). */
+  canStartAtLogin: boolean;
+}
+
+export type AppPrefKey = 'closeToTray' | 'startAtLogin' | 'notifyMentions' | 'notifyWhispers';
+
 /** Commands the app menu sends to the renderer. */
 export type MenuCommand = 'reload-chat' | 'reconnect' | 'focus-input' | 'open-settings' | 'toggle-compact';
 
@@ -96,4 +128,12 @@ export interface DesktopBridge {
   setUnread(count: number): void;
   appInfo(): Promise<AppInfo>;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+  /** Show a desktop notification (the main process applies the user's prefs). */
+  notify(notification: DesktopNotification): void;
+  onNotificationClick(listener: (click: { kind: NotificationKind; nick?: string }) => void): () => void;
+  prefs: {
+    get(): Promise<AppPrefs>;
+    set(key: AppPrefKey, value: boolean): void;
+    onChanged(listener: (prefs: AppPrefs) => void): () => void;
+  };
 }

@@ -4,6 +4,22 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Runs as a background app: closing the window keeps the chat connected in the system tray (tray menu: open, notification options, keep running, start at login, quit). The first close shows a one-time hint.
+- Desktop notifications for mentions/highlights and whispers whenever the app is in the background (minimised, in the tray, or behind other windows). Clicking one brings the app back; whisper notifications open that conversation. The tray icon shows a dot and a count tooltip for unseen notifications.
+- Optional start at login (Windows, macOS, Linux), starting quietly in the tray.
+- Settings › **Notifications & background**, also in the File and tray menus. These are app-only preferences, not synced to destiny.gg.
+- Portable/unpacked Windows builds create the Start-menu shortcut Windows needs before it shows notifications.
+
+### Changed
+
+- The website's browser-notification toggles (`notificationhighlight`, `notificationwhisper`, `notificationtimeout`) are no longer shown; the app's own notification preferences replace them. Their synced values are left untouched.
+
+### Fixed
+
+- Flairs are retried if `flairs.json` fails to load (the CDN can be slow), and names already on screen get their colours when the flairs arrive.
+
 ## [2.0.0] - 2026-11-28
 
 Rewrite: the app is now its own chat client instead of wrapping the website's embedded chat.

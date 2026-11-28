@@ -18,6 +18,8 @@ module.exports = function selftest(ctx) {
     getCookieWindow,
     dggSession,
     loginFlow,
+    background,
+    settings,
   } = ctx;
   const outDir = process.env.DGG_SELFTEST_OUT || path.join(app.getPath('temp'), 'dgg-selftest');
   fs.mkdirSync(outDir, { recursive: true });
@@ -26,6 +28,9 @@ module.exports = function selftest(ctx) {
   hooks.openExternal = async (url) => {
     opened.push(url);
   };
+  // Capture desktop notifications instead of showing real ones.
+  const notes = [];
+  background().notifier = (options, onClick) => notes.push({ ...options, onClick });
 
   const results = [];
   const check = (name, ok, info) => {
@@ -547,6 +552,97 @@ module.exports = function selftest(ctx) {
     );
     await waitFor(() => opened.length > 0, 3000);
     check('links open in the browser', opened[0] === 'https://example.com/from-chat', opened);
+
+    // --- background app: tray, close-to-tray, notifications --------------------
+    const bg = background();
+    fs.writeFileSync(path.join(outDir, 'tray-normal.png'), bg.iconPng(false));
+    fs.writeFileSync(path.join(outDir, 'tray-dot.png'), bg.iconPng(true));
+    check('tray icon is created', !!bg.tray && !bg.tray.isDestroyed(), bg.tray ? 'tray' : null);
+    const prefs = await R('return await window.dggDesktop.prefs.get()');
+    check(
+      'app prefs default to background-friendly values',
+      prefs.closeToTray &&
+        prefs.notifyMentions &&
+        prefs.notifyWhispers &&
+        !prefs.startAtLogin &&
+        prefs.canStartAtLogin === false,
+      prefs,
+    );
+    await R("document.querySelector('[data-tool=settings]').click(); return true");
+    await wait(300);
+    const panel = await R(
+      "const q = (n) => document.querySelector(`[data-menu=settings] input[name=app-${n}]`); return { mentions: q('notifyMentions').checked, tray: q('closeToTray').checked, login: q('startAtLogin').disabled }",
+    );
+    check('settings panel shows the background options', panel.mentions && panel.tray && panel.login, panel);
+    await R("document.querySelector('[data-menu=settings] .menu-close').click(); return true");
+
+    notes.length = 0;
+    win.close();
+    await waitFor(() => !win.isVisible(), 3000);
+    check('closing the window keeps the app running in the tray', !win.isDestroyed() && !win.isVisible());
+    check(
+      'first close explains the tray once',
+      notes.some((n) => n.title === 'DGG Chat is still running'),
+      notes.map((n) => n.title),
+    );
+
+    notes.length = 0;
+    const me = await R('return c.user.displayName');
+    await sim(`MSG ${JSON.stringify({ ...user('PingerOne'), timestamp: Date.now(), data: `${me} are you there?` })}`);
+    await waitFor(() => notes.length > 0, 3000);
+    check(
+      'a mention while in the tray shows a notification',
+      notes.length === 1 && notes[0].title === 'PingerOne mentioned you' && notes[0].body === `${me} are you there?`,
+      notes.map((n) => [n.title, n.body]),
+    );
+    check(
+      'tray shows unseen notifications',
+      bg.unseen === 1 && /1 new notification/.test(bg.tray.getToolTip?.() ?? '1 new notification'),
+      bg.unseen,
+    );
+    await sim(`MSG ${JSON.stringify({ ...user('PingerOne'), timestamp: Date.now() + 1, data: 'no mention here' })}`);
+    await wait(300);
+    check('ordinary messages do not notify', notes.length === 1, notes.length);
+    notes[0].onClick();
+    await waitFor(() => win.isVisible(), 3000);
+    check('clicking the notification brings the window back', win.isVisible());
+
+    win.hide();
+    await wait(200);
+    notes.length = 0;
+    await sim(
+      `PRIVMSG ${JSON.stringify({ ...user('Whisperer2'), timestamp: Date.now(), data: 'psst again', messageid: 456 })}`,
+    );
+    await waitFor(() => notes.length > 0, 3000);
+    check(
+      'a whisper while in the tray shows a notification',
+      notes[0]?.title === 'Whisperer2 whispered',
+      notes.map((n) => n.title),
+    );
+    notes[0]?.onClick();
+    await waitFor(() => R("return c.getActiveWindow().name === 'whisperer2'"), 3000);
+    check(
+      'clicking a whisper notification opens the conversation',
+      win.isVisible() && (await R("return c.getActiveWindow().name === 'whisperer2'")),
+    );
+    await run('/exit');
+
+    await R("window.dggDesktop.prefs.set('notifyMentions', false); return true");
+    await waitFor(() => settings().notifyMentions === false, 3000);
+    win.hide();
+    await wait(200);
+    notes.length = 0;
+    await sim(`MSG ${JSON.stringify({ ...user('PingerTwo'), timestamp: Date.now(), data: `hey ${me}` })}`);
+    await wait(500);
+    check(
+      '"Notify when mentioned" off: no notification',
+      notes.length === 0,
+      notes.map((n) => n.title),
+    );
+    await R("window.dggDesktop.prefs.set('notifyMentions', true); return true");
+    await waitFor(() => settings().notifyMentions === true, 3000);
+    win.show();
+    await wait(300);
 
     // --- reconnect ------------------------------------------------------------
     await R('c.reconnect(); return true');

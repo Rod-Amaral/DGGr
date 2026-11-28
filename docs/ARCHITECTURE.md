@@ -31,6 +31,16 @@ DGG Chat is an Electron app with three parts. The **main process** owns the netw
 - **Navigation:** the chat window never navigates, and links open in the system browser. Login windows may visit OAuth providers only while a login flow is active (`loginFlow`).
 - **Untrusted text:** user text is always turned into DOM with `textContent`/`createTextNode`, via `ui/dom.ts › h()`. Message formatting produces tokens (`core/text/tokenize.ts`) that are rendered as nodes, never as HTML strings.
 
+## Background mode and notifications
+
+`src/main/background.ts` owns the tray, native notifications and start-at-login:
+
+- **Close to tray:** the window's `close` is turned into `hide()` unless the user is quitting (`quitting`, set by `before-quit`, the tray/File "Quit" item, Windows `session-end` and `powerMonitor` `shutdown`). The renderer keeps running (`backgroundThrottling: false`), so the chat stays connected.
+- **Notifications:** the renderer decides _what_ is notification-worthy. That's a highlighted line (mention, highlighted nick, custom highlight) or a whisper, while the app is away (`document.hidden || !document.hasFocus()`). It calls `dggDesktop.notify()`. The main process applies the user's prefs, shows an Electron `Notification`, keeps a reference until it's clicked or closed, and counts unseen ones for the tray dot. A click shows the window and sends `notificationClick` back, so the renderer can open the whisper conversation.
+- **App prefs** (`closeToTray`, `startAtLogin`, `notifyMentions`, `notifyWhispers`) live in the main process's `window-settings.json`, not in chat settings, so they're never uploaded to destiny.gg.
+- **Start at login:** `app.setLoginItemSettings` on Windows/macOS (with `--hidden`; macOS uses `wasOpenedAtLogin`), and an XDG autostart `.desktop` file on Linux. Packaged builds only.
+- **Windows:** toasts need a Start-menu shortcut carrying the AppUserModelID. The installer makes one; `ensureWindowsShortcut` creates it for portable/unpacked builds.
+
 ## Data flow of a chat line
 
 1. `dgg-socket.ts` receives `MSG {...}` and forwards `{type:'message', data}` over IPC.

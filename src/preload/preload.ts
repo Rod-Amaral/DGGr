@@ -1,5 +1,15 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import { IPC, type DesktopBridge, type HttpRequest, type MenuCommand, type WsEvent } from '../shared/ipc';
+import {
+  IPC,
+  type AppPrefKey,
+  type AppPrefs,
+  type DesktopBridge,
+  type DesktopNotification,
+  type HttpRequest,
+  type MenuCommand,
+  type NotificationKind,
+  type WsEvent,
+} from '../shared/ipc';
 
 function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, payload: T) => listener(payload);
@@ -39,6 +49,20 @@ const bridge: DesktopBridge = {
   setUnread: (count: number) => ipcRenderer.send(IPC.setUnread, Number(count)),
   appInfo: () => ipcRenderer.invoke(IPC.appInfo),
   onMenuCommand: (listener: (command: MenuCommand) => void) => subscribe<MenuCommand>(IPC.menuCommand, listener),
+  notify: (n: DesktopNotification) =>
+    ipcRenderer.send(IPC.notify, {
+      kind: n.kind === 'whisper' ? 'whisper' : 'mention',
+      title: String(n.title ?? ''),
+      body: String(n.body ?? ''),
+      nick: n.nick === undefined ? undefined : String(n.nick),
+    }),
+  onNotificationClick: (listener: (click: { kind: NotificationKind; nick?: string }) => void) =>
+    subscribe<{ kind: NotificationKind; nick?: string }>(IPC.notificationClick, listener),
+  prefs: {
+    get: () => ipcRenderer.invoke(IPC.prefsGet),
+    set: (key: AppPrefKey, value: boolean) => ipcRenderer.send(IPC.prefsSet, String(key), value === true),
+    onChanged: (listener: (prefs: AppPrefs) => void) => subscribe<AppPrefs>(IPC.prefsChanged, listener),
+  },
 };
 
 contextBridge.exposeInMainWorld('dggDesktop', bridge);

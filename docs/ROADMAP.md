@@ -14,10 +14,9 @@ Planned work, roughly in priority order. Move items to `CHANGELOG.md` when they 
 - **ESLint** once typescript-eslint supports TypeScript 7.
 - **Auto-update** (electron-updater) once releases are published somewhere.
 - **Code signing** for Windows/macOS.
-- **Tray icon / start minimized / close to tray.**
 
 ## Known limitations
 
 - Twitch refuses sign-in inside the app (error 5025), so use **Log in with browser**.
 - Logged-in flows are only verified manually (see `docs/TESTING.md`).
-- Windows notifications need the installer build (the Start-menu shortcut), not the portable exe.
+- Linux: the tray icon needs a desktop with tray support (on GNOME, the AppIndicator extension). Without a tray, closing the window quits the app as usual, and start-at-login opens the window normally.

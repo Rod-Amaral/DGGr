@@ -5,6 +5,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  powerMonitor,
   protocol,
   screen,
   session,
@@ -17,7 +18,16 @@ import {
 } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { IPC, type ClientConfig, type MenuCommand, type WsEvent } from '../shared/ipc';
+import {
+  IPC,
+  type AppPrefKey,
+  type AppPrefs,
+  type ClientConfig,
+  type DesktopNotification,
+  type MenuCommand,
+  type WsEvent,
+} from '../shared/ipc';
+import { Background, canStartAtLogin, ensureWindowsShortcut, launchedHidden, setStartAtLogin } from './background';
 import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
 import { DggSocket } from './dgg-socket';
 import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
@@ -76,6 +86,13 @@ interface WindowSettings {
   alwaysOnTop: boolean;
   hideMenuBar: boolean;
   zoomFactor: number;
+  // App preferences (see AppPrefs in shared/ipc.ts)
+  closeToTray: boolean;
+  startAtLogin: boolean;
+  notifyMentions: boolean;
+  notifyWhispers: boolean;
+  /** The "still running in the tray" hint was shown once. */
+  trayHintShown: boolean;
 }
 
 const DEFAULT_SETTINGS: WindowSettings = {
@@ -84,6 +101,11 @@ const DEFAULT_SETTINGS: WindowSettings = {
   alwaysOnTop: false,
   hideMenuBar: false,
   zoomFactor: 1,
+  closeToTray: true,
+  startAtLogin: false,
+  notifyMentions: true,
+  notifyWhispers: true,
+  trayHintShown: false,
 };
 
 let settings: WindowSettings = { ...DEFAULT_SETTINGS };
@@ -178,6 +200,9 @@ let cookieWindow: BrowserWindow | null = null;
 let dggSession: Session;
 let userAgent = '';
 let unreadCount = 0;
+/** Set once the user really quits, so closing the window stops hiding it. */
+let quitting = false;
+let background: Background;
 const loginFlow = new Map<number, boolean>();
 
 const socket = new DggSocket(
@@ -417,7 +442,7 @@ function boundsVisible(b: WindowSettings['bounds']): boolean {
   });
 }
 
-function createMainWindow(): void {
+function createMainWindow(startHidden = false): void {
   const saved = settings.bounds;
   const width = Math.max(320, Number(saved.width) || DEFAULT_SETTINGS.bounds.width);
   const height = Math.max(400, Number(saved.height) || DEFAULT_SETTINGS.bounds.height);
@@ -449,8 +474,10 @@ function createMainWindow(): void {
   if (settings.hideMenuBar) win.setMenuBarVisibility(false);
   if (settings.maximized) win.maximize();
 
-  win.once('ready-to-show', () => win.show());
-  setTimeout(() => !win.isDestroyed() && !win.isVisible() && win.show(), 5000);
+  if (!startHidden) {
+    win.once('ready-to-show', () => win.show());
+    setTimeout(() => !win.isDestroyed() && !win.isVisible() && win.show(), 5000);
+  }
 
   const rememberBounds = () => {
     if (win.isDestroyed()) return;
@@ -460,15 +487,28 @@ function createMainWindow(): void {
   };
   win.on('resize', rememberBounds);
   win.on('move', rememberBounds);
-  win.on('close', () => {
+  win.on('close', (event) => {
     rememberBounds();
     saveSettingsNow();
+    // Closing hides the window; the chat keeps running in the tray.
+    if (!quitting && settings.closeToTray && background?.tray) {
+      event.preventDefault();
+      win.hide();
+      showTrayHintOnce();
+    }
+  });
+  // Windows log-off / shutdown must not be blocked by close-to-tray.
+  win.on('session-end', () => {
+    quitting = true;
   });
   win.on('closed', () => {
     mainWindow = null;
     socket.disconnect();
   });
-  win.on('focus', () => win.flashFrame(false));
+  win.on('focus', () => {
+    win.flashFrame(false);
+    background?.seen();
+  });
 
   const wc = win.webContents;
   wc.on('did-finish-load', () => wc.setZoomFactor(settings.zoomFactor));
@@ -496,6 +536,68 @@ function focusMainWindow(): void {
   if (mainWindow.isMinimized()) mainWindow.restore();
   if (!mainWindow.isVisible()) mainWindow.show();
   mainWindow.focus();
+}
+
+/** Tray click: hide the window if it's in front, otherwise bring it back. */
+function toggleMainWindow(): void {
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) {
+    mainWindow.hide();
+  } else {
+    focusMainWindow();
+  }
+}
+
+function quitApp(): void {
+  quitting = true;
+  app.quit();
+}
+
+function showTrayHintOnce(): void {
+  if (settings.trayHintShown) return;
+  settings.trayHintShown = true;
+  saveSettings();
+  background.notifier(
+    {
+      title: 'DGG Chat is still running',
+      body: "You'll still get a notification when someone mentions you. Use the tray icon to open or quit the app.",
+    },
+    () => focusMainWindow(),
+  );
+}
+
+function appPrefs(): AppPrefs {
+  return {
+    closeToTray: settings.closeToTray,
+    startAtLogin: settings.startAtLogin,
+    notifyMentions: settings.notifyMentions,
+    notifyWhispers: settings.notifyWhispers,
+    canStartAtLogin: canStartAtLogin(),
+  };
+}
+
+const PREF_KEYS: readonly AppPrefKey[] = ['closeToTray', 'startAtLogin', 'notifyMentions', 'notifyWhispers'];
+
+function setPref(key: AppPrefKey, value: boolean): void {
+  if (!PREF_KEYS.includes(key) || typeof value !== 'boolean') return;
+  if (key === 'startAtLogin') {
+    if (!canStartAtLogin()) return;
+    try {
+      setStartAtLogin(value);
+    } catch (err) {
+      console.error('Could not change start at login:', err);
+      return;
+    }
+  }
+  settings[key] = value;
+  saveSettings();
+  buildMenu();
+  background.refresh();
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
+}
+
+function showNotification(n: DesktopNotification): void {
+  if (n.kind === 'whisper' ? !settings.notifyWhispers : !settings.notifyMentions) return;
+  background.notify(n);
 }
 
 function attention(): void {
@@ -826,6 +928,20 @@ function registerIpc(): void {
     if (n > unreadCount) attention();
     unreadCount = n;
     if (process.platform !== 'win32') app.setBadgeCount(n);
+    background.setUnreadWhispers(n);
+  });
+  ipcMain.on(IPC.notify, (event, payload: Partial<DesktopNotification> | undefined) => {
+    if (!fromChatUi(event) || !payload || typeof payload !== 'object') return;
+    showNotification({
+      kind: payload.kind === 'whisper' ? 'whisper' : 'mention',
+      title: String(payload.title ?? ''),
+      body: String(payload.body ?? ''),
+      nick: typeof payload.nick === 'string' ? payload.nick : undefined,
+    });
+  });
+  ipcMain.handle(IPC.prefsGet, (event) => (fromChatUi(event) ? appPrefs() : null));
+  ipcMain.on(IPC.prefsSet, (event, key: unknown, value: unknown) => {
+    if (fromChatUi(event) && typeof key === 'string' && typeof value === 'boolean') setPref(key as AppPrefKey, value);
   });
   ipcMain.handle(IPC.appInfo, () => ({
     version: app.getVersion(),
@@ -871,7 +987,22 @@ function buildMenu(): void {
         { type: 'separator' },
         { label: 'Open destiny.gg in Browser', click: () => openExternalSafe(DGG_ORIGIN) },
         { label: 'Open Profile', click: () => openDggPageWindow(`${DGG_ORIGIN}/profile`) },
-        ...(isMac ? [] : [{ type: 'separator' as const }, { role: 'quit' as const }]),
+        { type: 'separator' },
+        {
+          label: 'Keep Running in Tray When Closed',
+          type: 'checkbox',
+          checked: settings.closeToTray,
+          click: (item) => setPref('closeToTray', item.checked),
+        },
+        {
+          label: canStartAtLogin() ? 'Start at Login' : 'Start at Login (installed app only)',
+          type: 'checkbox',
+          checked: settings.startAtLogin,
+          enabled: canStartAtLogin(),
+          click: (item) => setPref('startAtLogin', item.checked),
+        },
+        { type: 'separator' },
+        { label: 'Quit DGG Chat', accelerator: 'CmdOrCtrl+Q', click: () => quitApp() },
       ],
     },
     { role: 'editMenu' },
@@ -958,9 +1089,37 @@ app.whenReady().then(() => {
   loadSettings();
   setupDggSession();
   setupAppSession();
+  ensureWindowsShortcut(APP_ID);
+  background = new Background({
+    iconPath: ICON_PATH,
+    show: () => focusMainWindow(),
+    toggle: () => toggleMainWindow(),
+    quit: () => quitApp(),
+    menuState: () => appPrefs(),
+    setPref: (key, value) => setPref(key, value),
+    isWindowFocused: () =>
+      !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused(),
+    onNotificationClick: (kind, nick) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.notificationClick, { kind, nick });
+    },
+  });
+  const hasTray = background.createTray();
+  // Keep the login item pointing at the current executable (e.g. after an update).
+  if (settings.startAtLogin && canStartAtLogin()) {
+    try {
+      setStartAtLogin(true);
+    } catch {
+      /* ignore */
+    }
+  }
   registerIpc();
   buildMenu();
-  createMainWindow();
+  // Started by the OS at login: stay in the tray (only if there is a tray to come back from).
+  createMainWindow(hasTray && launchedHidden());
+  powerMonitor.on('shutdown', () => {
+    quitting = true;
+    app.quit();
+  });
 
   const selftest = path.join(ROOT, '..', 'scripts', 'selftest.cjs');
   if (process.env.DGG_SELFTEST && !app.isPackaged && fs.existsSync(selftest)) {
@@ -975,6 +1134,8 @@ app.whenReady().then(() => {
       getCookieWindow: () => cookieWindow,
       dggSession: () => dggSession,
       loginFlow,
+      background: () => background,
+      settings: () => settings,
     });
   }
 
@@ -986,6 +1147,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  quitting = true;
   saveSettingsNow();
   socket.disconnect();
   dggSession?.cookies.flushStore().catch(() => {});
