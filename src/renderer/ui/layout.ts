@@ -110,15 +110,14 @@ export class LayoutView {
           'div',
           { class: 'login-actions' },
           h('button', { class: 'btn btn-primary', type: 'button', dataset: { action: 'login' } }, 'Log in'),
-          h('button', { class: 'btn', type: 'button', dataset: { action: 'browser' } }, 'Log in with browser'),
+          h('button', { class: 'btn', type: 'button', dataset: { action: 'cookie' } }, 'Log in with session cookies'),
         ),
         h(
           'p',
           { class: 'login-hint' },
-          'Signing in with Twitch? Use “Log in with browser” — Twitch blocks sign-in inside apps.',
+          'Signing in with Twitch, Google or Kick? They block sign-in inside apps: sign in to destiny.gg in your browser, then use “Log in with session cookies” (or a login key).',
         ),
         h('button', { class: 'link-btn', type: 'button', dataset: { action: 'key' } }, 'Use a login key'),
-        h('button', { class: 'link-btn', type: 'button', dataset: { action: 'cookie' } }, 'Paste session cookies'),
         h('button', { class: 'link-btn', type: 'button', dataset: { action: 'cancel' } }, 'No thanks'),
       ),
     );

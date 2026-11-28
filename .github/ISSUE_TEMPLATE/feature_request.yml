@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest an idea for DGGr
+description: Suggest an idea for DGGr (or DM rod_rod in destiny.gg chat)
 labels: [enhancement]
 body:
   - type: textarea

@@ -13,7 +13,6 @@ export const IPC = {
   login: 'dgg:login',
   logout: 'dgg:logout',
   cookieLogin: 'dgg:cookie-login-open',
-  loginBrowser: 'dgg:login-browser',
   loginKey: 'dgg:login-key',
   savedLogin: 'dgg:saved-login',
   keySubmit: 'dgg:key-submit',
@@ -106,7 +105,7 @@ export interface AppPrefs {
 export type AppPrefKey = 'closeToTray' | 'startAtLogin' | 'notifyMentions' | 'notifyWhispers';
 
 /** Commands the app menu sends to the renderer. */
-export type MenuCommand = 'reload-chat' | 'reconnect' | 'focus-input' | 'open-settings' | 'toggle-compact';
+export type MenuCommand = 'reload-chat' | 'reconnect' | 'focus-input' | 'open-settings' | 'toggle-compact' | 'feedback';
 
 export interface DesktopBridge {
   ws: {
@@ -121,8 +120,6 @@ export interface DesktopBridge {
     login(): void;
     logout(): void;
     cookieLogin(): void;
-    /** Sign in in the default browser, then paste the session cookies. */
-    loginWithBrowser(): void;
     /** Log in with a destiny.gg login key (Profile › Developer). */
     loginWithKey(): void;
     /** Which login is saved in the app ('key', 'session'), or null for none. */

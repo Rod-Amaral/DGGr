@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in DGGr doesn't work as expected
+description: Something in DGGr doesn't work as expected (or DM rod_rod in destiny.gg chat)
 labels: [bug]
 body:
   - type: textarea
@@ -28,7 +28,7 @@ body:
     id: login
     attributes:
       label: How are you logged in?
-      options: [Guest, Log in (in the app), Log in with browser (cookies), Login key]
+      options: [Guest, Log in (in the app), Session cookies, Login key]
   - type: textarea
     id: extra
     attributes:

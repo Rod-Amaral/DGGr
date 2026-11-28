@@ -4,8 +4,17 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Where to send feature requests and bug reports: DM **rod_rod** in destiny.gg chat. **Help › Feature Requests & Bug Reports** opens that whisper (guests see the note instead), and the About box, `/help` and the README say so too.
+
 ### Changed
 
+- The login prompt, menus and docs now say that Google and Kick, like Twitch, refuse sign-in inside apps, and to use **Log in with session cookies** for them.
+
+### Removed
+
+- **Log in with browser.** It was the same as **Log in with session cookies**, which opens the destiny.gg login page in your browser from its first step. The Twitch prompt in the login window now offers the session-cookie dialog.
 - **Renamed to DGGr**, with a new app ID (`dggr.desktop.app`) and profile folder (`DGGr`). Nothing carries over from DGG Chat: uninstall it, then log in again in DGGr. Installer files are now named `DGGr-…`.
 
 ## [2.2.0] - 2026-11-28

@@ -2,6 +2,7 @@
 // CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
 
 import * as linkify from 'linkifyjs';
+import { FEEDBACK_NICK, FEEDBACK_NOTE } from '../shared/feedback';
 import type { ClientConfig, DesktopBridge } from '../shared/ipc';
 import { Api } from './core/api';
 import {
@@ -226,6 +227,7 @@ export class Chat implements RenderContext {
       if (command === 'reconnect') this.reconnect();
       else if (command === 'open-settings') this.menus.toggle('settings');
       else if (command === 'focus-input') this.input.focus();
+      else if (command === 'feedback') this.openFeedback();
     });
     await this.source.connect();
   }
@@ -641,6 +643,20 @@ export class Chat implements RenderContext {
     this.bridge.attention();
     const text = body.substring(0, 4).toLowerCase() === '/me ' ? body.substring(4) : body;
     this.bridge.notify({ kind, title, body: text, nick });
+  }
+
+  /** Help › Feature Requests & Bug Reports: open a whisper to the maintainer (guests get the note). */
+  openFeedback(): void {
+    closeMenus(this);
+    // The maintainer themself gets the note rather than a whisper to their own nick.
+    if (this.authenticated && this.user.username !== FEEDBACK_NICK) {
+      this.openConversation(FEEDBACK_NICK);
+      this.input.focus();
+      return;
+    }
+    this.windowToFront(MAIN);
+    this.info(this.authenticated ? FEEDBACK_NOTE : `${FEEDBACK_NOTE} Log in to send whispers.`);
+    this.mainWindow.scrollBottom();
   }
 
   /** Clicking a notification: show what it was about. */
@@ -1328,6 +1344,8 @@ export class Chat implements RenderContext {
       HELP: () => {
         c.info(userHelp());
         if (c.user.hasModPowers()) c.info(adminHelp());
+        // Deviation: the official client has no feedback line (docs/PROTOCOL.md).
+        c.info(FEEDBACK_NOTE);
       },
       IGNORE: () => c.cmdIGNORE(parts),
       UNIGNORE: () => c.cmdUNIGNORE(parts),

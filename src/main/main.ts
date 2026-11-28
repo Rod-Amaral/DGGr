@@ -31,6 +31,7 @@ import { Background, canStartAtLogin, ensureWindowsShortcut, launchedHidden, set
 import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
 import { chatCookieHeader, KEY_COOKIE, savedLogin, SESSION_COOKIES } from './auth-cookies';
 import { DggSocket } from './dgg-socket';
+import { FEEDBACK_NOTE } from '../shared/feedback';
 import { isPlausibleLoginKey, LOGIN_KEY_COOKIE, LOGIN_KEY_PAGE, verifyLoginKey } from './login-key';
 import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
 
@@ -723,18 +724,18 @@ function openLoginWindow(): void {
       void hooks
         .messageBox(win, {
           type: 'info',
-          buttons: ['Sign in with my browser', 'Try here anyway'],
+          buttons: ['Use session cookies', 'Try here anyway'],
           defaultId: 0,
           cancelId: 1,
           title: 'Twitch sign-in',
           message: 'Twitch usually refuses sign-in inside apps.',
           detail:
-            'It shows "Your browser is not supported" before the password step. Sign in with your normal browser instead, then copy two cookies into the app (the app shows you how).',
+            'It shows "Your browser is not supported" before the password step. Sign in to destiny.gg in your normal browser instead, then copy two cookies into the app (the app shows you how).',
         })
         .then(({ response }) => {
           if (response !== 0) return;
           if (!win.isDestroyed()) win.close();
-          loginWithBrowser();
+          openCookieLogin();
         });
     }
   });
@@ -768,13 +769,7 @@ async function logout(): Promise<void> {
   notifyAuthChanged();
 }
 
-/** Sign in in the default browser, then paste the session cookies here. */
-function loginWithBrowser(): void {
-  openExternalSafe(BROWSER_LOGIN_URL);
-  openCookieLogin('browser');
-}
-
-function openCookieLogin(mode: 'manual' | 'browser' | 'key' = 'manual'): void {
+function openCookieLogin(mode: 'manual' | 'key' = 'manual'): void {
   if (cookieWindow && !cookieWindow.isDestroyed()) {
     cookieWindow.focus();
     return;
@@ -955,7 +950,6 @@ function registerIpc(): void {
   ipcMain.on(IPC.login, (event) => fromChatUi(event) && openLoginWindow());
   ipcMain.on(IPC.logout, (event) => fromChatUi(event) && void logout());
   ipcMain.on(IPC.cookieLogin, (event) => fromChatUi(event) && openCookieLogin());
-  ipcMain.on(IPC.loginBrowser, (event) => fromChatUi(event) && loginWithBrowser());
   ipcMain.on(IPC.loginKey, (event) => fromChatUi(event) && openCookieLogin('key'));
   ipcMain.handle(IPC.savedLogin, async (event) =>
     fromChatUi(event) ? savedLogin(await dggSession.cookies.get({ url: 'https://chat.destiny.gg/ws' })) : null,
@@ -1039,9 +1033,8 @@ function buildMenu(): void {
       label: isMac ? 'Account' : 'File',
       submenu: [
         { label: 'Log In…', click: () => openLoginWindow() },
-        { label: 'Log In with Browser… (for Twitch)', click: () => loginWithBrowser() },
         { label: 'Log In with Login Key…', click: () => openCookieLogin('key') },
-        { label: 'Log In with Session Cookies…', click: () => openCookieLogin() },
+        { label: 'Log In with Session Cookies… (for Twitch, Google, Kick)', click: () => openCookieLogin() },
         { label: 'Account Status', click: () => void showAccountStatus() },
         { label: 'Log Out', click: () => void logout() },
         { type: 'separator' },
@@ -1120,6 +1113,8 @@ function buildMenu(): void {
     {
       role: 'help',
       submenu: [
+        { label: 'Feature Requests && Bug Reports…', click: () => sendMenuCommand('feedback') },
+        { type: 'separator' },
         {
           label: 'About DGGr',
           click: () => {
@@ -1127,7 +1122,7 @@ function buildMenu(): void {
               type: 'info',
               title: 'About DGGr',
               message: `DGGr ${app.getVersion()}`,
-              detail: `Desktop client for destiny.gg chat.\nElectron ${process.versions.electron} · Chromium ${process.versions.chrome}\n\nNot affiliated with destiny.gg.`,
+              detail: `Desktop client for destiny.gg chat.\nElectron ${process.versions.electron} · Chromium ${process.versions.chrome}\n\n${FEEDBACK_NOTE}\n\nNot affiliated with destiny.gg.`,
             };
             if (mainWindow) void dialog.showMessageBox(mainWindow, options);
             else void dialog.showMessageBox(options);

@@ -26,11 +26,15 @@ Download the build for your OS: Windows installer or portable, Linux AppImage/de
 
 ## Logging in
 
-- **Log in:** destiny.gg's own sign-in page (X, Kick, Google, Reddit, Discord) in an app window.
+- **Log in:** destiny.gg's own sign-in page in an app window. Works with X, Reddit and Discord.
 - **Log in with login key:** paste a destiny.gg login key (Profile › Developer). Chat and whispers work; settings sync needs one of the other logins.
-- **Log in with browser:** for **Twitch**, which blocks sign-in inside apps. Sign in in your normal browser, then paste the two cookies the dialog asks for (`sid`, `rememberme`). You only do this once.
+- **Log in with session cookies:** for **Twitch, Google and Kick**, which block sign-in inside apps. Sign in to destiny.gg in your normal browser (the dialog has a button that opens the login page), then paste the two cookies it asks for (`sid`, `rememberme`). You only do this once.
 
 Your login stays in the app's own storage, and **File › Log Out** removes it.
+
+## Feature requests and bug reports
+
+DM **rod_rod** in destiny.gg chat: `/w rod_rod <message>`, or **Help › Feature Requests & Bug Reports** in the app, which opens that whisper for you. Please include the app version (**Help › About DGGr**).
 
 ## Development
 

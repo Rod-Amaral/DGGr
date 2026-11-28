@@ -25,7 +25,7 @@ What it covers:
 - **Live server:** connection, `HISTORY`/`NAMES`, config scraping, emote/flair JSON and CSS actually drawing, the user list.
 - **Simulated server frames,** injected locally with `chat.source.dispatchRaw()` while disconnected so live traffic can't interfere: combos, links/mentions, greentext, continuation, mute/censor, broadcast, sub/donation cards and event bar, pin, polls, whispers, errors, death, sub-only, own vs. mentioned highlighting, flair name colours.
 - **Commands, input, autocomplete, history,** and all menus and cards (including the rustlesearch history), focus, whisper tabs, links → browser.
-- **Reconnect,** cookie scope, the login window (providers, _Remember me_, Twitch prompt), "Log in with browser", cookie-login rejection, proxy allowlist, no Node in the renderer.
+- **Reconnect,** cookie scope, the login window (providers, _Remember me_, Twitch prompt), the session-cookie dialog, cookie-login rejection, proxy allowlist, no Node in the renderer.
 
 It never sends anything to destiny.gg except guest reads. Hooks used by the test (`hooks.openExternal`, `hooks.messageBox`) are stubbed, so no browser tabs or dialogs open.
 

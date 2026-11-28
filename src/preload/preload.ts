@@ -39,7 +39,6 @@ const bridge: DesktopBridge = {
     login: () => ipcRenderer.send(IPC.login),
     logout: () => ipcRenderer.send(IPC.logout),
     cookieLogin: () => ipcRenderer.send(IPC.cookieLogin),
-    loginWithBrowser: () => ipcRenderer.send(IPC.loginBrowser),
     loginWithKey: () => ipcRenderer.send(IPC.loginKey),
     savedLogin: () => ipcRenderer.invoke(IPC.savedLogin),
     onChanged: (listener: () => void) => subscribe<void>(IPC.authChanged, () => listener()),

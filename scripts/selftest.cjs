@@ -338,7 +338,21 @@ module.exports = function selftest(ctx) {
     await run('/help');
     check(
       '/help lists commands',
-      (await lastLines(1))[0].includes('/stalk, /s - Return a list of messages from <nick>.'),
+      (await lastLines(2))[0].includes('/stalk, /s - Return a list of messages from <nick>.'),
+      await lastLines(2),
+    );
+    check('/help ends with the feedback contact', (await lastLines(1))[0].includes('DM rod_rod'), await lastLines(1));
+    const helpMenu = require('electron')
+      .Menu.getApplicationMenu()
+      ?.items.find((i) => i.role === 'help');
+    check(
+      'Help menu has Feature Requests & Bug Reports',
+      !!helpMenu?.submenu?.items.some((i) => i.label.startsWith('Feature Requests')),
+    );
+    await R('c.openFeedback(); return true;');
+    check(
+      'Help › Feature Requests as a guest shows the note',
+      /DM rod_rod.*Log in to send whispers/.test((await lastLines(1))[0]),
       await lastLines(1),
     );
     await run('/emotes');
@@ -721,39 +735,51 @@ module.exports = function selftest(ctx) {
     );
     await waitFor(() => prompts.length > 0, 5000);
     check(
-      'choosing Twitch offers to sign in with the browser',
+      'choosing Twitch offers the session-cookie dialog',
       prompts.length === 1 && /Twitch usually refuses/.test(prompts[0]),
       prompts,
     );
     await shot(lw.webContents, '6-login');
     lw.close();
 
-    // Log in with browser: opens the default browser + the guided cookie dialog.
-    opened.length = 0;
-    await R(
-      "c.layout.showLogin(); document.querySelector('#chat-login-screen [data-action=browser]').click(); return true",
-    );
-    await waitFor(() => opened.length > 0 && getCookieWindow(), 5000);
+    // Login prompt › "Log in with session cookies": the guided cookie dialog,
+    // whose first step opens destiny.gg's login page in the default browser.
     check(
-      '"Log in with browser" opens destiny.gg login in the default browser',
-      opened[0] === 'https://www.destiny.gg/login?follow=%2Fprofile',
-      opened,
+      'login prompt has no separate "Log in with browser"',
+      await R("c.layout.showLogin(); return !document.querySelector('#chat-login-screen [data-action=browser]')"),
     );
+    win.show();
+    await wait(400);
+    const prompt = await R(
+      "const el = document.getElementById('chat-login-screen'); return { shown: !el.hidden, text: el.textContent }",
+    );
+    check(
+      'login prompt offers session cookies and names Twitch, Google and Kick',
+      prompt.shown && /Log in with session cookies/.test(prompt.text) && /Twitch, Google or Kick/.test(prompt.text),
+      prompt.shown,
+    );
+    await shot(wc, '6a-login-prompt');
+    await R("document.querySelector('#chat-login-screen [data-action=cookie]').click(); return true");
+    await waitFor(() => !!getCookieWindow(), 5000);
     const bw = getCookieWindow();
     await waitFor(() => bw.webContents.executeJavaScript('!!window.cookieLogin'), 10000);
     const guide = await bw.webContents.executeJavaScript(
       "({ title: document.getElementById('title').textContent, chromium: !document.querySelector('[data-browser=chromium]').hidden, safari: !document.querySelector('[data-browser=safari]').hidden })",
     );
     check(
-      'cookie dialog explains the browser steps',
-      guide.title === 'Log in with your browser' && guide.chromium,
+      'session-cookie dialog explains the browser steps',
+      guide.title === 'Log in with session cookies' && guide.chromium,
       guide,
     );
     opened.length = 0;
     await bw.webContents.executeJavaScript("document.getElementById('open').click(); true");
     await waitFor(() => opened.length > 0, 3000);
-    check('"Open the login page again" works', opened[0] === 'https://www.destiny.gg/login?follow=%2Fprofile', opened);
-    await shot(bw.webContents, '6b-browser-login');
+    check(
+      '"Open the destiny.gg login page" opens the default browser',
+      opened[0] === 'https://www.destiny.gg/login?follow=%2Fprofile',
+      opened,
+    );
+    await shot(bw.webContents, '6b-cookie-login');
     bw.close();
     await waitFor(() => !getCookieWindow(), 3000);
 

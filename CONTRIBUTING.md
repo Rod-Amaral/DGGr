@@ -1,5 +1,7 @@
 # Contributing
 
+Feature requests and bug reports: DM **rod_rod** in destiny.gg chat (`/w rod_rod <message>`).
+
 ## Setup
 
 Requires Node.js 22+ and git.
