@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-11-28
+
 ### Added
 
 - **Log in with a login key:** paste a destiny.gg login key (Profile › Developer). The app checks it with the chat server before saving it. Chat and whispers work; settings sync and the whisper inbox still need a normal login. Available from the File menu, the login prompt and Settings.
