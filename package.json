@@ -4,6 +4,13 @@
   "version": "2.1.0",
   "description": "Standalone desktop client for destiny.gg chat",
   "homepage": "https://www.destiny.gg",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rod-Amaral/dgg-chat-desktop.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Rod-Amaral/dgg-chat-desktop/issues"
+  },
   "desktopName": "dgg-chat-desktop.desktop",
   "main": "dist-app/main.js",
   "author": {
