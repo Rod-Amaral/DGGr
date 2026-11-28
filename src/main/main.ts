@@ -29,6 +29,7 @@ import {
 } from '../shared/ipc';
 import { Background, canStartAtLogin, ensureWindowsShortcut, launchedHidden, setStartAtLogin } from './background';
 import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
+import { chatCookieHeader, KEY_COOKIE, savedLogin, SESSION_COOKIES } from './auth-cookies';
 import { DggSocket } from './dgg-socket';
 import { isPlausibleLoginKey, LOGIN_KEY_COOKIE, LOGIN_KEY_PAGE, verifyLoginKey } from './login-key';
 import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
@@ -210,13 +211,7 @@ const socket = new DggSocket(
   (event: WsEvent) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.wsEvent, event);
   },
-  async () => {
-    const cookies = await dggSession.cookies.get({ url: 'https://chat.destiny.gg/ws' });
-    return cookies
-      .filter((c) => /^[\w!#$%&'*+.^`|~-]+$/.test(c.name) && !/[;\r\n]/.test(c.value))
-      .map((c) => `${c.name}=${c.value}`)
-      .join('; ');
-  },
+  async () => chatCookieHeader(await dggSession.cookies.get({ url: 'https://chat.destiny.gg/ws' })),
   () => userAgent,
 );
 
@@ -663,8 +658,8 @@ function openDggPageWindow(url: string): void {
 }
 
 /** Returns the logged-in nick for the app session, or null for a guest. */
-async function fetchCurrentUser(): Promise<string | null> {
-  const res = await proxyRequest(dggSession, { url: `${DGG_ORIGIN}/api/chat/me`, credentials: true });
+async function fetchCurrentUser(ses: Session = dggSession): Promise<string | null> {
+  const res = await proxyRequest(ses, { url: `${DGG_ORIGIN}/api/chat/me`, credentials: true });
   if (res.status !== 200) return null;
   try {
     const body = JSON.parse(res.body) as Record<string, unknown> | null;
@@ -697,6 +692,7 @@ function openLoginWindow(): void {
     const nick = await fetchCurrentUser();
     if (nick) {
       if (!win.isDestroyed()) win.close();
+      await removeDggCookies([KEY_COOKIE]);
       notifyAuthChanged();
     } else {
       finishing = false;
@@ -813,6 +809,17 @@ function openCookieLogin(mode: 'manual' | 'browser' | 'key' = 'manual'): void {
     .catch(() => {});
 }
 
+/** Removes destiny.gg cookies with these names (any domain/path variant). */
+async function removeDggCookies(names: readonly string[]): Promise<void> {
+  for (const name of names) {
+    for (const c of await dggSession.cookies.get({ name })) {
+      const host = (c.domain ?? '').replace(/^\./, '');
+      if (!isDggHost(host)) continue;
+      await dggSession.cookies.remove(`https://${host}${c.path || '/'}`, c.name).catch(() => {});
+    }
+  }
+}
+
 /** Checks a login key with the chat server, then stores it as the `authtoken` cookie. */
 async function applyLoginKey(raw: unknown): Promise<{ ok: boolean; error?: string; nick?: string }> {
   const key = typeof raw === 'string' ? raw.trim() : '';
@@ -822,6 +829,8 @@ async function applyLoginKey(raw: unknown): Promise<{ ok: boolean; error?: strin
   }
   const check = await verifyLoginKey(key, DEFAULT_CONFIG.wsUrl, userAgent);
   if (!check.ok) return check;
+  // One login method at a time: an old `sid` would hide the key from chat.
+  await removeDggCookies([...SESSION_COOKIES, KEY_COOKIE]);
   await dggSession.cookies.set({
     url: 'https://www.destiny.gg',
     domain: '.destiny.gg',
@@ -860,25 +869,32 @@ async function applySessionCookies(
     httpOnly: true,
     sameSite: 'lax' as const,
   };
-  for (const name of ['sid', 'rememberme']) {
-    for (const c of await dggSession.cookies.get({ name })) {
-      const host = (c.domain ?? '').replace(/^\./, '');
-      if (!isDggHost(host)) continue;
-      await dggSession.cookies.remove(`https://${host}${c.path || '/'}`, c.name).catch(() => {});
+  const write = async (ses: Session) => {
+    if (sid) await ses.cookies.set({ ...base, name: 'sid', value: sid, expirationDate: now + 30 * 86400 });
+    if (rememberme) {
+      await ses.cookies.set({ ...base, name: 'rememberme', value: rememberme, expirationDate: now + 365 * 86400 });
     }
+  };
+  // Check the cookies in a throwaway in-memory session first, so values
+  // destiny.gg rejects never replace (or pollute) the saved login.
+  const probe = session.fromPartition(`dgg-verify-${Date.now()}-${Math.random()}`);
+  probe.setUserAgent(userAgent);
+  let nick: string | null = null;
+  try {
+    await write(probe);
+    nick = await fetchCurrentUser(probe);
+  } finally {
+    await probe.clearStorageData().catch(() => {});
   }
-  if (sid) await dggSession.cookies.set({ ...base, name: 'sid', value: sid, expirationDate: now + 30 * 86400 });
-  if (rememberme) {
-    await dggSession.cookies.set({ ...base, name: 'rememberme', value: rememberme, expirationDate: now + 365 * 86400 });
-  }
-  await dggSession.cookies.flushStore().catch(() => {});
-  const nick = await fetchCurrentUser();
   if (!nick) {
     return {
       ok: false,
       error: 'destiny.gg did not accept these cookies. Copy them again from a logged-in browser and retry.',
     };
   }
+  await removeDggCookies([...SESSION_COOKIES, KEY_COOKIE]);
+  await write(dggSession);
+  await dggSession.cookies.flushStore().catch(() => {});
   notifyAuthChanged();
   return { ok: true, nick };
 }
@@ -941,6 +957,9 @@ function registerIpc(): void {
   ipcMain.on(IPC.cookieLogin, (event) => fromChatUi(event) && openCookieLogin());
   ipcMain.on(IPC.loginBrowser, (event) => fromChatUi(event) && loginWithBrowser());
   ipcMain.on(IPC.loginKey, (event) => fromChatUi(event) && openCookieLogin('key'));
+  ipcMain.handle(IPC.savedLogin, async (event) =>
+    fromChatUi(event) ? savedLogin(await dggSession.cookies.get({ url: 'https://chat.destiny.gg/ws' })) : null,
+  );
   ipcMain.on(IPC.openExternal, (event, url: unknown) => {
     if (fromChatUi(event) && typeof url === 'string') openExternalSafe(url);
   });

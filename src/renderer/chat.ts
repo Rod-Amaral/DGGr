@@ -947,7 +947,32 @@ export class Chat implements RenderContext {
       this.refreshEmoteAutocomplete();
     } else {
       this.refreshEmoteAutocomplete();
+      void this.warnIfSavedLoginRejected();
     }
+  }
+
+  private warnedSavedLogin = false;
+
+  /**
+   * Connected as a guest although a login is saved: it expired or was
+   * revoked. Say so once per launch instead of silently staying a guest.
+   */
+  private async warnIfSavedLoginRejected(): Promise<void> {
+    if (this.warnedSavedLogin) return;
+    let saved: 'key' | 'session' | null = null;
+    try {
+      saved = await this.bridge.auth.savedLogin();
+    } catch {
+      return;
+    }
+    if (!saved || this.authenticated || this.warnedSavedLogin) return;
+    this.warnedSavedLogin = true;
+    this.error(
+      saved === 'key'
+        ? "Your saved login key wasn't accepted (it may have been deleted on destiny.gg). You're connected as a guest: log in again."
+        : "Your saved destiny.gg login has expired. You're connected as a guest: log in again.",
+    );
+    this.layout.showLogin();
   }
 
   private onNAMES(data: { users: UserData[]; connectioncount?: number }): void {

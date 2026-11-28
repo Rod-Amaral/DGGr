@@ -23,6 +23,8 @@ module.exports = function selftest(ctx) {
   } = ctx;
   const outDir = process.env.DGG_SELFTEST_OUT || path.join(app.getPath('temp'), 'dgg-selftest');
   fs.mkdirSync(outDir, { recursive: true });
+  const phase = process.env.DGG_SELFTEST_PHASE || 'full';
+  if (phase !== 'full') return restartPhase(ctx, phase);
 
   const opened = [];
   hooks.openExternal = async (url) => {
@@ -104,6 +106,12 @@ module.exports = function selftest(ctx) {
       'NAMES status line as guest',
       status.some((s) => /^Connected as Guest\. Serving \d+ connections and \d+ users\.$/.test(s)),
       status,
+    );
+    check(
+      'guest without a saved login: no "login expired" warning',
+      (await R('return await window.dggDesktop.auth.savedLogin()')) === null &&
+        !(await R('return c.mainWindow.messages.some(m => /saved .*login/.test(m.message))')) &&
+        (await R("return document.getElementById('chat-login-screen').hidden")),
     );
     check(
       'config scraped from /embed/chat',
@@ -754,6 +762,11 @@ module.exports = function selftest(ctx) {
     await waitFor(() => cw.webContents.executeJavaScript('!!window.cookieLogin'), 10000);
     const res = await cw.webContents.executeJavaScript("window.cookieLogin.submit('bogus-session-id', '')");
     check('cookie login rejects invalid cookies', res && res.ok === false, res);
+    const leftover = [
+      ...(await dggSession().cookies.get({ name: 'sid' })),
+      ...(await dggSession().cookies.get({ name: 'rememberme' })),
+    ].filter((c) => c.value === 'bogus-session-id');
+    check('rejected cookies are not saved', leftover.length === 0, leftover.length);
     cw.close();
 
     // Login key: format check, then a real round-trip to destiny.gg chat with a fake key.
@@ -803,3 +816,70 @@ module.exports = function selftest(ctx) {
     app.exit(2);
   });
 };
+
+// ---------------------------------------------------------------------------
+// Restart test: phase 1 saves credentials and quits through the real quit
+// path; phase 2 (same profile) checks what survived and how the app reacts.
+// ---------------------------------------------------------------------------
+
+const FAKE_KEY = 'z'.repeat(40);
+
+function restartPhase(ctx, phase) {
+  const { app, getMainWindow, dggSession } = ctx;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitFor = async (fn, timeout = 30000) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      try {
+        if (await fn()) return true;
+      } catch {
+        /* retry */
+      }
+      await wait(250);
+    }
+    return false;
+  };
+  let failed = 0;
+  const check = (name, ok, info) => {
+    if (!ok) failed += 1;
+    console.log(
+      `${ok ? 'PASS' : 'FAIL'}  [${phase}] ${name}${info === undefined ? '' : `  ->  ${JSON.stringify(info)}`}`,
+    );
+  };
+
+  (async () => {
+    const wc = getMainWindow().webContents;
+    const R = (code) => wc.executeJavaScript(`(async () => { const c = window.__dggChat; ${code} })()`);
+    await waitFor(() => wc.executeJavaScript('!!window.__dggChat'));
+    const ses = dggSession();
+    if (phase === 'restart-1') {
+      const base = { url: 'https://www.destiny.gg', domain: '.destiny.gg', path: '/', secure: true, httpOnly: true };
+      await ses.cookies.set({ ...base, name: 'authtoken', value: FAKE_KEY, expirationDate: Date.now() / 1000 + 86400 });
+      await ses.cookies.set({ ...base, name: 'sid', value: 'temporary-session' }); // session cookie, no expiry
+      await ses.cookies.flushStore();
+      check('saved a login key', (await R('return await window.dggDesktop.auth.savedLogin()')) === 'key');
+      // Quit like the user would (File/tray "Quit"): must exit, not hide to the tray.
+      app.quit();
+      setTimeout(() => {
+        console.log('FAIL  [restart-1] app did not quit');
+        app.exit(1);
+      }, 10000);
+      return;
+    }
+    // restart-2
+    const key = await ses.cookies.get({ name: 'authtoken' });
+    const sid = await ses.cookies.get({ name: 'sid' });
+    check('login key survived the restart', key.length === 1 && key[0].value === FAKE_KEY, key.length);
+    check('temporary session cookie did not survive', !sid.some((c) => c.value === 'temporary-session'), sid.length);
+    check('app knows a login key is saved', (await R('return await window.dggDesktop.auth.savedLogin()')) === 'key');
+    const warned = await waitFor(() =>
+      R("return c.mainWindow.messages.some(m => /saved login key wasn't accepted/.test(m.message))"),
+    );
+    check('an unaccepted saved key is reported (fake key -> guest)', warned);
+    check('and the login prompt opens', await R("return !document.getElementById('chat-login-screen').hidden"));
+    app.exit(failed ? 1 : 0);
+  })().catch((err) => {
+    console.error('SELFTEST CRASHED', err);
+    app.exit(2);
+  });
+}

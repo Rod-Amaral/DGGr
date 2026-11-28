@@ -29,6 +29,10 @@ What it covers:
 
 It never sends anything to destiny.gg except guest reads. Hooks used by the test (`hooks.openExternal`, `hooks.messageBox`) are stubbed, so no browser tabs or dialogs open.
 
+### Restart test
+
+After the full run, `npm run selftest` launches the app twice with one shared profile. The first launch (`DGG_SELFTEST_PHASE=restart-1`) saves a login key and a temporary session cookie, then quits through the normal quit path. The second (`restart-2`) checks that the key survived and the temporary cookie didn't, that the app knows a key is saved, and that an unaccepted key is reported with the login prompt.
+
 ### Adding a check
 
 Use the helpers in `selftest.cjs`:

@@ -1,24 +1,52 @@
 'use strict';
 
-// Launches the built app (dist-app/) in self-test mode with a throwaway profile.
+// Launches the built app (dist-app/) in self-test mode with throwaway profiles:
+//   1. the full end-to-end test (fresh profile);
+//   2. a restart test: two launches sharing one profile, checking that saved
+//      logins survive a restart (see restartPhase in scripts/selftest.cjs).
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const electron = require('electron');
 
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dgg-selftest-profile-'));
 const out = process.argv[2] || path.join(os.tmpdir(), 'dgg-selftest');
 
-const child = spawn(electron, [path.join(__dirname, '..')], {
-  stdio: 'inherit',
-  env: { ...process.env, DGG_SELFTEST: '1', DGG_SELFTEST_PROFILE: profile, DGG_SELFTEST_OUT: out },
-});
-child.on('exit', (code) => {
+function launch(profile, phase) {
+  return new Promise((resolve) => {
+    const child = spawn(electron, [path.join(__dirname, '..')], {
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        DGG_SELFTEST: '1',
+        DGG_SELFTEST_PROFILE: profile,
+        DGG_SELFTEST_OUT: out,
+        DGG_SELFTEST_PHASE: phase,
+      },
+    });
+    child.on('exit', (code) => resolve(code ?? 1));
+  });
+}
+
+function cleanup(profile) {
   try {
     fs.rmSync(profile, { recursive: true, force: true });
   } catch {
     /* ignore */
   }
-  process.exit(code ?? 1);
-});
+}
+
+(async () => {
+  const fullProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'dgg-selftest-profile-'));
+  const full = await launch(fullProfile, 'full');
+  cleanup(fullProfile);
+
+  const restartProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'dgg-selftest-restart-'));
+  const first = await launch(restartProfile, 'restart-1');
+  const second = first === 0 ? await launch(restartProfile, 'restart-2') : 1;
+  cleanup(restartProfile);
+
+  const ok = full === 0 && first === 0 && second === 0;
+  console.log(ok ? 'restart test passed' : `restart test: phase exit codes ${first}/${second}`);
+  process.exit(ok ? 0 : 1);
+})();

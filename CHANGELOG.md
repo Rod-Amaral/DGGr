@@ -10,6 +10,12 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - License (`LICENSE.md`), following destiny.gg's own: code under CC BY-SA 3.0, design under CC BY-NC-ND 3.0, with attribution for the parts adapted from destinygg/chat-gui.
 - GitHub setup: issue templates, security policy, Dependabot, and a release workflow that turns a pushed `v*` tag into a draft GitHub Release with the installers and changelog notes.
 
+### Fixed
+
+- **Stay logged in across restarts.** With a login key saved, chat gets only the key; before, a leftover or temporary website session could take priority and log you in as a guest. Each login method now replaces the other's saved credentials (in-app login, browser cookies, login key).
+- Pasted session cookies are checked in a throwaway session first, so values destiny.gg rejects are never saved.
+- If a saved login stops working (key deleted, session expired), the chat says so once and opens the login prompt instead of silently connecting as a guest.
+
 ## [2.1.0] - 2026-11-28
 
 ### Added

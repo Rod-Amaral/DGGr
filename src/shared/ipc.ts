@@ -15,6 +15,7 @@ export const IPC = {
   cookieLogin: 'dgg:cookie-login-open',
   loginBrowser: 'dgg:login-browser',
   loginKey: 'dgg:login-key',
+  savedLogin: 'dgg:saved-login',
   keySubmit: 'dgg:key-submit',
   keyOpenPage: 'dgg:key-open-page',
   cookieOpenBrowser: 'dgg:cookie-open-browser',
@@ -124,6 +125,8 @@ export interface DesktopBridge {
     loginWithBrowser(): void;
     /** Log in with a destiny.gg login key (Profile › Developer). */
     loginWithKey(): void;
+    /** Which login is saved in the app ('key', 'session'), or null for none. */
+    savedLogin(): Promise<'key' | 'session' | null>;
     onChanged(listener: () => void): () => void;
   };
   openExternal(url: string): void;
