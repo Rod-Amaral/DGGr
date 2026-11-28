@@ -1,0 +1,60 @@
+# Testing
+
+| Command                | What it does                                                               | When                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `npm run typecheck`    | `tsc` strict, no emit                                                      | always                                                                                      |
+| `npm run format:check` | Prettier                                                                   | always (`npm run format` fixes)                                                             |
+| `npm test`             | vitest unit tests (`test/*.test.ts`)                                       | always                                                                                      |
+| `npm run check`        | all of the above + build                                                   | before every commit                                                                         |
+| `npm run selftest`     | launches the real app against **live destiny.gg** as a guest and drives it | before a release, and after any change to protocol handling, rendering, menus, login or IPC |
+
+## Unit tests (`test/`)
+
+- `core.test.ts`: protocol parsing, the official `/embed` hash-link test vectors, poll parsing, commands, time/duration parsing, settings-sync rules, emote permissions and provider overrides, flair colours.
+- `text.test.ts`: the message tokenizer (emotes, links, NSFW flags, truncation, Amazon tags, hash links, mentions, greentext, censoring, no HTML injection) and autocomplete criteria.
+- `transport.test.ts`: `/embed/chat` config scraping (fixture `test/fixtures/embed-chat.html`). Also the websocket transport against a **local** ws server, proving Cookie/Origin/User-Agent are sent, and the renderer source's backoff.
+
+Put pure logic in `src/renderer/core/` so it can be tested here without a DOM.
+
+## End-to-end self-test (`scripts/selftest.cjs`)
+
+`npm run selftest` builds, then starts Electron with `DGG_SELFTEST=1` and a throwaway profile. The main process loads `scripts/selftest.cjs`, which drives the app and prints `PASS`/`FAIL` lines; the exit code is non-zero on failure. Screenshots go to the folder given as the first argument (default: OS temp `dgg-selftest/`).
+
+What it covers:
+
+- **Live server:** connection, `HISTORY`/`NAMES`, config scraping, emote/flair JSON and CSS actually drawing, the user list.
+- **Simulated server frames,** injected locally with `chat.source.dispatchRaw()` while disconnected so live traffic can't interfere: combos, links/mentions, greentext, continuation, mute/censor, broadcast, sub/donation cards and event bar, pin, polls, whispers, errors, death, sub-only, own vs. mentioned highlighting, flair name colours.
+- **Commands, input, autocomplete, history,** and all menus and cards (including the rustlesearch history), focus, whisper tabs, links → browser.
+- **Reconnect,** cookie scope, the login window (providers, _Remember me_, Twitch prompt), "Log in with browser", cookie-login rejection, proxy allowlist, no Node in the renderer.
+
+It never sends anything to destiny.gg except guest reads. Hooks used by the test (`hooks.openExternal`, `hooks.messageBox`) are stubbed, so no browser tabs or dialogs open.
+
+### Adding a check
+
+Use the helpers in `selftest.cjs`:
+
+- `R(code)` runs code in the renderer, with `c` = the `Chat` instance.
+- `sim(frame)` injects a server frame.
+- `check(name, ok, info)` records a result.
+- `waitFor(fn)`, `lastLines(n)`, `recent(text)` help with waiting and assertions.
+
+Prefer asserting on state or DOM over screenshots.
+
+### Logged-in behaviour
+
+Claude has no destiny.gg account, so logged-in flows are only verified by the user: sending, whispers, settings upload, mod tools. After changes there, ask the user to check (see the checklist in [RELEASING.md](RELEASING.md)).
+
+## Linux (from Windows, via WSL)
+
+`npm run dist:linux:wsl` runs `scripts/linux-in-wsl.sh`. It copies the repo into WSL, then type-checks, runs the tests and the live self-test, and packages. Electron needs `libnss3`, `libnspr4` and `libasound2t64`:
+
+- With sudo: `sudo apt install libnss3 libasound2t64`.
+- Without sudo: extract the `.deb`s locally and point `ELECTRON_LIBS` at them:
+  ```sh
+  mkdir -p ~/.local/electron-libs/debs && cd ~/.local/electron-libs/debs
+  apt-get download libnss3 libnspr4 libasound2t64   # pin versions if the apt cache is stale
+  for d in *.deb; do dpkg -x "$d" ~/.local/electron-libs/root; done
+  ```
+  The script uses `~/.local/electron-libs/root/usr/lib/x86_64-linux-gnu` by default.
+
+`SKIP_SELFTEST=1` skips the live test.

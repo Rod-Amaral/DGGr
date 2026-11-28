@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+    />
+    <title>Log in to destiny.gg</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 20px 22px;
+        background: #1a1a1a;
+        color: #ddd;
+        font:
+          14px/1.45 system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif;
+      }
+      h1 {
+        font-size: 17px;
+        margin: 0 0 6px;
+        color: #fff;
+      }
+      p {
+        margin: 0 0 10px;
+        color: #aaa;
+        font-size: 13px;
+      }
+      ol.steps {
+        margin: 0 0 12px;
+        padding: 0;
+        list-style: none;
+        counter-reset: step;
+      }
+      ol.steps > li {
+        position: relative;
+        margin: 0 0 12px;
+        padding-left: 30px;
+        color: #ccc;
+        font-size: 13px;
+      }
+      ol.steps > li::before {
+        counter-increment: step;
+        content: counter(step);
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: #2563eb;
+        color: #fff;
+        font-weight: 700;
+        font-size: 12px;
+        line-height: 20px;
+        text-align: center;
+      }
+      ol.steps b {
+        color: #fff;
+      }
+      code {
+        background: #2a2a2a;
+        padding: 1px 4px;
+        border-radius: 3px;
+        color: #ddd;
+      }
+      .how {
+        margin: 6px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      .how li {
+        margin: 2px 0;
+        color: #aaa;
+      }
+      .how li.mine {
+        color: #ddd;
+      }
+      label {
+        display: block;
+        margin: 10px 0 4px;
+        font-weight: 600;
+        color: #ccc;
+      }
+      input[type='password'],
+      input[type='text'] {
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: 5px;
+        border: 1px solid #444;
+        background: #111;
+        color: #eee;
+        font:
+          13px ui-monospace,
+          Consolas,
+          monospace;
+      }
+      input:focus {
+        outline: 2px solid #3b82f6;
+        outline-offset: -1px;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+        margin-top: 16px;
+      }
+      button {
+        padding: 8px 16px;
+        border-radius: 5px;
+        border: 1px solid #555;
+        background: #2a2a2a;
+        color: #eee;
+        font:
+          600 13px system-ui,
+          sans-serif;
+        cursor: pointer;
+      }
+      button.primary {
+        background: #2563eb;
+        border-color: #2563eb;
+      }
+      button.small {
+        padding: 4px 10px;
+        font-size: 12px;
+        margin-top: 6px;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      #status {
+        min-height: 20px;
+        margin-top: 10px;
+        font-size: 13px;
+      }
+      #status.err {
+        color: #f87171;
+      }
+      #status.ok {
+        color: #4ade80;
+      }
+      .show {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 8px;
+        font-weight: normal;
+        color: #aaa;
+      }
+      .note {
+        padding: 8px 10px;
+        border-radius: 5px;
+        background: #22252b;
+        color: #aaa;
+        font-size: 12px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <h1 id="title">Log in with session cookies</h1>
+    <p id="intro">Use this if a sign-in provider won't work inside the app.</p>
+
+    <ol class="steps">
+      <li id="step-browser">
+        <span id="step-browser-text"
+          ><b>Sign in in your browser.</b> Log in to destiny.gg there (any provider, Twitch included) and tick
+          <i>Remember me</i>.</span
+        >
+        <br />
+        <button type="button" class="small" id="open">Open the destiny.gg login page</button>
+      </li>
+      <li>
+        <b>Open the cookies</b> for <code>https://www.destiny.gg</code> in that browser:
+        <ul class="how">
+          <li data-browser="chromium">
+            <b>Chrome / Edge / Brave / Opera:</b> press <code>F12</code>
+            <span class="mac">(Mac: <code>⌥⌘I</code>)</span> › <i>Application</i> › <i>Cookies</i> ›
+            <code>https://www.destiny.gg</code>
+          </li>
+          <li data-browser="firefox">
+            <b>Firefox:</b> press <code>F12</code> <span class="mac">(Mac: <code>⌥⌘I</code>)</span> › <i>Storage</i> ›
+            <i>Cookies</i> ›
+            <code>https://www.destiny.gg</code>
+          </li>
+          <li data-browser="safari">
+            <b>Safari:</b> enable <i>Settings › Advanced › Show features for web developers</i>, then <code>⌥⌘I</code> ›
+            <i>Storage</i> › <i>Cookies</i>
+          </li>
+        </ul>
+      </li>
+      <li><b>Copy the Value</b> of <code>sid</code> and of <code>rememberme</code> into the boxes below.</li>
+    </ol>
+
+    <form id="form" autocomplete="off">
+      <label for="sid">sid</label>
+      <input id="sid" type="password" spellcheck="false" autocomplete="off" />
+      <label for="rememberme">rememberme</label>
+      <input id="rememberme" type="password" spellcheck="false" autocomplete="off" />
+      <label class="show"><input id="reveal" type="checkbox" /> Show values</label>
+
+      <div id="status" role="status"></div>
+      <div class="row">
+        <button type="button" id="cancel">Cancel</button>
+        <button type="submit" id="submit" class="primary">Log in</button>
+      </div>
+    </form>
+
+    <p class="note" style="margin-top: 14px">
+      These two values work like a password: only paste them here. The app keeps them in its own cookie store, refreshes
+      the session by itself afterwards, and <i>Log Out</i> removes them.
+    </p>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const params = new URLSearchParams(location.search);
+      const browserMode = params.get('mode') === 'browser';
+      if (browserMode) {
+        $('title').textContent = 'Log in with your browser';
+        $('intro').textContent =
+          'Your browser opened the destiny.gg login page. Sign in there, then bring the session over to the app with two cookies.';
+        $('open').textContent = 'Open the login page again';
+      }
+      const isMac = params.get('platform') === 'darwin';
+      if (!isMac) {
+        document.querySelector('[data-browser="safari"]').hidden = true;
+        document.querySelectorAll('.mac').forEach((el) => (el.hidden = true));
+      }
+
+      const status = (text, cls) => {
+        $('status').textContent = text;
+        $('status').className = cls || '';
+      };
+      $('open').addEventListener('click', () => window.cookieLogin.openBrowser());
+      $('reveal').addEventListener('change', (e) => {
+        const type = e.target.checked ? 'text' : 'password';
+        $('sid').type = type;
+        $('rememberme').type = type;
+      });
+      $('cancel').addEventListener('click', () => window.cookieLogin.cancel());
+      $('form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const sid = $('sid').value.trim();
+        const rememberme = $('rememberme').value.trim();
+        if (!sid && !rememberme) {
+          status('Paste at least one of the two values.', 'err');
+          return;
+        }
+        $('submit').disabled = true;
+        status('Checking with destiny.gg…');
+        try {
+          const res = await window.cookieLogin.submit(sid, rememberme);
+          if (res && res.ok) {
+            status(`Logged in as ${res.nick}. You can close your browser tab.`, 'ok');
+          } else {
+            status((res && res.error) || 'Login failed.', 'err');
+            $('submit').disabled = false;
+          }
+        } catch (err) {
+          status(String(err && err.message ? err.message : err), 'err');
+          $('submit').disabled = false;
+        }
+      });
+      $('sid').focus();
+    </script>
+  </body>
+</html>

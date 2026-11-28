@@ -1,0 +1,992 @@
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  protocol,
+  screen,
+  session,
+  shell,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+  type MenuItemConstructorOptions,
+  type Session,
+  type WebContents,
+} from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { IPC, type ClientConfig, type MenuCommand, type WsEvent } from '../shared/ipc';
+import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
+import { DggSocket } from './dgg-socket';
+import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+const CHAT_PATH = '/embed/chat';
+const LOGIN_URL = `${DGG_ORIGIN}/login?follow=${encodeURIComponent(CHAT_PATH)}`;
+/** Login page opened in the user's default browser (lands on their profile). */
+const BROWSER_LOGIN_URL = `${DGG_ORIGIN}/login?follow=${encodeURIComponent('/profile')}`;
+const PARTITION = 'persist:dgg';
+const APP_ID = 'dggchat.desktop.app';
+const APP_SCHEME = 'app';
+const APP_HOST = 'chat';
+const APP_URL = `${APP_SCHEME}://${APP_HOST}/index.html`;
+const ROOT = __dirname; // dist-app/
+const RENDERER_DIR = path.join(ROOT, 'renderer');
+const ICON_PATH = path.join(ROOT, 'icon.png');
+
+/** destiny.gg pages that need the logged-in session open in an app window. */
+const IN_APP_DGG_PATHS = ['/profile', '/subscribe', '/donate', '/register'];
+/** destiny.gg paths that belong to the login / sign-up flow. */
+const AUTH_DGG_PATHS = ['/login', '/auth', '/oauth', '/register', '/impersonate'];
+
+// ---------------------------------------------------------------------------
+// Process setup
+// ---------------------------------------------------------------------------
+
+if (process.env.DGG_SELFTEST && process.env.DGG_SELFTEST_PROFILE) {
+  app.setPath('userData', process.env.DGG_SELFTEST_PROFILE);
+}
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false, stream: true },
+  },
+]);
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  process.exit(0);
+}
+
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
+
+// ---------------------------------------------------------------------------
+// Persistent window settings
+// ---------------------------------------------------------------------------
+
+interface WindowSettings {
+  bounds: { x?: number; y?: number; width: number; height: number };
+  maximized: boolean;
+  alwaysOnTop: boolean;
+  hideMenuBar: boolean;
+  zoomFactor: number;
+}
+
+const DEFAULT_SETTINGS: WindowSettings = {
+  bounds: { width: 440, height: 860 },
+  maximized: false,
+  alwaysOnTop: false,
+  hideMenuBar: false,
+  zoomFactor: 1,
+};
+
+let settings: WindowSettings = { ...DEFAULT_SETTINGS };
+let settingsPath = '';
+let saveTimer: NodeJS.Timeout | undefined;
+
+function loadSettings(): void {
+  settingsPath = path.join(app.getPath('userData'), 'window-settings.json');
+  try {
+    const raw: unknown = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    if (raw && typeof raw === 'object') settings = { ...DEFAULT_SETTINGS, ...(raw as Partial<WindowSettings>) };
+  } catch {
+    settings = { ...DEFAULT_SETTINGS };
+  }
+  if (!(settings.zoomFactor >= 0.5 && settings.zoomFactor <= 3)) settings.zoomFactor = 1;
+}
+
+function saveSettingsNow(): void {
+  clearTimeout(saveTimer);
+  if (!settingsPath) return;
+  try {
+    fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+    fs.writeFileSync(`${settingsPath}.tmp`, JSON.stringify(settings, null, 2));
+    fs.renameSync(`${settingsPath}.tmp`, settingsPath);
+  } catch (err) {
+    console.error('Failed to save settings:', err);
+  }
+}
+
+function saveSettings(): void {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveSettingsNow, 500);
+}
+
+// ---------------------------------------------------------------------------
+// URL helpers
+// ---------------------------------------------------------------------------
+
+function parseUrl(raw: string): URL | null {
+  try {
+    return new URL(raw);
+  } catch {
+    return null;
+  }
+}
+
+function isDggUrl(raw: string | URL): boolean {
+  const u = typeof raw === 'string' ? parseUrl(raw) : raw;
+  return !!u && u.protocol === 'https:' && isDggHost(u.hostname);
+}
+
+function isAppUrl(raw: string): boolean {
+  const u = parseUrl(raw);
+  return !!u && u.protocol === `${APP_SCHEME}:` && u.hostname === APP_HOST;
+}
+
+function pathStartsWith(pathname: string, prefixes: string[]): boolean {
+  const p = pathname.toLowerCase();
+  return prefixes.some((prefix) => p === prefix || p.startsWith(`${prefix}/`));
+}
+
+export const hooks = {
+  openExternal: (url: string): Promise<void> | void => shell.openExternal(url),
+  messageBox: (win: BrowserWindow, options: Electron.MessageBoxOptions): Promise<Electron.MessageBoxReturnValue> =>
+    dialog.showMessageBox(win, options),
+};
+
+function openExternalSafe(raw: string): void {
+  const u = parseUrl(raw);
+  if (!u) return;
+  if (u.protocol === 'https:' || u.protocol === 'http:' || u.protocol === 'mailto:') {
+    Promise.resolve(hooks.openExternal(u.toString())).catch((err) => console.error('openExternal failed:', err));
+  }
+}
+
+/** Strip Electron/app tokens so sites and OAuth providers see regular Chrome. */
+function makeUserAgent(ua: string): string {
+  const m = ua.match(
+    /^(Mozilla\/5\.0 \([^)]*\) AppleWebKit\/[\d.]+ \(KHTML, like Gecko\)).*?Chrome\/(\d+)[\d.]*.*?(Safari\/[\d.]+)/,
+  );
+  if (!m) return ua.replace(/\sElectron\/\S+/g, '');
+  return `${m[1]} Chrome/${m[2]}.0.0.0 ${m[3]}`;
+}
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+let mainWindow: BrowserWindow | null = null;
+let loginWindow: BrowserWindow | null = null;
+let cookieWindow: BrowserWindow | null = null;
+let dggSession: Session;
+let userAgent = '';
+let unreadCount = 0;
+const loginFlow = new Map<number, boolean>();
+
+const socket = new DggSocket(
+  (event: WsEvent) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.wsEvent, event);
+  },
+  async () => {
+    const cookies = await dggSession.cookies.get({ url: 'https://chat.destiny.gg/ws' });
+    return cookies
+      .filter((c) => /^[\w!#$%&'*+.^`|~-]+$/.test(c.name) && !/[;\r\n]/.test(c.value))
+      .map((c) => `${c.name}=${c.value}`)
+      .join('; ');
+  },
+  () => userAgent,
+);
+
+// ---------------------------------------------------------------------------
+// Sessions
+// ---------------------------------------------------------------------------
+
+function setupDggSession(): void {
+  dggSession = session.fromPartition(PARTITION);
+  userAgent = makeUserAgent(dggSession.getUserAgent());
+  dggSession.setUserAgent(userAgent);
+  app.userAgentFallback = userAgent;
+
+  const major = (process.versions.chrome || '0').split('.')[0];
+  const brands = `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not_A Brand";v="99"`;
+  dggSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    const headers = details.requestHeaders;
+    for (const key of Object.keys(headers)) {
+      const lower = key.toLowerCase();
+      if (lower === 'sec-ch-ua') headers[key] = brands;
+      else if (lower === 'sec-ch-ua-full-version-list') delete headers[key];
+    }
+    callback({ requestHeaders: headers });
+  });
+
+  const allowed = new Set(['notifications', 'clipboard-sanitized-write', 'fullscreen']);
+  dggSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    callback(allowed.has(permission) && isDggUrl(details?.requestingUrl ?? ''));
+  });
+  dggSession.setPermissionCheckHandler((_wc, permission, origin) => allowed.has(permission) && isDggUrl(origin ?? ''));
+  dggSession.on('will-download', (_e, item) => item.cancel());
+}
+
+function setupAppSession(): void {
+  const ses = session.defaultSession;
+  ses.setUserAgent(userAgent);
+  ses.protocol.handle(APP_SCHEME, async (request) => {
+    const url = parseUrl(request.url);
+    if (!url || url.hostname !== APP_HOST) return new Response('Not found', { status: 404 });
+    const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
+    const file = path.normalize(path.join(RENDERER_DIR, rel));
+    if (!file.startsWith(RENDERER_DIR + path.sep)) return new Response('Forbidden', { status: 403 });
+    try {
+      const data = await fs.promises.readFile(file);
+      return new Response(data, { headers: { 'Content-Type': contentType(file), 'Cache-Control': 'no-cache' } });
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
+
+  const allowed = new Set(['notifications', 'clipboard-sanitized-write']);
+  ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    callback(allowed.has(permission) && isAppUrl(details?.requestingUrl ?? ''));
+  });
+  ses.setPermissionCheckHandler((_wc, permission, origin) => allowed.has(permission) && isAppUrl(origin ?? ''));
+  ses.on('will-download', (_e, item) => item.cancel());
+}
+
+function contentType(file: string): string {
+  switch (path.extname(file).toLowerCase()) {
+    case '.html':
+      return 'text/html; charset=utf-8';
+    case '.js':
+      return 'text/javascript; charset=utf-8';
+    case '.css':
+      return 'text/css; charset=utf-8';
+    case '.svg':
+      return 'image/svg+xml';
+    case '.png':
+      return 'image/png';
+    case '.json':
+      return 'application/json';
+    case '.woff2':
+      return 'font/woff2';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Navigation guards (every webContents)
+// ---------------------------------------------------------------------------
+
+function allowLoginNavigation(contents: WebContents, raw: string): boolean {
+  const u = parseUrl(raw);
+  if (!u || u.protocol !== 'https:') return false;
+  if (isDggUrl(u)) return true;
+  return loginFlow.get(contents.id) === true;
+}
+
+function handleWindowOpen(raw: string): void {
+  const u = parseUrl(raw);
+  if (!u) return;
+  if (isDggUrl(u) && pathStartsWith(u.pathname, IN_APP_DGG_PATHS)) {
+    openDggPageWindow(u.toString());
+    return;
+  }
+  openExternalSafe(u.toString());
+}
+
+app.on('web-contents-created', (_event, contents) => {
+  const contentsId = contents.id;
+  contents.on('will-attach-webview', (event) => event.preventDefault());
+
+  contents.setWindowOpenHandler(({ url }) => {
+    const u = parseUrl(url);
+    const isPopupLogin =
+      loginFlow.get(contents.id) === true &&
+      (url === 'about:blank' || (!!u && u.protocol === 'https:' && !isDggUrl(u)));
+    if (isPopupLogin) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 720,
+          autoHideMenuBar: true,
+          icon: process.platform === 'darwin' ? undefined : ICON_PATH,
+          webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false },
+        },
+      };
+    }
+    handleWindowOpen(url);
+    return { action: 'deny' };
+  });
+
+  contents.on('did-create-window', (child) => {
+    if (loginFlow.get(contents.id) === true) loginFlow.set(child.webContents.id, true);
+    child.setMenuBarVisibility(false);
+  });
+
+  contents.on('will-navigate', (event) => {
+    const url = event.url;
+    if (mainWindow && contents === mainWindow.webContents) {
+      // The chat UI never navigates; links go to the browser.
+      event.preventDefault();
+      openExternalSafe(url);
+      return;
+    }
+    if (isAppUrl(url) || !allowLoginNavigation(contents, url)) {
+      event.preventDefault();
+      openExternalSafe(url);
+    }
+  });
+
+  contents.on('will-frame-navigate', (event) => {
+    if (event.isMainFrame) return;
+    const u = parseUrl(event.url);
+    if (u && !['https:', 'http:', 'about:', 'data:', 'blob:'].includes(u.protocol)) event.preventDefault();
+  });
+
+  contents.on('destroyed', () => loginFlow.delete(contentsId));
+  contents.on('context-menu', (_e, params) => {
+    if (contents.getType() === 'window') showContextMenu(contents, params);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Context menu
+// ---------------------------------------------------------------------------
+
+function showContextMenu(contents: WebContents, params: Electron.ContextMenuParams): void {
+  const template: MenuItemConstructorOptions[] = [];
+  const win = BrowserWindow.fromWebContents(contents);
+
+  if (params.misspelledWord) {
+    for (const suggestion of params.dictionarySuggestions.slice(0, 6)) {
+      template.push({ label: suggestion, click: () => contents.replaceMisspelling(suggestion) });
+    }
+    if (params.dictionarySuggestions.length === 0) template.push({ label: 'No suggestions', enabled: false });
+    template.push({
+      label: 'Add to Dictionary',
+      click: () => contents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
+    });
+    template.push({ type: 'separator' });
+  }
+  if (params.linkURL && /^(https?|mailto):/i.test(params.linkURL)) {
+    const link = params.linkURL;
+    template.push({ label: 'Open Link in Browser', click: () => openExternalSafe(link) });
+    template.push({ label: 'Copy Link Address', click: () => clipboard.writeText(link) });
+    template.push({ type: 'separator' });
+  }
+  if (params.mediaType === 'image' && /^https?:/i.test(params.srcURL)) {
+    const src = params.srcURL;
+    template.push({ label: 'Copy Image', click: () => contents.copyImageAt(params.x, params.y) });
+    template.push({ label: 'Copy Image Address', click: () => clipboard.writeText(src) });
+    template.push({ label: 'Open Image in Browser', click: () => openExternalSafe(src) });
+    template.push({ type: 'separator' });
+  }
+  const f = params.editFlags;
+  if (params.isEditable) {
+    template.push(
+      { label: 'Undo', role: 'undo', enabled: f.canUndo },
+      { label: 'Redo', role: 'redo', enabled: f.canRedo },
+      { type: 'separator' },
+      { label: 'Cut', role: 'cut', enabled: f.canCut },
+      { label: 'Copy', role: 'copy', enabled: f.canCopy },
+      { label: 'Paste', role: 'paste', enabled: f.canPaste },
+      { label: 'Paste as Plain Text', role: 'pasteAndMatchStyle', enabled: f.canPaste },
+      { label: 'Select All', role: 'selectAll', enabled: f.canSelectAll },
+    );
+  } else if (params.selectionText && params.selectionText.trim()) {
+    template.push({ label: 'Copy', role: 'copy', enabled: f.canCopy });
+  }
+  if (!app.isPackaged) {
+    if (template.length && template[template.length - 1]!.type !== 'separator') template.push({ type: 'separator' });
+    template.push({ label: 'Inspect Element', click: () => contents.inspectElement(params.x, params.y) });
+  }
+  while (template.length && template[template.length - 1]!.type === 'separator') template.pop();
+  if (template.length === 0) return;
+  Menu.buildFromTemplate(template).popup(win ? { window: win } : {});
+}
+
+// ---------------------------------------------------------------------------
+// Main window
+// ---------------------------------------------------------------------------
+
+function boundsVisible(b: WindowSettings['bounds']): boolean {
+  if (typeof b.x !== 'number' || typeof b.y !== 'number') return false;
+  const { x, y } = b;
+  return screen.getAllDisplays().some(({ workArea: a }) => {
+    const ox = Math.min(x + b.width, a.x + a.width) - Math.max(x, a.x);
+    const oy = Math.min(y + b.height, a.y + a.height) - Math.max(y, a.y);
+    return ox >= 100 && oy >= 50;
+  });
+}
+
+function createMainWindow(): void {
+  const saved = settings.bounds;
+  const width = Math.max(320, Number(saved.width) || DEFAULT_SETTINGS.bounds.width);
+  const height = Math.max(400, Number(saved.height) || DEFAULT_SETTINGS.bounds.height);
+  const position = boundsVisible({ ...saved, width, height }) ? { x: saved.x, y: saved.y } : {};
+
+  mainWindow = new BrowserWindow({
+    width,
+    height,
+    ...position,
+    minWidth: 300,
+    minHeight: 360,
+    title: 'DGG Chat',
+    icon: process.platform === 'darwin' ? undefined : ICON_PATH,
+    backgroundColor: '#111214',
+    show: false,
+    alwaysOnTop: settings.alwaysOnTop,
+    autoHideMenuBar: settings.hideMenuBar,
+    webPreferences: {
+      preload: path.join(ROOT, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webviewTag: false,
+      spellcheck: true,
+      backgroundThrottling: false,
+    },
+  });
+  const win = mainWindow;
+  if (settings.hideMenuBar) win.setMenuBarVisibility(false);
+  if (settings.maximized) win.maximize();
+
+  win.once('ready-to-show', () => win.show());
+  setTimeout(() => !win.isDestroyed() && !win.isVisible() && win.show(), 5000);
+
+  const rememberBounds = () => {
+    if (win.isDestroyed()) return;
+    settings.maximized = win.isMaximized();
+    if (!settings.maximized && !win.isMinimized() && !win.isFullScreen()) settings.bounds = win.getBounds();
+    saveSettings();
+  };
+  win.on('resize', rememberBounds);
+  win.on('move', rememberBounds);
+  win.on('close', () => {
+    rememberBounds();
+    saveSettingsNow();
+  });
+  win.on('closed', () => {
+    mainWindow = null;
+    socket.disconnect();
+  });
+  win.on('focus', () => win.flashFrame(false));
+
+  const wc = win.webContents;
+  wc.on('did-finish-load', () => wc.setZoomFactor(settings.zoomFactor));
+  wc.on('zoom-changed', (_e, direction) => setZoom(settings.zoomFactor + (direction === 'in' ? 0.1 : -0.1)));
+  wc.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const mod = process.platform === 'darwin' ? input.meta : input.control;
+    if (mod && !input.alt && input.key === '+') {
+      event.preventDefault();
+      setZoom(settings.zoomFactor + 0.1);
+    }
+  });
+  wc.on('render-process-gone', (_e, details) => {
+    if (details.reason !== 'clean-exit') setTimeout(() => !win.isDestroyed() && wc.reload(), 1000);
+  });
+
+  wc.loadURL(APP_URL).catch(() => {});
+}
+
+function focusMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (!mainWindow.isVisible()) mainWindow.show();
+  mainWindow.focus();
+}
+
+function attention(): void {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isFocused()) return;
+  if (process.platform === 'darwin') app.dock?.bounce('informational');
+  else mainWindow.flashFrame(true);
+}
+
+function setZoom(factor: number): void {
+  const z = Math.round(Math.min(3, Math.max(0.5, factor)) * 10) / 10;
+  settings.zoomFactor = z;
+  saveSettings();
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.setZoomFactor(z);
+}
+
+function sendMenuCommand(command: MenuCommand): void {
+  focusMainWindow();
+  mainWindow?.webContents.send(IPC.menuCommand, command);
+}
+
+function notifyAuthChanged(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.authChanged);
+}
+
+// ---------------------------------------------------------------------------
+// destiny.gg pages, login, logout
+// ---------------------------------------------------------------------------
+
+const REMEMBER_ME_SCRIPT = `(() => {
+  for (const cb of document.querySelectorAll('input[type="checkbox"][name="rememberme"]')) {
+    if (!cb.checked) {
+      cb.checked = true;
+      cb.dispatchEvent(new Event('input', { bubbles: true }));
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+})();`;
+
+function dggWindowOptions(width: number, height: number, title: string): Electron.BrowserWindowConstructorOptions {
+  return {
+    width,
+    height,
+    title,
+    icon: process.platform === 'darwin' ? undefined : ICON_PATH,
+    backgroundColor: '#141414',
+    autoHideMenuBar: true,
+    webPreferences: {
+      partition: PARTITION,
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webviewTag: false,
+      spellcheck: true,
+    },
+  };
+}
+
+function openDggPageWindow(url: string): void {
+  const win = new BrowserWindow(dggWindowOptions(1100, 800, 'destiny.gg'));
+  win.setMenuBarVisibility(false);
+  win.webContents.loadURL(url).catch(() => {});
+}
+
+/** Returns the logged-in nick for the app session, or null for a guest. */
+async function fetchCurrentUser(): Promise<string | null> {
+  const res = await proxyRequest(dggSession, { url: `${DGG_ORIGIN}/api/chat/me`, credentials: true });
+  if (res.status !== 200) return null;
+  try {
+    const body = JSON.parse(res.body) as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object') return null;
+    // Accept both a bare user object and a { success, data: user } envelope.
+    const inner = body.data && typeof body.data === 'object' ? (body.data as Record<string, unknown>) : body;
+    if (body.success === false) return null;
+    const nick = inner.nick ?? inner.username;
+    return typeof nick === 'string' && nick ? nick : 'your account';
+  } catch {
+    return null;
+  }
+}
+
+function openLoginWindow(): void {
+  if (loginWindow && !loginWindow.isDestroyed()) {
+    loginWindow.focus();
+    return;
+  }
+  const win = new BrowserWindow(dggWindowOptions(560, 780, 'Log in to destiny.gg'));
+  loginWindow = win;
+  win.setMenuBarVisibility(false);
+  const wc = win.webContents;
+  loginFlow.set(wc.id, true);
+  let finishing = false;
+
+  const finishIfLoggedIn = async () => {
+    if (finishing) return;
+    finishing = true;
+    const nick = await fetchCurrentUser();
+    if (nick) {
+      if (!win.isDestroyed()) win.close();
+      notifyAuthChanged();
+    } else {
+      finishing = false;
+    }
+  };
+
+  // After a successful sign-in the site sends the browser to `follow`
+  // (/embed/chat). Stop there: the session cookies are already stored.
+  const intercept = (event: Electron.Event, raw: string) => {
+    const u = parseUrl(raw);
+    if (u && isDggUrl(u) && !pathStartsWith(u.pathname, AUTH_DGG_PATHS) && u.pathname !== '/') {
+      if (pathStartsWith(u.pathname, [CHAT_PATH])) {
+        event.preventDefault();
+        void finishIfLoggedIn();
+      }
+    }
+  };
+  wc.on('will-redirect', (event) => intercept(event, event.url));
+  wc.on('will-navigate', (event) => intercept(event, event.url));
+  let offeredBrowser = false;
+  wc.on('did-navigate', (_e, raw) => {
+    const u = parseUrl(raw);
+    if (u && isDggUrl(u) && !pathStartsWith(u.pathname, AUTH_DGG_PATHS)) void finishIfLoggedIn();
+    // Twitch rejects sign-ins from embedded browsers ("browser not supported",
+    // error 5025) before the password step. Offer the system browser instead.
+    if (u && !offeredBrowser && (u.hostname === 'twitch.tv' || u.hostname.endsWith('.twitch.tv'))) {
+      offeredBrowser = true;
+      void hooks
+        .messageBox(win, {
+          type: 'info',
+          buttons: ['Sign in with my browser', 'Try here anyway'],
+          defaultId: 0,
+          cancelId: 1,
+          title: 'Twitch sign-in',
+          message: 'Twitch usually refuses sign-in inside apps.',
+          detail:
+            'It shows "Your browser is not supported" before the password step. Sign in with your normal browser instead, then copy two cookies into the app (the app shows you how).',
+        })
+        .then(({ response }) => {
+          if (response !== 0) return;
+          if (!win.isDestroyed()) win.close();
+          loginWithBrowser();
+        });
+    }
+  });
+  wc.on('did-finish-load', () => {
+    const u = parseUrl(wc.getURL());
+    if (u && isDggUrl(u) && pathStartsWith(u.pathname, ['/login'])) {
+      wc.executeJavaScriptInIsolatedWorld(1337, [{ code: REMEMBER_ME_SCRIPT }]).catch(() => {});
+    }
+  });
+  win.on('closed', () => {
+    if (loginWindow === win) loginWindow = null;
+  });
+  wc.loadURL(LOGIN_URL).catch(() => {});
+}
+
+async function logout(): Promise<void> {
+  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const options: Electron.MessageBoxOptions = {
+    type: 'question',
+    buttons: ['Log out', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    title: 'Log out',
+    message: 'Log out of destiny.gg in this app?',
+    detail: 'This removes the saved login from this app. Your chat settings stay.',
+  };
+  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  if (response !== 0) return;
+  await dggSession.clearStorageData({ storages: ['cookies'] });
+  await dggSession.cookies.flushStore().catch(() => {});
+  notifyAuthChanged();
+}
+
+/** Sign in in the default browser, then paste the session cookies here. */
+function loginWithBrowser(): void {
+  openExternalSafe(BROWSER_LOGIN_URL);
+  openCookieLogin('browser');
+}
+
+function openCookieLogin(mode: 'manual' | 'browser' = 'manual'): void {
+  if (cookieWindow && !cookieWindow.isDestroyed()) {
+    cookieWindow.focus();
+    return;
+  }
+  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const win = new BrowserWindow({
+    width: 560,
+    height: 720,
+    ...(parent ? { parent } : {}),
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    title: 'Log in with session cookies',
+    icon: process.platform === 'darwin' ? undefined : ICON_PATH,
+    backgroundColor: '#1a1a1a',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(ROOT, 'cookie-preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+  cookieWindow = win;
+  win.setMenuBarVisibility(false);
+  win.on('closed', () => {
+    if (cookieWindow === win) cookieWindow = null;
+  });
+  win
+    .loadFile(path.join(ROOT, 'pages', 'cookie-login.html'), { query: { mode, platform: process.platform } })
+    .catch(() => {});
+}
+
+const COOKIE_VALUE_RE = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]{1,4096}$/;
+
+async function applySessionCookies(
+  sidRaw: unknown,
+  remRaw: unknown,
+): Promise<{ ok: boolean; error?: string; nick?: string }> {
+  const sid = typeof sidRaw === 'string' ? sidRaw.trim() : '';
+  const rememberme = typeof remRaw === 'string' ? remRaw.trim() : '';
+  if (!sid && !rememberme) return { ok: false, error: 'Enter at least one cookie value.' };
+  if (sid && !COOKIE_VALUE_RE.test(sid)) return { ok: false, error: 'The sid value contains invalid characters.' };
+  if (rememberme && !COOKIE_VALUE_RE.test(rememberme)) {
+    return { ok: false, error: 'The rememberme value contains invalid characters.' };
+  }
+  const now = Date.now() / 1000;
+  const base = {
+    url: DGG_ORIGIN,
+    domain: '.destiny.gg',
+    path: '/',
+    secure: true,
+    httpOnly: true,
+    sameSite: 'lax' as const,
+  };
+  for (const name of ['sid', 'rememberme']) {
+    for (const c of await dggSession.cookies.get({ name })) {
+      const host = (c.domain ?? '').replace(/^\./, '');
+      if (!isDggHost(host)) continue;
+      await dggSession.cookies.remove(`https://${host}${c.path || '/'}`, c.name).catch(() => {});
+    }
+  }
+  if (sid) await dggSession.cookies.set({ ...base, name: 'sid', value: sid, expirationDate: now + 30 * 86400 });
+  if (rememberme) {
+    await dggSession.cookies.set({ ...base, name: 'rememberme', value: rememberme, expirationDate: now + 365 * 86400 });
+  }
+  await dggSession.cookies.flushStore().catch(() => {});
+  const nick = await fetchCurrentUser();
+  if (!nick) {
+    return {
+      ok: false,
+      error: 'destiny.gg did not accept these cookies. Copy them again from a logged-in browser and retry.',
+    };
+  }
+  notifyAuthChanged();
+  return { ok: true, nick };
+}
+
+async function showAccountStatus(): Promise<void> {
+  const nick = await fetchCurrentUser();
+  const options: Electron.MessageBoxOptions = {
+    type: 'info',
+    title: 'Account',
+    message: nick ? `Logged in as ${nick}` : 'Not logged in',
+    detail: nick ? '' : 'Use Account › Log In to sign in with your destiny.gg account.',
+  };
+  if (mainWindow) await dialog.showMessageBox(mainWindow, options);
+  else await dialog.showMessageBox(options);
+}
+
+// ---------------------------------------------------------------------------
+// Client configuration (scraped from the official chat page)
+// ---------------------------------------------------------------------------
+
+async function loadClientConfig(): Promise<ClientConfig> {
+  // Loading the chat page the way the website does also lets the site turn a
+  // `rememberme` cookie into a fresh session before the websocket connects.
+  const res = await proxyRequest(dggSession, {
+    url: `${DGG_ORIGIN}${CHAT_PATH}`,
+    credentials: true,
+    headers: { Accept: 'text/html,application/xhtml+xml' },
+  });
+  if (!res.ok) return { ...DEFAULT_CONFIG, cacheKey: String(Date.now()) };
+  const config = parseClientConfig(res.body);
+  if (!config.cacheKey) config.cacheKey = String(Date.now());
+  return config;
+}
+
+// ---------------------------------------------------------------------------
+// IPC
+// ---------------------------------------------------------------------------
+
+function fromChatUi(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
+  return !!mainWindow && event.sender === mainWindow.webContents && isAppUrl(event.senderFrame?.url ?? '');
+}
+
+function registerIpc(): void {
+  ipcMain.on(IPC.wsConnect, (event, url: unknown) => {
+    if (fromChatUi(event) && typeof url === 'string') void socket.connect(url);
+  });
+  ipcMain.on(IPC.wsDisconnect, (event) => {
+    if (fromChatUi(event)) socket.disconnect();
+  });
+  ipcMain.on(IPC.wsSend, (event, frame: unknown) => {
+    if (fromChatUi(event) && typeof frame === 'string' && frame.length <= 65536) socket.send(frame);
+  });
+  ipcMain.handle(IPC.http, (event, request) => {
+    if (!fromChatUi(event)) return { ok: false, status: 0, body: 'denied', contentType: '' };
+    return proxyRequest(dggSession, request);
+  });
+  ipcMain.handle(IPC.clientConfig, (event) => (fromChatUi(event) ? loadClientConfig() : DEFAULT_CONFIG));
+  ipcMain.on(IPC.login, (event) => fromChatUi(event) && openLoginWindow());
+  ipcMain.on(IPC.logout, (event) => fromChatUi(event) && void logout());
+  ipcMain.on(IPC.cookieLogin, (event) => fromChatUi(event) && openCookieLogin());
+  ipcMain.on(IPC.loginBrowser, (event) => fromChatUi(event) && loginWithBrowser());
+  ipcMain.on(IPC.openExternal, (event, url: unknown) => {
+    if (fromChatUi(event) && typeof url === 'string') openExternalSafe(url);
+  });
+  ipcMain.on(IPC.openDggPage, (event, url: unknown) => {
+    if (fromChatUi(event) && typeof url === 'string') handleWindowOpen(url);
+  });
+  ipcMain.on(IPC.attention, (event) => fromChatUi(event) && attention());
+  ipcMain.on(IPC.focusWindow, (event) => fromChatUi(event) && focusMainWindow());
+  ipcMain.on(IPC.setUnread, (event, count: unknown) => {
+    if (!fromChatUi(event) || typeof count !== 'number' || !Number.isFinite(count)) return;
+    const n = Math.max(0, Math.floor(count));
+    if (n > unreadCount) attention();
+    unreadCount = n;
+    if (process.platform !== 'win32') app.setBadgeCount(n);
+  });
+  ipcMain.handle(IPC.appInfo, () => ({
+    version: app.getVersion(),
+    platform: process.platform,
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+  }));
+
+  ipcMain.handle(IPC.cookieSubmit, async (event, payload: { sid?: unknown; rememberme?: unknown } | undefined) => {
+    if (!cookieWindow || event.sender !== cookieWindow.webContents) return { ok: false, error: 'Not allowed.' };
+    try {
+      const result = await applySessionCookies(payload?.sid, payload?.rememberme);
+      if (result.ok) setTimeout(() => cookieWindow && !cookieWindow.isDestroyed() && cookieWindow.close(), 1200);
+      return result;
+    } catch (err) {
+      return { ok: false, error: `Could not set cookies: ${(err as Error).message}` };
+    }
+  });
+  ipcMain.on(IPC.cookieOpenBrowser, (event) => {
+    if (cookieWindow && event.sender === cookieWindow.webContents) openExternalSafe(BROWSER_LOGIN_URL);
+  });
+  ipcMain.on(IPC.cookieCancel, (event) => {
+    if (cookieWindow && event.sender === cookieWindow.webContents) cookieWindow.close();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Application menu
+// ---------------------------------------------------------------------------
+
+function buildMenu(): void {
+  const isMac = process.platform === 'darwin';
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac ? [{ role: 'appMenu' as const }] : []),
+    {
+      label: isMac ? 'Account' : 'File',
+      submenu: [
+        { label: 'Log In…', click: () => openLoginWindow() },
+        { label: 'Log In with Browser… (for Twitch)', click: () => loginWithBrowser() },
+        { label: 'Log In with Session Cookies…', click: () => openCookieLogin() },
+        { label: 'Account Status', click: () => void showAccountStatus() },
+        { label: 'Log Out', click: () => void logout() },
+        { type: 'separator' },
+        { label: 'Open destiny.gg in Browser', click: () => openExternalSafe(DGG_ORIGIN) },
+        { label: 'Open Profile', click: () => openDggPageWindow(`${DGG_ORIGIN}/profile`) },
+        ...(isMac ? [] : [{ type: 'separator' as const }, { role: 'quit' as const }]),
+      ],
+    },
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Chat Settings', accelerator: 'CmdOrCtrl+,', click: () => sendMenuCommand('open-settings') },
+        { label: 'Reconnect', accelerator: 'CmdOrCtrl+Shift+R', click: () => sendMenuCommand('reconnect') },
+        {
+          label: 'Reload App',
+          accelerator: 'CmdOrCtrl+R',
+          click: () => mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.reload(),
+        },
+        { type: 'separator' },
+        { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => setZoom(settings.zoomFactor + 0.1) },
+        { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => setZoom(settings.zoomFactor - 0.1) },
+        { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: () => setZoom(1) },
+        { type: 'separator' },
+        {
+          label: 'Always on Top',
+          type: 'checkbox',
+          checked: settings.alwaysOnTop,
+          accelerator: 'CmdOrCtrl+Shift+T',
+          click: (item) => {
+            settings.alwaysOnTop = item.checked;
+            saveSettings();
+            mainWindow?.setAlwaysOnTop(item.checked);
+          },
+        },
+        ...(isMac
+          ? []
+          : [
+              {
+                label: 'Hide Menu Bar (press Alt to show)',
+                type: 'checkbox' as const,
+                checked: settings.hideMenuBar,
+                click: (item: Electron.MenuItem) => {
+                  settings.hideMenuBar = item.checked;
+                  saveSettings();
+                  mainWindow?.setAutoHideMenuBar(item.checked);
+                  mainWindow?.setMenuBarVisibility(!item.checked);
+                },
+              },
+            ]),
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+        {
+          label: 'Toggle Developer Tools',
+          accelerator: isMac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I',
+          click: () => mainWindow?.webContents.toggleDevTools(),
+        },
+      ],
+    },
+    { role: 'windowMenu' },
+    {
+      role: 'help',
+      submenu: [
+        {
+          label: 'About DGG Chat',
+          click: () => {
+            const options: Electron.MessageBoxOptions = {
+              type: 'info',
+              title: 'About DGG Chat',
+              message: `DGG Chat ${app.getVersion()}`,
+              detail: `Desktop client for destiny.gg chat.\nElectron ${process.versions.electron} · Chromium ${process.versions.chrome}\n\nNot affiliated with destiny.gg.`,
+            };
+            if (mainWindow) void dialog.showMessageBox(mainWindow, options);
+            else void dialog.showMessageBox(options);
+          },
+        },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ---------------------------------------------------------------------------
+// Lifecycle
+// ---------------------------------------------------------------------------
+
+app.on('second-instance', () => focusMainWindow());
+
+app.whenReady().then(() => {
+  loadSettings();
+  setupDggSession();
+  setupAppSession();
+  registerIpc();
+  buildMenu();
+  createMainWindow();
+
+  const selftest = path.join(ROOT, '..', 'scripts', 'selftest.cjs');
+  if (process.env.DGG_SELFTEST && !app.isPackaged && fs.existsSync(selftest)) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require(selftest)({
+      app,
+      hooks,
+      getMainWindow: () => mainWindow,
+      getLoginWindow: () => loginWindow,
+      openLoginWindow,
+      openCookieLogin,
+      getCookieWindow: () => cookieWindow,
+      dggSession: () => dggSession,
+      loginFlow,
+    });
+  }
+
+  app.on('activate', () => focusMainWindow());
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('before-quit', () => {
+  saveSettingsNow();
+  socket.disconnect();
+  dggSession?.cookies.flushStore().catch(() => {});
+});

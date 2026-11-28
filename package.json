@@ -1,0 +1,100 @@
+{
+  "name": "dgg-chat-desktop",
+  "productName": "DGG Chat",
+  "version": "2.0.0",
+  "description": "Standalone desktop client for destiny.gg chat",
+  "homepage": "https://www.destiny.gg",
+  "desktopName": "dgg-chat-desktop.desktop",
+  "main": "dist-app/main.js",
+  "author": {
+    "name": "DGG Chat Desktop",
+    "email": "noreply@example.com"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:dev": "node scripts/build.mjs --dev",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run typecheck && npm run format:check && npm test && npm run build",
+    "selftest": "npm run build && node scripts/run-selftest.js",
+    "icon": "node scripts/make-icon.js",
+    "clean": "node scripts/clean.mjs",
+    "dist:win": "npm run check && electron-builder --win --x64",
+    "dist:mac": "npm run check && electron-builder --mac",
+    "dist:linux": "npm run check && electron-builder --linux --x64",
+    "dist:linux:wsl": "wsl -e bash scripts/linux-in-wsl.sh"
+  },
+  "build": {
+    "appId": "dggchat.desktop.app",
+    "productName": "DGG Chat",
+    "artifactName": "DGG-Chat-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "dist-app/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
+    "portable": {
+      "artifactName": "DGG-Chat-${version}-portable.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.social-networking",
+      "identity": "-",
+      "icon": "build/icon.png"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb",
+        "tar.gz"
+      ],
+      "category": "Network",
+      "icon": "build/icon.png",
+      "synopsis": "Desktop client for destiny.gg chat",
+      "syncDesktopName": true
+    }
+  },
+  "devDependencies": {
+    "@types/md5": "2.3.6",
+    "@types/ws": "8.18.2",
+    "dayjs": "1.11.23",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "linkifyjs": "4.4.0",
+    "md5": "2.3.0",
+    "prettier": "3.10.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "ws": "8.23.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

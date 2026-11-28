@@ -1,0 +1,678 @@
+'use strict';
+
+// End-to-end checks of the real app against live destiny.gg (guest session).
+// Server events marked "simulated" are injected locally with
+// source.dispatchRaw(); nothing is sent to destiny.gg except guest reads.
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+module.exports = function selftest(ctx) {
+  const {
+    app,
+    hooks,
+    getMainWindow,
+    getLoginWindow,
+    openLoginWindow,
+    openCookieLogin,
+    getCookieWindow,
+    dggSession,
+    loginFlow,
+  } = ctx;
+  const outDir = process.env.DGG_SELFTEST_OUT || path.join(app.getPath('temp'), 'dgg-selftest');
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const opened = [];
+  hooks.openExternal = async (url) => {
+    opened.push(url);
+  };
+
+  const results = [];
+  const check = (name, ok, info) => {
+    results.push({ name, ok: !!ok, info });
+    const detail = info === undefined ? '' : `  ->  ${JSON.stringify(info).slice(0, 220)}`;
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail}`);
+  };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitFor = async (fn, timeout = 20000, step = 200) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      try {
+        if (await fn()) return true;
+      } catch {
+        /* retry */
+      }
+      await wait(step);
+    }
+    return false;
+  };
+  const shot = async (wc, name) => {
+    try {
+      const img = await wc.capturePage();
+      fs.writeFileSync(path.join(outDir, `${name}.png`), img.toPNG());
+    } catch (err) {
+      console.log(`(screenshot ${name} failed: ${err.message})`);
+    }
+  };
+
+  const consoleErrors = [];
+  getMainWindow().webContents.on('console-message', (event) => {
+    const level = event.level ?? '';
+    if (level === 'error' || level === 'warning') {
+      consoleErrors.push(`${level}: ${event.message}`);
+      console.log(`[renderer ${level}] ${event.message}`);
+    }
+  });
+
+  (async () => {
+    const win = getMainWindow();
+    const wc = win.webContents;
+    const R = (code) =>
+      wc.executeJavaScript(
+        `(async () => { const c = window.__dggChat; try { ${code} } catch (e) { throw new Error(String(e && e.stack || e)); } })()`,
+      );
+    const lastLines = (n = 6) =>
+      R(
+        `return c.mainWindow.messages.slice(-${n}).map(m => m.type + ':' + (m.el?.textContent ?? '').replace(/\\s+/g,' ').trim());`,
+      );
+    const sim = (frame) => R(`c.source.dispatchRaw(${JSON.stringify(frame)}); return true;`);
+
+    await waitFor(() => wc.executeJavaScript('!!window.__dggChat'), 20000);
+    check('renderer booted from app://', wc.getURL().startsWith('app://chat/'), wc.getURL());
+
+    // --- connection ---------------------------------------------------------
+    const connected = await waitFor(
+      () => R('return c.source.isConnected() && c.mainWindow.messages.length > 20'),
+      45000,
+    );
+    check(
+      'connected to wss://chat.destiny.gg and got HISTORY',
+      connected,
+      await R('return c.mainWindow.messages.length'),
+    );
+    await waitFor(
+      () => R("return c.mainWindow.messages.some(m => m.type === 'STATUS' && /^Connected as/.test(m.message))"),
+      15000,
+    );
+    const status = await R("return c.mainWindow.messages.filter(m => m.type === 'STATUS').map(m => m.message)");
+    check(
+      'NAMES status line as guest',
+      status.some((s) => /^Connected as Guest\. Serving \d+ connections and \d+ users\.$/.test(s)),
+      status,
+    );
+    check(
+      'config scraped from /embed/chat',
+      await R("return c.config.cdn.startsWith('https://') && c.config.cacheKey.length > 3"),
+      await R('return c.config'),
+    );
+
+    // --- emotes & flairs ----------------------------------------------------
+    await waitFor(() => R('return c.emotes.all.length > 100 && c.flairs.list.length > 10'), 20000);
+    check('emotes.json loaded', await R('return c.emotes.all.length > 100'), await R('return c.emotes.all.length'));
+    check('flairs.json loaded', await R('return c.flairs.list.length > 10'), await R('return c.flairs.list.length'));
+    const cssOk = await waitFor(
+      () =>
+        R(`const e = document.querySelector('.chat-lines .msg-user .text .emote'); if (!e) return false;
+           const s = getComputedStyle(e); return s.backgroundImage.startsWith('url(') && parseFloat(s.width) > 5;`),
+      20000,
+    );
+    check(
+      'dgg emote stylesheet draws emotes in messages',
+      cssOk,
+      await R(
+        `const e=document.querySelector('.chat-lines .emote'); return e ? [e.dataset.emote, getComputedStyle(e).width, getComputedStyle(e).backgroundImage.slice(0,60)] : null`,
+      ),
+    );
+    const flairOk = await R(
+      `const f=[...document.querySelectorAll('.chat-lines .flair')].find(x=>getComputedStyle(x).display!=='none'); return f ? getComputedStyle(f).backgroundImage.startsWith('url(') : 'no visible flair yet'`,
+    );
+    check('dgg flair stylesheet draws flair icons', flairOk === true || flairOk === 'no visible flair yet', flairOk);
+    const undrawn = await R(
+      `return [...document.querySelectorAll('.chat-lines .text .emote')].filter(e => getComputedStyle(e).backgroundImage === 'none' && !getComputedStyle(e, '::before').backgroundImage.startsWith('url(')).map(e => e.dataset.emote)`,
+    );
+    check('every emote in chat has its image', undrawn.length === 0, undrawn.slice(0, 10));
+    check(
+      'user list populated from NAMES',
+      await R("return c.menus.get('users').size > 50"),
+      await R("return c.menus.get('users').size"),
+    );
+    await shot(wc, '1-chat');
+
+    // --- rendering of simulated server events -------------------------------
+    // Go offline so live traffic can't interleave with the simulated frames;
+    // the reconnect check at the end brings the connection back.
+    await R('c.source.disconnect(); return true');
+    await waitFor(() => R('return !c.source.isConnected()'), 5000);
+    const emote = await R('return c.emotes.all.find(e => e.minimumSubTier === 0 && !e.patreonOnly).prefix');
+    const now = Date.now();
+    const user = (nick, extra = {}) => ({
+      id: 900000 + nick.length,
+      nick,
+      roles: [],
+      features: [],
+      createdDate: '2020-01-01T00:00:00Z',
+      watching: null,
+      subscription: null,
+      patreonMember: false,
+      photo: 'buddy',
+      ...extra,
+    });
+    await sim(`MSG ${JSON.stringify({ ...user('TestAlpha'), timestamp: now, data: `${emote}` })}`);
+    await sim(`MSG ${JSON.stringify({ ...user('TestBravo'), timestamp: now + 1, data: `${emote}` })}`);
+    await sim(`MSG ${JSON.stringify({ ...user('TestCharlie'), timestamp: now + 2, data: `${emote}` })}`);
+    const combo = await R(
+      `const m = c.mainWindow.lastmessage; return { type: m.type, count: m.emotecount, attr: m.el.dataset.combo, group: m.el.dataset.comboGroup }`,
+    );
+    check('emote combo (C-C-C-COMBO)', combo.type === 'EMOTE' && combo.count === 3 && combo.attr === '3', combo);
+    await sim(
+      `MSG ${JSON.stringify({ ...user('TestAlpha'), timestamp: now + 3, data: 'combo breaker >implying @TestBravo https://example.com/x NSFW' })}`,
+    );
+    const comboDone = await R(
+      `const m = c.mainWindow.messages[c.mainWindow.messages.length - 2]; return m.el.querySelector('.chat-combo').className`,
+    );
+    check('combo completes when broken', /combo-complete/.test(comboDone), comboDone);
+    const rendered = await R(
+      `const el = c.mainWindow.lastmessage.el; return { link: el.querySelector('a.externallink')?.className, mention: el.querySelector('.chat-user')?.textContent, green: !!el.querySelector('.greentext') }`,
+    );
+    check(
+      'links, NSFW flag and @mentions rendered',
+      rendered.link === 'externallink nsfw-link' && rendered.mention === 'TestBravo' && rendered.green === false,
+      rendered,
+    );
+    await sim(
+      `MSG ${JSON.stringify({ ...user('TestSub', { features: ['flair13', 'subscriber'], subscription: { tier: 1 } }), timestamp: now + 4, data: '>be me' })}`,
+    );
+    const nameColor = await R(`const el = c.mainWindow.lastmessage.el.querySelector('.user');
+      const want = c.flairs.get('flair13')?.color || '';
+      const probe = document.createElement('span'); probe.style.color = want; document.body.append(probe);
+      const wantRgb = getComputedStyle(probe).color; probe.remove();
+      return { has: el.classList.contains('flair13'), got: getComputedStyle(el).color, want: wantRgb };`);
+    check(
+      'tier sub names use the dgg flair colour',
+      nameColor.has && nameColor.got === nameColor.want && nameColor.want !== '',
+      nameColor,
+    );
+    check(
+      'greentext for subscribers',
+      await R("return !!c.mainWindow.lastmessage.el.querySelector('.text > .greentext')"),
+    );
+    await sim(
+      `MSG ${JSON.stringify({ ...user('TestSub', { features: ['flair13', 'subscriber'], subscription: { tier: 1 } }), timestamp: now + 5, data: 'second line' })}`,
+    );
+    check(
+      'consecutive messages are continued',
+      await R("return c.mainWindow.lastmessage.el.classList.contains('msg-continue')"),
+    );
+    await sim(
+      `MUTE ${JSON.stringify({ ...user('SomeMod', { roles: ['MODERATOR'] }), timestamp: now + 6, data: 'TestSub', duration: 600 })}`,
+    );
+    const censored = await R(
+      "return c.mainWindow.messages.filter(m => m.user?.username === 'testsub').map(m => m.el.classList.contains('censored') || m.el.style.display === 'none')",
+    );
+    check("MUTE censors the muted user's lines", censored.length === 2 && censored.every(Boolean), censored);
+    check('MUTE command line', (await lastLines(1))[0].includes('TestSub muted by SomeMod.'), await lastLines(1));
+    await sim(
+      `BROADCAST ${JSON.stringify({ data: 'Test broadcast', user: { nick: 'System', id: -1 }, uuid: 'b1', timestamp: now + 7 })}`,
+    );
+    check('BROADCAST rendered', (await lastLines(1))[0].startsWith('BROADCAST:Test broadcast'), await lastLines(1));
+    const sub = {
+      user: user('Gifter', { features: ['flair1'] }),
+      tier: 2,
+      tierLabel: 'Tier 2',
+      amount: 10,
+      streak: 3,
+      timestamp: now + 8,
+      expirationTimestamp: now + 60000,
+      uuid: 'sub-1',
+      data: 'thanks PEPE',
+    };
+    await sim(`SUBSCRIPTION ${JSON.stringify(sub)}`);
+    check('SUBSCRIPTION card', /Gifter is now a Tier 2 subscriber/.test((await lastLines(1))[0]), await lastLines(1));
+    check(
+      'event bar shows the sub',
+      await R('return !!document.querySelector(\'#chat-event-bar [data-uuid="sub-1"]\')'),
+    );
+    await sim(
+      `DONATION ${JSON.stringify({ user: user('Donor'), amount: 2500, timestamp: now + 9, expirationTimestamp: now + 60000, uuid: 'don-1', data: 'hello', audio: 'https://cdn.destiny.gg/tts/x.mp3' })}`,
+    );
+    check(
+      'DONATION card with TTS button',
+      await R(
+        "const el = c.mainWindow.lastmessage.el; return el.classList.contains('amount-25') && !!el.querySelector('.tts-play') && /donated \\$25\\.00/.test(el.textContent)",
+      ),
+    );
+    await R(`document.querySelector('#chat-event-bar [data-uuid="don-1"]').click(); return true`);
+    check(
+      'clicking an event bar chip opens it',
+      await R("return !document.getElementById('chat-event-selected').hidden"),
+    );
+    await R('c.eventBar.unselect(); return true');
+    await sim(
+      `PIN ${JSON.stringify({ ...user('PinMod', { roles: ['MODERATOR'] }), uuid: 'pin-test', timestamp: now, data: `Pinned text ${emote}` })}`,
+    );
+    check(
+      'PIN shows a pinned message',
+      await R(
+        "return document.getElementById('chat-pinned-message').classList.contains('active') && /Pinned text/.test(document.getElementById('chat-pinned-message').textContent)",
+      ),
+    );
+    await sim(
+      `POLLSTART ${JSON.stringify({ canvote: true, myvote: 0, weighted: false, hidden: false, start: new Date().toISOString(), now: new Date().toISOString(), time: 30000, question: 'Test poll?', options: ['Yes', 'No'], totals: [0, 0], nick: 'PollMod', totalvotes: 0 })}`,
+    );
+    await sim(`VOTECAST ${JSON.stringify({ vote: 1, quantity: 3 })}`);
+    await sim(`VOTECAST ${JSON.stringify({ vote: 2, quantity: 1 })}`);
+    await wait(250);
+    const poll = await R(
+      "return { active: document.getElementById('chat-poll-frame').classList.contains('active'), votes: document.querySelector('.poll-votes').textContent, first: document.querySelector('.opt .opt-bar-value').textContent }",
+    );
+    check(
+      'POLLSTART + VOTECAST render live results',
+      poll.active && poll.votes === '4 votes' && poll.first === '75% (3 votes)',
+      poll,
+    );
+    check(
+      'typing a number while a poll runs is a vote',
+      await R("return c.poll.isVoteFormat('2') && !c.poll.isVoteFormat('3')"),
+    );
+    await sim(`POLLSTOP ${JSON.stringify({ totals: [3, 1], totalvotes: 4 })}`);
+    check(
+      'POLLSTOP announces the winner',
+      (await lastLines(1))[0].includes('Option 1 won with 75% of the vote.'),
+      await lastLines(1),
+    );
+    await sim(`PRIVMSG ${JSON.stringify({ ...user('Whisperer'), timestamp: now, data: 'psst', messageid: 123 })}`);
+    check(
+      'PRIVMSG raises the unread whisper badge',
+      await R("return c.totalUnread() === 1 && !document.querySelector('#chat-tools-wrap .badge').hidden"),
+    );
+    await sim(`ERR ${JSON.stringify({ description: 'throttled' })}`);
+    check(
+      'ERR shows the official error text',
+      (await lastLines(1))[0].includes('Throttled! You were trying to send messages too fast'),
+      await lastLines(1),
+    );
+    const selfNick = await R('return c.user.displayName');
+    await sim(`MSG ${JSON.stringify({ ...user(selfNick), timestamp: now + 20, data: 'my own line' })}`);
+    const own = await R(
+      "const m = c.mainWindow.lastmessage; const s = getComputedStyle(m.el); return { own: m.isown, highlighted: m.el.classList.contains('msg-highlight'), bg: s.backgroundColor, shadow: s.boxShadow }",
+    );
+    check(
+      'own messages are not highlighted or tinted',
+      own.own && !own.highlighted && own.bg === 'rgba(0, 0, 0, 0)' && own.shadow === 'none',
+      own,
+    );
+    await sim(`MSG ${JSON.stringify({ ...user('Mentioner'), timestamp: now + 21, data: `hey ${selfNick} look` })}`);
+    check(
+      'mentions of you by others are highlighted',
+      await R("return c.mainWindow.lastmessage.el.classList.contains('msg-highlight')"),
+    );
+    await sim(`DEATH ${JSON.stringify({ ...user('Victim'), timestamp: now, data: 'Victim died', duration: 600 })}`);
+    check('DEATH message', await R("return c.mainWindow.lastmessage.type === 'DEATH'"));
+    await sim(
+      `SUBONLY ${JSON.stringify({ ...user('M', { roles: ['MODERATOR'] }), timestamp: now, data: 'on', tier: 2 })}`,
+    );
+    check('SUBONLY toggles the badge for non-subs', await R("return !document.querySelector('.subonly-badge').hidden"));
+    await sim(`SUBONLY ${JSON.stringify({ ...user('M', { roles: ['MODERATOR'] }), timestamp: now, data: 'off' })}`);
+    await shot(wc, '2-events');
+
+    // --- commands -----------------------------------------------------------
+    const run = async (text) => {
+      await R(
+        `c.input.setValue(${JSON.stringify(text)}); c.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true;`,
+      );
+      await wait(150);
+    };
+    await run('/help');
+    check(
+      '/help lists commands',
+      (await lastLines(1))[0].includes('/stalk, /s - Return a list of messages from <nick>.'),
+      await lastLines(1),
+    );
+    await run('/emotes');
+    check(
+      '/emotes lists emotes',
+      (await lastLines(1))[0].includes('Available emotes:'),
+      (await lastLines(1))[0].slice(0, 60),
+    );
+    await run('/ignore TestAlpha');
+    check(
+      '/ignore hides a user',
+      await R(
+        "return c.ignoring.has('testalpha') && c.mainWindow.messages.filter(m => m.user?.username === 'testalpha').every(m => m.el.style.display === 'none')",
+      ),
+    );
+    await run('/unignore TestAlpha');
+    check(
+      '/unignore shows them again',
+      await R(
+        "return !c.ignoring.has('testalpha') && c.mainWindow.messages.filter(m => m.user?.username === 'testalpha' && m.type === 'USER').some(m => m.el.style.display !== 'none')",
+      ),
+    );
+    await run('/highlight TestBravo');
+    check('/highlight stores the nick', await R("return c.list('highlightnicks').includes('testbravo')"));
+    await run('/unhighlight TestBravo');
+    await run('/timestampformat HH:mm:ss');
+    check(
+      '/timestampformat changes the format',
+      await R(
+        "return c.timeFormat === 'HH:mm:ss' && /^\\d\\d:\\d\\d:\\d\\d$/.test(document.querySelector('.chat-lines time').textContent)",
+      ),
+    );
+    await run('/timestampformat HH:mm');
+    await run('/maxlines 400');
+    check('/maxlines', await R('return c.num("maxlines") === 400 && c.mainWindow.maxlines === 400'));
+    await run('/maxlines 250');
+    await run('/tag nobodyhere');
+    check(
+      '/tag requires the user to be present',
+      (await lastLines(1))[0].includes('User must be present in chat to tag.'),
+    );
+    await run('/embed https://www.twitch.tv/destiny');
+    check(
+      '/embed opens Bigscreen in the browser',
+      opened.includes('https://www.destiny.gg/bigscreen#twitch/destiny'),
+      opened,
+    );
+    await run('/notacommand');
+    check('unknown command', (await lastLines(1))[0].includes('Unknown command. Try /help'));
+    await run('/w');
+    check('/w validates the nick', (await lastLines(1))[0].includes('Invalid nick - /msg nick message'));
+    await run('/stalk Destiny 2');
+    const stalked = await waitFor(
+      async () =>
+        (await lastLines(4)).some((l) => /Stalked Destiny|No messages from Destiny|have to be logged in/.test(l)),
+      20000,
+    );
+    check('/stalk queries the dgg API', stalked, await lastLines(4));
+    await run('/r');
+    check(
+      '/r fills the reply command',
+      (await R('return c.input.el.value')) === '/w Whisperer ',
+      await R('return c.input.el.value'),
+    );
+    await R("c.input.setValue(''); return true");
+
+    // --- sending as a guest -------------------------------------------------
+    await run('hello world');
+    check('typing as a guest asks to log in', await R("return !document.getElementById('chat-login-screen').hidden"));
+    check('the unsent text is kept', (await R('return c.input.el.value')) === 'hello world');
+    await R(
+      "document.querySelector('#chat-login-screen [data-action=cancel]').click(); c.input.setValue(''); return true",
+    );
+
+    // --- autocomplete -------------------------------------------------------
+    const stem = emote.slice(0, 3);
+    await R(
+      `c.input.setValue(''); c.input.el.value = ${JSON.stringify(stem)}; c.input.el.setSelectionRange(${stem.length}, ${stem.length}); c.input.el.dispatchEvent(new Event('input')); return true;`,
+    );
+    const ac = await R(
+      "return { n: c.autocomplete.results.length, shown: document.getElementById('chat-auto-complete').classList.contains('active'), first: c.autocomplete.results[0]?.data }",
+    );
+    check('autocomplete suggests emotes', ac.n > 0 && ac.shown, ac);
+    await R("c.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })); return true");
+    const completed = await R('return c.input.el.value');
+    check('Tab completes the word', completed === `${ac.first} `, completed);
+    await R("c.input.setValue(''); c.autocomplete.reset(); return true");
+    await R(
+      `c.input.history.add('history one'); c.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); return true`,
+    );
+    check('Up arrow recalls input history', (await R('return c.input.el.value')) === 'history one');
+    await R("c.input.setValue(''); return true");
+
+    // --- menus --------------------------------------------------------------
+    await R("document.querySelector('[data-tool=emotes]').click(); return true");
+    await wait(300);
+    const emoteMenu = await R(
+      "const m = document.querySelector('[data-menu=emotes]'); return { open: !m.hidden, items: m.querySelectorAll('.emote-item').length, sections: [...m.querySelectorAll('.emote-section-title')].map(s => s.textContent) }",
+    );
+    check(
+      'emote menu lists emotes by tier',
+      emoteMenu.open && emoteMenu.items > 100 && emoteMenu.sections.includes('All users'),
+      emoteMenu,
+    );
+    await shot(wc, '3-emote-menu');
+    await R("document.querySelector('[data-menu=emotes] .emote-item:not(.disabled)').click(); return true");
+    check(
+      'clicking an emote inserts it',
+      /\S+ $/.test(await R('return c.input.el.value')),
+      await R('return c.input.el.value'),
+    );
+    await R("c.input.setValue(''); return true");
+
+    await R("document.querySelector('[data-tool=settings]').click(); return true");
+    await wait(200);
+    await R("const cb = document.querySelector('[data-menu=settings] input[name=showtime]'); cb.click(); return true");
+    check(
+      'settings: Show time toggles timestamps',
+      await R(
+        "return c.bool('showtime') && getComputedStyle(document.querySelector('.chat-lines .time')).display !== 'none'",
+      ),
+    );
+    check(
+      'settings are saved locally',
+      await R(
+        "return JSON.parse(localStorage.getItem('chat.settings')).some(([k, v]) => k === 'showtime' && v === true)",
+      ),
+    );
+    await shot(wc, '4-settings');
+    await R(
+      "document.querySelector('[data-menu=settings] input[name=showtime]').click(); document.querySelector('[data-menu=settings] .menu-close').click(); return true",
+    );
+
+    await R("document.querySelector('[data-tool=users]').click(); return true");
+    await wait(400);
+    const users = await R(
+      "const m = document.querySelector('[data-menu=users]'); return { open: !m.hidden, entries: m.querySelectorAll('.user-entry').length, sections: [...m.querySelectorAll('.section .title')].map(t => t.textContent).slice(0, 4) }",
+    );
+    check('user list menu', users.open && users.entries > 20, users);
+    await R("document.querySelector('[data-menu=users] .menu-close').click(); return true");
+
+    // Right-click a real user in chat -> user info card with rustlesearch history.
+    const nick = await R(
+      "const u = document.querySelector('.chat-lines .msg-user:not(.msg-historical) .user'); const r = u.getBoundingClientRect(); u.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 2, clientY: r.top + 2 })); return u.textContent",
+    );
+    await wait(300);
+    check(
+      'right-click a name opens the user card',
+      await R('return !document.querySelector(\'[data-menu="user-info"]\').hidden'),
+      nick,
+    );
+    const history = await waitFor(
+      () =>
+        R(
+          "const s = document.querySelector('.user-info-history'); return s.querySelectorAll('.msg-chat').length > 1 || /No recent|Could not/.test(document.querySelector('[data-menu=\"user-info\"] .muted.small').textContent)",
+        ),
+      15000,
+    );
+    const header = await waitFor(
+      () =>
+        R(
+          "return document.querySelector('[data-menu=\"user-info\"] .username').textContent.length > 0 && /Joined:/.test(document.querySelector('.user-info-details').textContent)",
+        ),
+      10000,
+    );
+    check(
+      'user card shows profile details (userinfo API)',
+      header,
+      await R("return document.querySelector('.user-info-details').textContent.slice(0, 80)"),
+    );
+    check(
+      'user card loads recent messages (rustlesearch)',
+      history,
+      await R("return document.querySelectorAll('.user-info-history .msg-chat').length"),
+    );
+    await shot(wc, '5-user-info');
+    await R('document.querySelector(\'[data-menu="user-info"] .menu-close\').click(); return true');
+
+    // Right-click an emote -> tooltip
+    await R(
+      "const e = document.querySelector('.chat-lines .text .emote'); e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 50, clientY: 50 })); return true",
+    );
+    check(
+      'right-click an emote opens its card',
+      await R(
+        "return !document.querySelector('[data-menu=\"emote-tooltip\"]').hidden && !!document.querySelector('.emote-tooltip .emote-name').textContent",
+      ),
+    );
+    await R("document.querySelector('.emote-favorite').click(); return true");
+    check('favorite an emote', await R('return c.favoriteEmotes.size === 1'));
+    await R(
+      "document.querySelector('.emote-favorite').click(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return true",
+    );
+
+    // Focus by clicking a username
+    await R("document.querySelector('.chat-lines .msg-user .user').click(); return true");
+    check(
+      'clicking a name focuses that user',
+      await R("return c.focus.isFocused() && document.getElementById('app').classList.contains('focus')"),
+    );
+    await R('c.focus.clearFocus(); return true');
+
+    // Whisper window
+    await R("c.openConversation('Whisperer'); return true");
+    await wait(300);
+    check(
+      'whisper conversation opens as a tab',
+      await R(
+        "return c.getActiveWindow().name === 'whisperer' && !document.getElementById('chat-windows-select').hidden",
+      ),
+    );
+    await run('/exit');
+    check('/exit closes it', await R("return c.getActiveWindow() === c.mainWindow && !c.windows.has('whisperer')"));
+
+    // Links open in the system browser
+    opened.length = 0;
+    await R(
+      "const a = document.createElement('a'); a.href = 'https://example.com/from-chat'; a.target = '_blank'; document.querySelector('.chat-lines').append(a); a.click(); a.remove(); return true",
+    );
+    await waitFor(() => opened.length > 0, 3000);
+    check('links open in the browser', opened[0] === 'https://example.com/from-chat', opened);
+
+    // --- reconnect ------------------------------------------------------------
+    await R('c.reconnect(); return true');
+    const reconnected = await waitFor(
+      () =>
+        R(
+          "return c.source.isConnected() && c.mainWindow.messages.filter(m => m.type === 'STATUS' && /^Connected as Guest/.test(m.message)).length >= 2",
+        ),
+      30000,
+    );
+    check('reconnect works', reconnected);
+
+    // --- cookies reach the websocket -----------------------------------------
+    await dggSession().cookies.set({
+      url: 'https://www.destiny.gg',
+      domain: '.destiny.gg',
+      name: 'selftestcookie',
+      value: 'abc123',
+      secure: true,
+      path: '/',
+    });
+    const cookies = await dggSession().cookies.get({ url: 'https://chat.destiny.gg/ws' });
+    check(
+      'session cookies apply to chat.destiny.gg',
+      cookies.some((c) => c.name === 'selftestcookie'),
+      cookies.map((c) => c.name),
+    );
+    await dggSession().cookies.remove('https://www.destiny.gg', 'selftestcookie');
+
+    // --- login windows ----------------------------------------------------------
+    openLoginWindow();
+    const lw = getLoginWindow();
+    await waitFor(() => lw.webContents.getURL().includes('/login'), 20000);
+    await waitFor(
+      () => lw.webContents.executeJavaScript("document.querySelectorAll('button[name=authProvider]').length > 0"),
+      20000,
+    );
+    const login = await lw.webContents.executeJavaScript(
+      "({ providers: [...new Set([...document.querySelectorAll('button[name=authProvider]')].map(b => b.value))], remember: [...document.querySelectorAll('input[name=rememberme]')].map(c => c.checked) })",
+    );
+    check('login window shows dgg sign-in options', login.providers.length >= 5, login.providers);
+    await waitFor(
+      async () =>
+        await lw.webContents.executeJavaScript(
+          "[...document.querySelectorAll('input[name=rememberme]')].every(c => c.checked)",
+        ),
+      5000,
+    );
+    check(
+      '"Remember me" pre-ticked',
+      await lw.webContents.executeJavaScript(
+        "[...document.querySelectorAll('input[name=rememberme]')].every(c => c.checked)",
+      ),
+    );
+    const prompts = [];
+    hooks.messageBox = async (_w, opts) => {
+      prompts.push(opts.message);
+      return { response: 1, checkboxChecked: false };
+    };
+    await lw.webContents.executeJavaScript(
+      "document.querySelector('button[name=authProvider][value=twitch]').click(); true",
+    );
+    await waitFor(() => /twitch\.tv/.test(lw.webContents.getURL()), 20000);
+    check(
+      'OAuth provider page stays inside the login window',
+      /twitch\.tv/.test(lw.webContents.getURL()) && loginFlow.get(lw.webContents.id) === true,
+      lw.webContents.getURL().slice(0, 60),
+    );
+    await waitFor(() => prompts.length > 0, 5000);
+    check(
+      'choosing Twitch offers to sign in with the browser',
+      prompts.length === 1 && /Twitch usually refuses/.test(prompts[0]),
+      prompts,
+    );
+    await shot(lw.webContents, '6-login');
+    lw.close();
+
+    // Log in with browser: opens the default browser + the guided cookie dialog.
+    opened.length = 0;
+    await R(
+      "c.layout.showLogin(); document.querySelector('#chat-login-screen [data-action=browser]').click(); return true",
+    );
+    await waitFor(() => opened.length > 0 && getCookieWindow(), 5000);
+    check(
+      '"Log in with browser" opens destiny.gg login in the default browser',
+      opened[0] === 'https://www.destiny.gg/login?follow=%2Fprofile',
+      opened,
+    );
+    const bw = getCookieWindow();
+    await waitFor(() => bw.webContents.executeJavaScript('!!window.cookieLogin'), 10000);
+    const guide = await bw.webContents.executeJavaScript(
+      "({ title: document.getElementById('title').textContent, chromium: !document.querySelector('[data-browser=chromium]').hidden, safari: !document.querySelector('[data-browser=safari]').hidden })",
+    );
+    check(
+      'cookie dialog explains the browser steps',
+      guide.title === 'Log in with your browser' && guide.chromium,
+      guide,
+    );
+    opened.length = 0;
+    await bw.webContents.executeJavaScript("document.getElementById('open').click(); true");
+    await waitFor(() => opened.length > 0, 3000);
+    check('"Open the login page again" works', opened[0] === 'https://www.destiny.gg/login?follow=%2Fprofile', opened);
+    await shot(bw.webContents, '6b-browser-login');
+    bw.close();
+    await waitFor(() => !getCookieWindow(), 3000);
+
+    openCookieLogin();
+    const cw = getCookieWindow();
+    await waitFor(() => cw.webContents.executeJavaScript('!!window.cookieLogin'), 10000);
+    const res = await cw.webContents.executeJavaScript("window.cookieLogin.submit('bogus-session-id', '')");
+    check('cookie login rejects invalid cookies', res && res.ok === false, res);
+    cw.close();
+
+    // --- security --------------------------------------------------------------
+    const blocked = await R("return (await window.dggDesktop.http({ url: 'https://example.com/' })).body");
+    check('HTTP proxy refuses non-allowlisted hosts', blocked === 'blocked', blocked);
+    const noNode = await R("return typeof require === 'undefined' && typeof process === 'undefined'");
+    check('renderer has no Node.js access', noNode);
+
+    await shot(wc, '7-final');
+    const failed = results.filter((r) => !r.ok);
+    console.log(`\n${results.length - failed.length}/${results.length} checks passed. Screenshots in ${outDir}`);
+    fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify(results, null, 2));
+    app.exit(failed.length ? 1 : 0);
+  })().catch((err) => {
+    console.error('SELFTEST CRASHED', err);
+    app.exit(2);
+  });
+};

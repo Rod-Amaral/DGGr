@@ -1,0 +1,1958 @@
+import * as linkify from 'linkifyjs';
+import type { ClientConfig, DesktopBridge } from '../shared/ipc';
+import { Api } from './core/api';
+import {
+  adminHelp,
+  commandAutocomplete,
+  getSlashCommand,
+  parseFlags,
+  removeSlashCommand,
+  userHelp,
+} from './core/commands';
+import { DggEmoteProvider } from './core/emotes/dgg-provider';
+import { EmoteRegistry } from './core/emotes/registry';
+import { FlairRegistry, parseFlairs } from './core/flairs';
+import { parsePollFlags, parseQuestionAndTime } from './core/poll-parse';
+import { isObject, type MsgData, type UserData } from './core/protocol';
+import { escapeRegex, nickMessageRegex, nickRegex, nsflRegex, nsfwRegex } from './core/regex';
+import {
+  PENDING_KEY,
+  resolveSettings,
+  SETTINGS_DEFAULTS,
+  Store,
+  SYNCED_KEY,
+  upgradeSettings,
+  type SettingsMap,
+  type SettingValue,
+} from './core/settings';
+import { DggSource } from './core/source';
+import { ERROR_STRINGS, HINTS, MESSAGE_REJECTED_ERRORS, TAG_COLORS } from './core/strings';
+import { convertToHashLink, MISSING_ARG_ERROR } from './core/text/hashlink';
+import { formatFull, isValidTimestampFormat, parseTimeInterval, toTime } from './core/time';
+import { ChatUser, Roles } from './core/user';
+import { Autocomplete } from './ui/autocomplete';
+import { ChatWindow } from './ui/chat-window';
+import { h } from './ui/dom';
+import { EventBar } from './ui/event-bar';
+import { ChatInput } from './ui/input';
+import { LayoutView } from './ui/layout';
+import { closeMenus, MenuManager } from './ui/menus/menu';
+import {
+  ChatMessage,
+  ComboMessage,
+  DeathMessage,
+  EventMessage,
+  SystemMessage,
+  UserMessage,
+  type MessageType,
+  type RenderContext,
+} from './ui/messages';
+import { MutedTimer } from './ui/muted-timer';
+import { PinnedView } from './ui/pinned';
+import { PollView } from './ui/poll';
+import { UserFocus } from './ui/focus';
+
+export interface WhisperConversation {
+  id: number | null;
+  nick: string;
+  username: string;
+  unread: number;
+  open: boolean;
+  lastMessage: string;
+  timestamp: number | string | null;
+  lastMessageFromMe: boolean;
+}
+
+const MAIN = 'main';
+
+export class Chat implements RenderContext {
+  readonly api: Api;
+  readonly source: DggSource;
+  readonly emotes = new EmoteRegistry();
+  readonly flairs = new FlairRegistry();
+  config: ClientConfig = {
+    wsUrl: 'wss://chat.destiny.gg/ws',
+    cdn: 'https://cdn.destiny.gg',
+    cacheKey: '',
+    dggOrigin: 'https://www.destiny.gg',
+    banAppealUrl: null,
+    profilePhotos: {},
+    amazonTags: null,
+  };
+
+  user = new ChatUser();
+  authenticated = false;
+  users = new Map<string, ChatUser>();
+  settings: SettingsMap = new Map(SETTINGS_DEFAULTS);
+  settingsLoadedFor: number | null = null;
+  ignoring = new Set<string>();
+  taggedNicks = new Map<string, string>();
+  taggedNotes = new Map<string, string>();
+  favoriteEmotes = new Set<string>();
+  whispers = new Map<string, WhisperConversation>();
+  windows = new Map<string, ChatWindow>();
+  unresolved: UserMessage[] = [];
+  backlogLoading = false;
+  subonly = 0;
+  replyUsername: string | null = null;
+  watchingFocus = false;
+  lastEmbedHash = '';
+  showMotd = true;
+  hintIndex = -1;
+  spotlights = new Map<string, Record<string, unknown>>();
+
+  private ignoreRegex: RegExp | null = null;
+  private highlightSelf: RegExp | null = null;
+  private highlightCustom: RegExp | null = null;
+  private highlightNicks: RegExp | null = null;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private busyStalk = false;
+  private busyMentions = false;
+  private cssLinks = new Map<string, HTMLLinkElement>();
+
+  // UI
+  readonly layout: LayoutView;
+  readonly mainWindow: ChatWindow;
+  readonly input: ChatInput;
+  readonly autocomplete: Autocomplete;
+  readonly menus: MenuManager;
+  readonly poll: PollView;
+  readonly eventBar: EventBar;
+  readonly pinned: PinnedView;
+  readonly focus: UserFocus;
+  readonly mutedTimer: MutedTimer;
+
+  constructor(
+    readonly bridge: DesktopBridge,
+    root: HTMLElement,
+  ) {
+    this.api = new Api((req) => bridge.http(req));
+    this.source = new DggSource(bridge.ws);
+    this.emotes.addProvider(
+      new DggEmoteProvider(this.api, () => ({ base: this.config.cdn, cacheKey: this.config.cacheKey })),
+    );
+
+    this.loadCachedSettings();
+
+    this.layout = new LayoutView(root);
+    this.focus = new UserFocus(this);
+    this.mainWindow = new ChatWindow(MAIN, 'destiny.gg', this.num('maxlines'), undefined, 'main');
+    this.addWindow(MAIN, this.mainWindow);
+    this.autocomplete = new Autocomplete(this);
+    this.input = new ChatInput(this);
+    this.mutedTimer = new MutedTimer(this);
+    this.poll = new PollView(this);
+    this.eventBar = new EventBar(this);
+    this.pinned = new PinnedView(this);
+    this.menus = new MenuManager(this);
+    this.windowToFront(MAIN);
+    this.bindSource();
+    this.applySettings(false);
+    this.setUser(null);
+  }
+
+  // -------------------------------------------------------------------------
+  // RenderContext
+  // -------------------------------------------------------------------------
+
+  get self(): ChatUser {
+    return this.user;
+  }
+
+  get timeFormat(): string {
+    return this.str('timestampformat') || 'HH:mm';
+  }
+
+  setting(key: string): unknown {
+    return this.settings.get(key);
+  }
+
+  hasModPowers(): boolean {
+    return this.user.hasModPowers();
+  }
+
+  /** 0 remove, 1 <censored>, 2 nothing. Same fallback as the website (unset = 1). */
+  showRemoved(): number {
+    const v = this.settings.get('showremoved');
+    const n = parseInt(String(v || '1'), 10);
+    return n === 0 || n === 1 || n === 2 ? n : 1;
+  }
+
+  bool(key: string): boolean {
+    return this.settings.get(key) === true;
+  }
+
+  num(key: string): number {
+    const v = Number(this.settings.get(key));
+    return Number.isFinite(v) ? v : Number(SETTINGS_DEFAULTS.get(key) ?? 0);
+  }
+
+  str(key: string): string {
+    const v = this.settings.get(key);
+    return typeof v === 'string' ? v : String(SETTINGS_DEFAULTS.get(key) ?? '');
+  }
+
+  list<T = string>(key: string): T[] {
+    const v = this.settings.get(key);
+    return Array.isArray(v) ? ([...v] as T[]) : [];
+  }
+
+  // -------------------------------------------------------------------------
+  // Startup
+  // -------------------------------------------------------------------------
+
+  async start(): Promise<void> {
+    this.status('Welcome to chat!');
+    this.source.beforeConnect = async () => {
+      const previousKey = this.config.cacheKey;
+      try {
+        this.config = await this.bridge.clientConfig();
+        this.api.origin = this.config.dggOrigin;
+      } catch {
+        /* keep previous */
+      }
+      if (this.emotes.all.length === 0 || previousKey !== this.config.cacheKey) {
+        await this.loadEmotesAndFlairs();
+      }
+      return this.config.wsUrl;
+    };
+    this.bridge.auth.onChanged(() => this.reconnect());
+    this.bridge.onMenuCommand((command) => {
+      if (command === 'reconnect') this.reconnect();
+      else if (command === 'open-settings') this.menus.toggle('settings');
+      else if (command === 'focus-input') this.input.focus();
+    });
+    await this.source.connect();
+  }
+
+  reconnect(): void {
+    this.source.disconnect();
+    void this.source.connect();
+  }
+
+  async loadEmotesAndFlairs(): Promise<void> {
+    const before = new Set(this.emotes.prefixes);
+    await this.emotes.loadAll();
+    for (const provider of this.emotes.getProviders()) {
+      provider.stylesheets().forEach((url, i) => this.loadCss(url, `${provider.id}-${i}`));
+    }
+    const now = new Set(this.emotes.prefixes);
+    for (const p of before) if (!now.has(p)) this.autocomplete.remove(p);
+    this.refreshEmoteAutocomplete();
+
+    const flairBase = `${this.config.cdn}/flairs`;
+    const key = encodeURIComponent(this.config.cacheKey);
+    this.loadCss(`${flairBase}/flairs.css?_=${key}`, 'flairs');
+    try {
+      this.flairs.set(parseFlairs(await this.api.getJson(`${flairBase}/flairs.json?_=${key}`, false)));
+    } catch {
+      /* keep the previous flairs */
+    }
+    this.menus.get('emotes')?.invalidate();
+    this.menus.get('users')?.redraw();
+  }
+
+  /** Adds a stylesheet; replaces the previous one with the same key once loaded. */
+  loadCss(url: string, key: string): void {
+    if (this.cssLinks.get(key)?.href === new URL(url, location.href).href) return;
+    const link = h('link', { rel: 'stylesheet', href: url, dataset: { chatCss: key } }) as HTMLLinkElement;
+    this.cssLinks.set(key, link);
+    const removeStale = () => {
+      if (this.cssLinks.get(key) !== link) return;
+      document.querySelectorAll(`link[data-chat-css="${CSS.escape(key)}"]`).forEach((el) => el !== link && el.remove());
+    };
+    link.addEventListener('load', removeStale, { once: true });
+    link.addEventListener('error', removeStale, { once: true });
+    // Remote emote/flair styles load after the app's own sheet, as on the
+    // website, so their rules (name colours, emote sizes, animations) win
+    // over the app's defaults at equal specificity.
+    document.head.appendChild(link);
+  }
+
+  refreshEmoteAutocomplete(): void {
+    for (const e of this.emotes.all) {
+      if (this.emotes.canUse(this.user, e)) this.autocomplete.add(e.prefix, true);
+      else this.autocomplete.remove(e.prefix);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Users
+  // -------------------------------------------------------------------------
+
+  addUser(data: UserData | null | undefined): ChatUser | null {
+    if (!data || typeof data.nick !== 'string' || !data.nick) return null;
+    const normalized = data.nick.toLowerCase();
+    let user = this.users.get(normalized);
+    if (!user) {
+      user = new ChatUser(data);
+      this.users.set(normalized, user);
+    } else {
+      user.update(data);
+    }
+    return user;
+  }
+
+  setUser(data: UserData | null): void {
+    if (!data || !data.nick) {
+      this.user = new ChatUser(`User${Math.floor(Math.random() * (99999 - 10000 + 1))}10000`);
+      this.authenticated = false;
+    } else {
+      this.user = this.addUser(data)!;
+      this.authenticated = true;
+    }
+    for (const cmd of commandAutocomplete(true)) this.autocomplete.remove(cmd);
+    for (const cmd of commandAutocomplete(this.user.hasModPowers())) this.autocomplete.add(cmd);
+    this.layout.root.classList.toggle('chat-mod', this.user.hasModPowers());
+    this.layout.root.classList.toggle('chat-authenticated', this.authenticated);
+    this.setDefaultPlaceholder();
+    this.menus?.get('users')?.redraw();
+  }
+
+  setDefaultPlaceholder(): void {
+    if (this.mutedTimer?.ticking && this.getActiveWindow() === this.mainWindow) return;
+    this.input.setPlaceholder(
+      this.authenticated ? `Write something ${this.user.displayName} ...` : 'Write something ...',
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Settings
+  // -------------------------------------------------------------------------
+
+  loadCachedSettings(): void {
+    const cached = Store.read<[string, SettingValue][]>('chat.settings');
+    this.setSettings(new Map(Array.isArray(cached) ? cached : []), false);
+  }
+
+  setSettings(incoming: SettingsMap, apply = true): void {
+    for (const key of SETTINGS_DEFAULTS.keys()) {
+      const v = incoming.get(key);
+      if (v !== undefined && v !== null) this.settings.set(key, v);
+    }
+    const oldVersion = incoming.has('schemaversion') ? parseInt(String(incoming.get('schemaversion')), 10) : -1;
+    const newVersion = Number(SETTINGS_DEFAULTS.get('schemaversion'));
+    if (oldVersion !== -1 && newVersion > oldVersion) {
+      upgradeSettings(this.settings, oldVersion);
+      this.settings.set('schemaversion', newVersion);
+      this.cacheSettings();
+    }
+    this.taggedNicks = new Map(this.list<[string, string]>('taggednicks'));
+    this.taggedNotes = new Map(this.list<[string, string]>('taggednotes'));
+    this.ignoring = new Set(this.list<string>('ignorenicks').map((n) => String(n).toLowerCase()));
+    this.favoriteEmotes = new Set(this.list<string>('favoriteemotes'));
+    if (apply) this.applySettings(false);
+  }
+
+  cacheSettings(): void {
+    const cached = new Map(this.settings);
+    cached.set('profilesettings', false);
+    Store.write('chat.settings', cached);
+  }
+
+  saveSettings(): void {
+    this.cacheSettings();
+    if (this.authenticated) void this.uploadSettings();
+  }
+
+  /** Debounced save for rapid changes (e.g. typing in a settings field). */
+  commitSettings(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.saveSettings(), 1000);
+  }
+
+  async uploadSettings(): Promise<void> {
+    const userId = this.user.id;
+    const token = `${Date.now()}-${Math.random()}`;
+    Store.write(PENDING_KEY, { user: userId, token });
+    if (this.settingsLoadedFor !== userId) return;
+    try {
+      const ok = await this.api.saveSettings([...this.settings]);
+      if (ok && Store.read<{ token?: string }>(PENDING_KEY)?.token === token) Store.remove(PENDING_KEY);
+    } catch {
+      /* stays pending; uploaded on next load */
+    }
+  }
+
+  async loadSettings(): Promise<void> {
+    const userId = this.user.id;
+    this.settingsLoadedFor = null;
+    let data: [string, unknown][] | null;
+    try {
+      data = await this.api.getSettings();
+    } catch {
+      return;
+    }
+    if (!data || userId !== this.user.id) return;
+    const { settings, upload } = resolveSettings(new Map(data as [string, SettingValue][]), new Map(this.settings), {
+      userId,
+      syncedFor: Store.read(SYNCED_KEY),
+      pending: Store.read<{ user?: number }>(PENDING_KEY)?.user === userId,
+    });
+    if (!upload) Store.remove(PENDING_KEY);
+    this.setSettings(settings);
+    this.cacheSettings();
+    Store.write(SYNCED_KEY, userId);
+    this.getActiveWindow().update(true);
+    this.settingsLoadedFor = userId;
+    if (upload) void this.uploadSettings();
+  }
+
+  set(key: string, value: SettingValue, save = true): void {
+    this.settings.set(key, value);
+    this.applySettings(save);
+  }
+
+  applySettings(save = true): void {
+    if (save) this.saveSettings();
+
+    const ignores = [...this.ignoring].map(escapeRegex).filter(Boolean);
+    this.ignoreRegex = ignores.length ? new RegExp(`\\b(?:${ignores.join('|')})\\b`, 'i') : null;
+
+    const custom = this.list<string>('customhighlight').filter((a) => a !== '');
+    this.settings.set('customhighlight', custom);
+    const nicks = this.list<string>('highlightnicks').filter((a) => nickRegex.test(a));
+    this.settings.set('highlightnicks', nicks);
+
+    this.highlightSelf = this.user.displayName
+      ? new RegExp(`\\b(?:${escapeRegex(this.user.displayName)})\\b`, 'i')
+      : null;
+    this.highlightCustom = null;
+    if (custom.length) {
+      try {
+        this.highlightCustom = new RegExp(`\\b(?:${custom.join('|')})\\b`, 'i');
+      } catch {
+        this.highlightCustom = new RegExp(`\\b(?:${custom.map(escapeRegex).join('|')})\\b`, 'i');
+      }
+    }
+    this.highlightNicks = nicks.length ? new RegExp(`\\b(?:${nicks.join('|')})\\b`, 'i') : null;
+
+    const root = this.layout.root;
+    for (const [key, value] of this.settings) {
+      if (typeof value === 'boolean') root.classList.toggle(`pref-${key}`, value);
+    }
+    const fontscale = this.str('fontscale') || 'auto';
+    document.body.classList.toggle('pref-fontscale', fontscale !== 'auto');
+    document.body.dataset.fontscale = fontscale;
+
+    for (const win of this.windows.values()) {
+      win.maxlines = this.num('maxlines');
+      this.updateMessages(win);
+    }
+    this.input?.autocompleteVisibility();
+    this.poll?.updateCollapsed();
+  }
+
+  // -------------------------------------------------------------------------
+  // Messages
+  // -------------------------------------------------------------------------
+
+  status(text: string, win?: ChatWindow): SystemMessage {
+    return this.addSystem('STATUS', text, win);
+  }
+
+  info(text: string, win?: ChatWindow): SystemMessage {
+    return this.addSystem('INFO', text, win);
+  }
+
+  error(text: string, win?: ChatWindow): SystemMessage {
+    return this.addSystem('ERROR', text, win);
+  }
+
+  command(text: string, timestamp?: number): SystemMessage {
+    const m = new SystemMessage(text, timestamp ?? null, 'COMMAND');
+    this.addMessage(m);
+    return m;
+  }
+
+  private addSystem(type: MessageType, text: string, win?: ChatWindow, rich?: Node[]): SystemMessage {
+    const m = new SystemMessage(text, null, type, rich ?? null);
+    this.addMessage(m, win);
+    return m;
+  }
+
+  /** A system line with safe inline links. */
+  richError(parts: (string | { text: string; href: string })[]): void {
+    const nodes = parts.map((p) =>
+      typeof p === 'string'
+        ? document.createTextNode(p)
+        : h('a', { class: 'externallink', href: p.href, target: '_blank', rel: 'nofollow noopener' }, p.text),
+    );
+    this.addSystem(
+      'ERROR',
+      parts.map((p) => (typeof p === 'string' ? p : p.text)).join(''),
+      this.getActiveWindow(),
+      nodes,
+    );
+  }
+
+  extractNicks(text: string): string[] {
+    return [...new Set(this.removeLinks(text).match(nickMessageRegex) ?? [])];
+  }
+
+  removeLinks(text: string): string {
+    const links = linkify.find(text);
+    if (links.length === 0) return text;
+    return links.reduceRight((acc, cur) => acc.slice(0, cur.start) + acc.slice(cur.end), text);
+  }
+
+  addMessage(message: ChatMessage, win: ChatWindow = this.mainWindow): void {
+    if (win.containsMessage(message)) return;
+    const last = win.lastmessage;
+    if (last instanceof ComboMessage && last.emotecount > 1) last.completeCombo();
+
+    if (['USER', 'SUBSCRIPTION', 'GIFTSUB', 'MASSGIFT', 'DONATION', 'BROADCAST', 'DEATH'].includes(message.type)) {
+      message.slashme = message.message.substring(0, 4).toLowerCase() === '/me ' || message.type === 'DEATH';
+      message.isown = !!message.user && message.user.username === this.user.username;
+      message.mentioned = this.extractNicks(message.message).filter((a) => this.users.has(a.toLowerCase()));
+      message.tag = message.user ? (this.taggedNicks.get(message.user.username) ?? null) : null;
+      message.title = message.user ? (this.taggedNotes.get(message.user.username) ?? '') : '';
+    }
+    if (message.type === 'USER') {
+      message.continued = win.isContinued(message);
+      message.highlighted = this.shouldHighlight(message);
+    }
+
+    win.addMessage(this, message);
+
+    if (
+      !['UI', 'INFO', 'ERROR', 'STATUS'].includes(message.type) &&
+      this.ignored(message.user?.username, message.message)
+    ) {
+      message.ignore();
+    }
+    if (message.spotlightKey === null && this.spotlights.has(message.md5)) {
+      const s = this.spotlights.get(message.md5)!;
+      message.setSpotlight(message.md5, String(s.spotlightedBy ?? ''));
+    }
+
+    this.input.trackMention(message);
+
+    if (
+      !this.backlogLoading &&
+      message.highlighted &&
+      this.bool('notificationhighlight') &&
+      this.isAway() &&
+      !message.ignored
+    ) {
+      this.notify(`${message.user!.displayName} said ...`, message.message, message.timestamp.valueOf());
+    }
+    win.update();
+  }
+
+  shouldHighlight(message: ChatMessage): boolean {
+    if (message.isown || !message.user) return false;
+    const text = this.removeLinks(message.message);
+    const self = !!this.highlightSelf && this.bool('highlight') && this.highlightSelf.test(text);
+    const nick = !!this.highlightNicks && this.highlightNicks.test(message.user.username);
+    const custom = !!this.highlightCustom && this.highlightCustom.test(`${message.user.username} ${message.message}`);
+    return self || nick || custom;
+  }
+
+  ignored(username: string | undefined, text: string | null = null): boolean {
+    if (!username || username === this.user.username) return false;
+    const ignore = this.ignoring.has(username);
+    if (!ignore && text !== null) {
+      return (
+        (this.bool('ignorementions') && !!this.ignoreRegex && this.ignoreRegex.test(text)) ||
+        (this.bool('hidensfl') && nsflRegex.test(text)) ||
+        (this.bool('hidensfw') && nsfwRegex.test(text))
+      );
+    }
+    return ignore;
+  }
+
+  ignore(nick: string, ignore = true): void {
+    const n = nick.toLowerCase();
+    if (ignore && this.users.get(n)?.isBot()) return;
+    if (ignore) this.ignoring.add(n);
+    else this.ignoring.delete(n);
+    this.settings.set('ignorenicks', [...this.ignoring]);
+    this.applySettings();
+  }
+
+  censor(nick: string): void {
+    const n = nick.toLowerCase();
+    for (const m of this.mainWindow.messages) {
+      if (m.user?.username === n) m.censor(this.showRemoved());
+    }
+    this.mainWindow.update();
+  }
+
+  /** Re-applies settings-driven state to every message of a window. */
+  updateMessages(win: ChatWindow): void {
+    win.messages.forEach((message, i) => {
+      message.updateTimeFormat(this);
+      if (!message.user || message.user.isSystem()) return;
+      if (!['UI', 'INFO', 'ERROR', 'STATUS'].includes(message.type)) {
+        message.ignore(this.ignored(message.user.username, message.message));
+      }
+      const username = message.user.username;
+      if (!username) return;
+      message.setOwnMessage(username === this.user.username);
+      message.highlight(this.shouldHighlight(message));
+      if (message.type === 'USER') {
+        message.setContinued(win.isContinued(message, win.messages[i - 1] ?? null));
+        message.setTag(this.taggedNicks.get(username));
+      }
+      message.setTagTitle(this.taggedNotes.get(username) ?? '');
+      message.setWatching(this.user);
+      if (message.moderated) message.censor(this.showRemoved());
+    });
+  }
+
+  resolveMessage(nick: string, text: string, timestamp: number): boolean {
+    if (this.user.username !== nick.toLowerCase()) return false;
+    const index = this.unresolved.findIndex((m) => m.message === text);
+    if (index === -1) return false;
+    const [message] = this.unresolved.splice(index, 1);
+    message!.timestamp = toTime(timestamp);
+    message!.generateHash();
+    const time = message!.el.querySelector(':scope > time');
+    if (time) time.replaceWith(message!.buildTime(this));
+    return true;
+  }
+
+  isAway(): boolean {
+    return document.hidden || !document.hasFocus();
+  }
+
+  notify(title: string, body: string, timestamp: number): void {
+    this.bridge.attention();
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try {
+      const n = new Notification(title, { body, tag: `dgg${timestamp}`, icon: 'assets/icon.png', silent: false });
+      n.onclick = () => {
+        this.bridge.focusWindow();
+        n.close();
+      };
+      if (this.bool('notificationtimeout')) setTimeout(() => n.close(), 8000);
+    } catch {
+      /* notifications unavailable */
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Windows (main + whisper conversations)
+  // -------------------------------------------------------------------------
+
+  addWindow(name: string, win: ChatWindow): void {
+    this.windows.set(name, win);
+    this.layout.output.append(win.el);
+    this.redrawWindowIndicators();
+  }
+
+  getWindow(name: string): ChatWindow | undefined {
+    return this.windows.get(name);
+  }
+
+  getActiveWindow(): ChatWindow {
+    for (const w of this.windows.values()) if (w.visible) return w;
+    return this.mainWindow;
+  }
+
+  windowToFront(name: string): ChatWindow {
+    const win = this.windows.get(name) ?? this.mainWindow;
+    if (win !== this.getActiveWindow() || !win.visible) {
+      for (const w of this.windows.values()) if (w !== win) w.hide();
+      win.show();
+      this.redrawWindowIndicators();
+    }
+    if (win === this.mainWindow && this.mutedTimer.ticking) this.mutedTimer.updatePlaceholder();
+    else this.setDefaultPlaceholder();
+    return win;
+  }
+
+  removeWindow(name: string): void {
+    const win = this.windows.get(name);
+    if (!win || win === this.mainWindow) return;
+    const wasVisible = win.visible;
+    this.windows.delete(name);
+    win.destroy();
+    const conv = this.whispers.get(name);
+    if (conv) conv.open = false;
+    if (wasVisible) {
+      const keys = [...this.windows.keys()];
+      this.windowToFront(keys[keys.length - 1] ?? MAIN);
+    } else {
+      this.redrawWindowIndicators();
+    }
+  }
+
+  redrawWindowIndicators(): void {
+    const tabs = this.layout.tabs;
+    tabs.replaceChildren();
+    if (this.windows.size > 1) {
+      for (const w of this.windows.values()) {
+        if (w.name === MAIN) {
+          tabs.append(
+            h(
+              'button',
+              {
+                class: ['tab', 'win-main', w.visible && 'active'],
+                type: 'button',
+                title: 'destiny.gg chat',
+                dataset: { name: MAIN },
+              },
+              'Chat',
+            ),
+          );
+        } else {
+          const conv = this.whispers.get(w.name);
+          const unread = conv?.unread ?? 0;
+          tabs.append(
+            h(
+              'span',
+              {
+                class: ['tab', `tag-${w.tag}`, w.visible && 'active', unread > 0 && 'unread'],
+                title: w.label,
+                dataset: { name: w.name },
+              },
+              h('span', { class: 'tab-label' }, unread > 0 ? `${w.label} (${unread})` : w.label),
+              h('button', { class: 'tab-close', type: 'button', title: 'Close', dataset: { close: w.name } }, '×'),
+            ),
+          );
+        }
+      }
+    }
+    tabs.hidden = this.windows.size <= 1;
+    this.updateUnreadBadge();
+  }
+
+  ensureConversation(nick: string): WhisperConversation {
+    const n = nick.toLowerCase();
+    let conv = this.whispers.get(n);
+    if (!conv) {
+      conv = {
+        id: null,
+        nick,
+        username: n,
+        unread: 0,
+        open: false,
+        lastMessage: '',
+        timestamp: null,
+        lastMessageFromMe: false,
+      };
+      this.whispers.set(n, conv);
+    }
+    return conv;
+  }
+
+  openConversation(nick: string): void {
+    const n = nick.toLowerCase();
+    if (n === this.user.username) return;
+    const conv = this.ensureConversation(nick);
+    closeMenus(this);
+    if (!this.windows.has(n)) this.createConversation(conv);
+    this.windowToFront(n);
+    this.menus.get('whispers')?.redraw();
+    this.input.focus();
+  }
+
+  private createConversation(conv: WhisperConversation): void {
+    const user = this.users.get(conv.username) ?? new ChatUser(conv.nick);
+    const win = new ChatWindow(
+      conv.username,
+      user.displayName,
+      this.num('maxlines'),
+      this.taggedNicks.get(conv.username),
+      'whisper',
+    );
+    this.addWindow(conv.username, win);
+    let first = true;
+    win.on('show', () => {
+      if (first) {
+        first = false;
+        this.info(`Messages between you and ${user.displayName}`, win);
+        void this.api
+          .inbox(user.displayName)
+          .then((data) => {
+            if ('error' in data) {
+              this.error(data.error, win);
+              return;
+            }
+            if (data.length > 0) {
+              this.info(`Last message ${formatFull(toTime(data[0]!.timestamp))}.`, win);
+              for (const e of [...data].reverse()) {
+                const from = this.users.get(e.from.toLowerCase()) ?? new ChatUser(e.from);
+                const m = new UserMessage(e.message, from, e.timestamp);
+                m.historical = true;
+                this.addMessage(m, win);
+              }
+            }
+          })
+          .catch(() => this.error('Failed to load messages :(', win));
+      } else if (conv.unread > 0) {
+        void this.api.inbox(conv.username).catch(() => this.error('Failed to mark messages as read :(', win));
+      }
+      if (conv.unread > 0) this.menus.get('whispers')?.decrementUnread(conv.unread);
+      conv.unread = 0;
+      conv.open = true;
+      this.redrawWindowIndicators();
+    });
+    win.on('hide', () => {
+      conv.open = false;
+    });
+  }
+
+  recordSentWhisper(nick: string, text: string): void {
+    const conv = this.ensureConversation(nick);
+    conv.lastMessage = text;
+    conv.timestamp = Date.now();
+    conv.lastMessageFromMe = true;
+    this.menus.get('whispers')?.bumpConversation(nick.toLowerCase());
+  }
+
+  totalUnread(): number {
+    return this.menus?.get('whispers')?.unreadTotal ?? 0;
+  }
+
+  updateUnreadBadge(): void {
+    const n = this.totalUnread();
+    this.layout.setWhisperBadge(n);
+    this.bridge.setUnread(n);
+    const base = 'DGG Chat';
+    document.title = n > 0 ? `(${n}) ${base}` : base;
+  }
+
+  // -------------------------------------------------------------------------
+  // Server events
+  // -------------------------------------------------------------------------
+
+  private bindSource(): void {
+    const s = this.source;
+    s.on('CONNECTING', () =>
+      this.status(`Connecting to ${this.config.wsUrl.replace(/^wss?:\/\//, '').split('/')[0]} ...`),
+    );
+    s.on('CLOSE', (retry) => {
+      if (this.poll.isStarted()) this.poll.endPoll(null);
+      this.error(retry > 0 ? `Disconnected, retry in ${Math.round(retry / 1000)} seconds ...` : 'Disconnected.');
+      this.layout.setConnected(false);
+    });
+    s.on('OPEN', () => this.layout.setConnected(true));
+    s.on('DISPATCH', ({ data }) => this.onDispatch(data));
+
+    const on = (event: string, fn: (data: never) => void) => s.handle(event, fn as (data: unknown) => void);
+    on('PING', (data: unknown) => s.send('PONG', data));
+    on('ME', (data: UserData | null) => this.onME(data));
+    on('NAMES', (data: { users: UserData[]; connectioncount?: number }) => this.onNAMES(data));
+    on('HISTORY', (data: string[]) => this.onHISTORY(data));
+    on('PIN', (data: MsgData) => this.pinned.onPin(data));
+    on('JOIN', (data: UserData) => this.menus.get('users')?.addUser(data));
+    on('QUIT', (data: UserData) => this.onQUIT(data));
+    on('USERSDELTA', (data: { users?: UserData[]; removed?: UserData[] }) => this.onUSERSDELTA(data));
+    on('MSG', (data: MsgData) => this.onMSG(data));
+    on('MUTE', (data: MsgData & { duration?: number }) => this.onMUTE(data));
+    on('UNMUTE', (data: MsgData) => this.onUNMUTE(data));
+    on('BAN', (data: MsgData) => this.onBAN(data));
+    on('UNBAN', (data: MsgData) => this.onUNBAN(data));
+    on('ERR', (data: Record<string, unknown>) => this.onERR(data));
+    on('SUBONLY', (data: MsgData & { tier?: number }) => this.onSUBONLY(data));
+    on('BROADCAST', (data: Record<string, unknown>) => this.addMessage(new EventMessage('BROADCAST', data)));
+    on('RELOAD', () => this.onRELOAD());
+    on('REFRESHCHATASSETS', (data: { cacheKey?: string }) => this.onREFRESHCHATASSETS(data));
+    on('PRIVMSGSENT', () => this.mainWindow.visible && this.info('Your message has been sent.'));
+    on('PRIVMSG', (data: MsgData & { messageid?: string | number }) => this.onPRIVMSG(data));
+    on('POLLSTART', (data: Record<string, unknown>) => this.poll.startPoll(data));
+    on('POLLSTOP', (data: Record<string, unknown>) => this.poll.endPoll(data));
+    on('VOTECAST', (data: { vote: number; quantity: number }) => this.poll.castVote(data));
+    on('VOTECOUNTED', (data: { vote: number }) => this.poll.markVote(Number(data.vote)));
+    for (const type of [
+      'SUBSCRIPTION',
+      'GIFTSUB',
+      'MASSGIFT',
+      'DONATION',
+      'XPOST',
+      'VESTABOARD_LEAD',
+      'VESTABOARD_HOURLY',
+      'VESTABOARD_RESET',
+    ] as const) {
+      on(type, (data: Record<string, unknown>) => this.onPaidEvent(type, data));
+    }
+    on('UPDATEUSER', (data: UserData) => this.onUPDATEUSER(data));
+    on('ADDPHRASE', (data: MsgData) => this.command(`Phrase "${data.data}" added.`, data.timestamp));
+    on('REMOVEPHRASE', (data: MsgData) => this.command(`Phrase "${data.data}" removed.`, data.timestamp));
+    on('DEATH', (data: MsgData & { duration?: number }) => this.onDEATH(data));
+    on('PAIDEVENTS', (lines: string[]) => this.eventBar.replaceFromLines(Array.isArray(lines) ? lines : []));
+    on('SPOTLIGHT', (data: Record<string, unknown>) => this.onSPOTLIGHT(data));
+    on('UNSPOTLIGHT', (data: { key?: string }) => data?.key && this.removeSpotlight(String(data.key)));
+    on('SPOTLIGHTS', (data: Record<string, unknown>[] | null) => this.onSPOTLIGHTS(data ?? []));
+  }
+
+  private onDispatch(data: unknown): void {
+    if (!isObject(data)) return;
+    const found: ChatUser[] = [];
+    if (Array.isArray(data.users)) {
+      for (const d of data.users) {
+        const u = this.addUser(d as UserData);
+        if (u) found.push(u);
+      }
+    }
+    if (isObject(data.user)) {
+      const u = this.addUser(data.user as unknown as UserData);
+      if (u) found.push(u);
+    } else if (typeof data.nick === 'string') {
+      const u = this.addUser(data as unknown as UserData);
+      if (u) found.push(u);
+    }
+    if (isObject(data.recipient)) {
+      const u = this.addUser(data.recipient as unknown as UserData);
+      if (u) found.push(u);
+    }
+    const now = Date.now();
+    for (const u of found) {
+      if (!this.ignored(u.username)) this.autocomplete.add(u.displayName, false, now);
+    }
+  }
+
+  private onME(data: UserData | null): void {
+    this.setUser(isObject(data) ? data : null);
+    const pre = Store.read<string>('chat.preLoginText');
+    if (pre !== null) {
+      this.input.setValue(String(pre));
+      Store.remove('chat.preLoginText');
+    }
+    this.loadCachedSettings();
+    this.applySettings(false);
+    if (this.authenticated) {
+      void this.loadSettings();
+      void this.api
+        .unreadCount()
+        .then((n) => this.menus.get('whispers')?.seedUnread(n))
+        .catch(() => {});
+      this.menus.get('whispers')?.invalidate();
+      this.refreshEmoteAutocomplete();
+    } else {
+      this.refreshEmoteAutocomplete();
+    }
+  }
+
+  private onNAMES(data: { users: UserData[]; connectioncount?: number }): void {
+    const list = Array.isArray(data?.users) ? data.users : [];
+    const present = new Set(list.map((u) => String(u.nick).toLowerCase()));
+    for (const [n, user] of this.users) {
+      if (!present.has(n) && n !== this.user.username) {
+        this.users.delete(n);
+        this.autocomplete.remove(user.displayName, true);
+      }
+    }
+    this.menus.get('users')?.setAll(list);
+    this.status(
+      `Connected as ${this.authenticated ? this.user.displayName : 'Guest'}. Serving ${data?.connectioncount || 0} connections and ${list.length} users.`,
+    );
+    if (this.showMotd) {
+      this.cmdHINT([String(Math.floor(Math.random() * HINTS.length) + 1)]);
+      this.showMotd = false;
+    }
+  }
+
+  private onHISTORY(lines: string[]): void {
+    if (!Array.isArray(lines) || lines.length === 0) return;
+    this.backlogLoading = true;
+    try {
+      for (const line of lines) if (typeof line === 'string') this.source.dispatchRaw(line);
+    } finally {
+      this.backlogLoading = false;
+    }
+    this.mainWindow.update(true);
+  }
+
+  private onQUIT(data: UserData): void {
+    const n = String(data?.nick ?? '').toLowerCase();
+    const user = this.users.get(n);
+    if (user && n !== this.user.username) {
+      this.users.delete(n);
+      this.autocomplete.remove(user.displayName, true);
+    }
+    this.menus.get('users')?.removeUser(data);
+  }
+
+  private onUSERSDELTA(data: { users?: UserData[]; removed?: UserData[] }): void {
+    for (const u of data?.removed ?? []) this.onQUIT(u);
+    for (const u of data?.users ?? []) this.menus.get('users')?.addUser(u);
+  }
+
+  private onMSG(data: MsgData): void {
+    if (!data || typeof data.nick !== 'string') return;
+    const text = String(data.data ?? '');
+    const textOnly = removeSlashCommand(text);
+    const user = this.users.get(data.nick.toLowerCase()) ?? new ChatUser(data);
+    const win = this.mainWindow;
+    const message = new UserMessage(text, user, data.timestamp);
+    if (win.containsMessage(message)) return;
+
+    const last = win.lastmessage;
+    const isCombo =
+      this.emotes.canUserUseEmote(user, textOnly) &&
+      !!last &&
+      last.type !== 'UI' &&
+      removeSlashCommand(last.message) === textOnly;
+
+    if (isCombo && last instanceof ComboMessage && !last.complete) {
+      last.add(message);
+      if (user.watching && this.user.equalWatching(user.watching)) last.el.classList.add('watching-same');
+      win.update();
+      return;
+    }
+    if (isCombo && last instanceof UserMessage && last.type === 'USER' && !last.target) {
+      win.removeLastMessage();
+      const combo = new ComboMessage(textOnly, last.timestamp, [last, message]);
+      this.addMessage(combo);
+      if (user.watching && this.user.equalWatching(user.watching)) combo.el.classList.add('watching-same');
+      return;
+    }
+    if (!this.resolveMessage(data.nick, text, data.timestamp)) this.addMessage(message);
+  }
+
+  private onMUTE(data: MsgData & { duration?: number }): void {
+    const target = String(data.data ?? '');
+    if (this.user.username === target.toLowerCase()) {
+      this.command(`You have been muted by ${data.nick}.`, data.timestamp);
+      if (MutedTimer.isActive(data)) this.mutedTimer.start(Number(data.duration));
+    } else {
+      this.command(`${target} muted by ${data.nick}.`, data.timestamp);
+    }
+    this.censor(target);
+  }
+
+  private onUNMUTE(data: MsgData): void {
+    const target = String(data.data ?? '');
+    const by = new ChatUser(data).isSystem() ? '' : ` by ${data.nick}`;
+    if (this.user.username === target.toLowerCase()) {
+      this.command(`You have been unmuted${by}.`, data.timestamp);
+      this.mutedTimer.stop();
+    } else {
+      this.command(by ? `${target} unmuted${by}.` : `${target} has been unmuted.`, data.timestamp);
+    }
+  }
+
+  private onBAN(data: MsgData): void {
+    const target = String(data.data ?? '');
+    if (this.user.username === target.toLowerCase()) {
+      this.command(`You have been banned by ${data.nick}. Check your profile for more information.`, data.timestamp);
+      void this.cmdBANINFO();
+    } else {
+      this.command(`${target} banned by ${data.nick}.`, data.timestamp);
+    }
+    this.censor(target);
+  }
+
+  private onUNBAN(data: MsgData): void {
+    const target = String(data.data ?? '');
+    if (this.user.username === target.toLowerCase()) {
+      this.command(`You have been unbanned by ${data.nick}.`, data.timestamp);
+      this.mutedTimer.stop();
+    } else {
+      this.command(`${target} unbanned by ${data.nick}.`, data.timestamp);
+    }
+  }
+
+  private onERR(data: Record<string, unknown>): void {
+    const desc = String(data?.description ?? 'unknown');
+    if (desc === 'toomanyconnections' || desc === 'banned') this.source.retryOnDisconnect = false;
+    if (MESSAGE_REJECTED_ERRORS.has(desc)) this.unresolved.shift()?.setFailed();
+    const origin = this.config.dggOrigin;
+    switch (desc) {
+      case 'banned': {
+        const parts: (string | { text: string; href: string })[] = [
+          'You have been banned! Check your ',
+          { text: 'profile', href: `${origin}/profile` },
+          ' for more information. ',
+          { text: 'Subscribing', href: `${origin}/subscribe` },
+          ' or ',
+          { text: 'donating', href: `${origin}/donate` },
+          ' removes non-permanent bans.',
+        ];
+        if (this.config.banAppealUrl)
+          parts.push(' Visit ', { text: 'this page', href: this.config.banAppealUrl }, ' to appeal.');
+        this.richError(parts);
+        break;
+      }
+      case 'muted':
+        this.mutedTimer.start(Number(data.muteTimeLeft) || 0);
+        this.richError([
+          `You are temporarily muted! You can chat again ${this.mutedTimer.readable()}. `,
+          { text: 'Subscribe', href: `${origin}/subscribe` },
+          ', or ',
+          { text: 'donate', href: `${origin}/donate` },
+          ', to remove the mute immediately.',
+        ]);
+        break;
+      case 'submode': {
+        const tier = Number(data.tier) || 1;
+        this.error(
+          `The channel is currently in subscriber only mode${tier > 1 ? ` (Tier ${tier}+)` : ''}`,
+          this.getActiveWindow(),
+        );
+        break;
+      }
+      case 'bannedphrase':
+        this.error(
+          `Your message was blocked because it contained this banned phrase: "${String(data.filtered ?? '')}".`,
+          this.getActiveWindow(),
+        );
+        break;
+      default:
+        this.error(ERROR_STRINGS[desc] ?? desc, this.getActiveWindow());
+    }
+  }
+
+  private onSUBONLY(data: MsgData & { tier?: number }): void {
+    const isOn = data.data === 'on';
+    this.subonly = isOn ? Number(data.tier) || 1 : 0;
+    const tierText = this.subonly > 1 ? ` (Tier ${this.subonly}+)` : '';
+    this.command(
+      `Subscriber only mode${tierText} ${isOn ? 'enabled' : 'disabled'}${data.nick ? ` by ${data.nick}` : ''}.`,
+      data.timestamp,
+    );
+    const blocked = this.subonly > 0 && !this.user.isPrivileged() && this.user.subTier < this.subonly;
+    this.layout.setSubOnly(
+      blocked,
+      this.subonly > 1 ? `Subscriber only mode (Tier ${this.subonly}+)` : 'Subscriber only mode',
+    );
+  }
+
+  private onRELOAD(): void {
+    const delay = Math.floor(Math.random() * 30000) + 4000;
+    this.addMessage(
+      new EventMessage('BROADCAST', {
+        data: `Reload incoming in ${Math.round(delay / 1000)} seconds...`,
+        user: { nick: 'System', id: -1 },
+      }),
+    );
+    setTimeout(() => window.location.reload(), delay);
+  }
+
+  private async onREFRESHCHATASSETS(data: { cacheKey?: string }): Promise<void> {
+    if (!data?.cacheKey || data.cacheKey === this.config.cacheKey) return;
+    this.config.cacheKey = String(data.cacheKey).replace(/[^\w.-]/g, '');
+    await this.loadEmotesAndFlairs();
+  }
+
+  private onPaidEvent(type: MessageType, data: Record<string, unknown>): void {
+    this.addMessage(new EventMessage(type, data));
+    if (!this.backlogLoading) this.eventBar.add(type, data);
+  }
+
+  private onPRIVMSG(data: MsgData & { messageid?: string | number }): void {
+    const n = String(data.nick ?? '').toLowerCase();
+    if (!n || this.ignored(n, data.data)) return;
+    const conv = this.ensureConversation(data.nick);
+    conv.nick = data.nick;
+    conv.lastMessage = data.data;
+    conv.timestamp = data.timestamp;
+    conv.lastMessageFromMe = false;
+    const user = this.users.get(n) ?? new ChatUser(data.nick);
+    const messageId = data.messageid ?? null;
+    if (this.bool('showhispersinchat')) {
+      const m = new UserMessage(data.data, user, data.timestamp);
+      m.id = messageId;
+      m.target = this.user.username;
+      this.addMessage(m);
+    }
+    if (this.bool('notificationwhisper') && this.isAway()) {
+      this.notify(`${data.nick} whispered ...`, data.data, data.timestamp);
+    }
+    const win = this.getWindow(n);
+    if (win) {
+      const m = new UserMessage(data.data, user, data.timestamp);
+      m.historical = true;
+      this.addMessage(m, win);
+    }
+    if (win && win === this.getActiveWindow()) {
+      if (messageId !== null) void this.api.markMessageOpen(messageId).catch(() => {});
+    } else {
+      conv.unread += 1;
+      this.menus.get('whispers')?.incrementUnread(1);
+      this.bridge.attention();
+    }
+    this.replyUsername = user.displayName;
+    this.menus.get('whispers')?.bumpConversation(n);
+    this.redrawWindowIndicators();
+  }
+
+  private onUPDATEUSER(data: UserData): void {
+    if (this.user.id !== null && this.user.id === data?.id) {
+      this.setUser(data);
+      for (const w of this.windows.values()) this.updateMessages(w);
+      this.refreshEmoteAutocomplete();
+    }
+  }
+
+  private onDEATH(data: MsgData & { duration?: number }): void {
+    const n = String(data.nick ?? '').toLowerCase();
+    const user = this.users.get(n) ?? new ChatUser(data.nick);
+    if (this.user.username === n && MutedTimer.isActive(data)) this.mutedTimer.start(Number(data.duration));
+    this.censor(data.nick);
+    this.addMessage(new DeathMessage(String(data.data ?? ''), user, data.timestamp));
+  }
+
+  private onSPOTLIGHT(data: Record<string, unknown>): void {
+    this.applySpotlight(data);
+    if (!this.backlogLoading) this.eventBar.add('SPOTLIGHT', data);
+  }
+
+  private onSPOTLIGHTS(list: Record<string, unknown>[]): void {
+    const active = new Set(list.map((d) => String(d.key)));
+    for (const key of [...this.spotlights.keys()]) if (!active.has(key)) this.removeSpotlight(key);
+    for (const d of list) this.applySpotlight(d);
+  }
+
+  private applySpotlight(data: Record<string, unknown>): void {
+    const key = String(data.key ?? '');
+    if (!key) return;
+    this.spotlights.set(key, data);
+    this.mainWindow.messages.find((m) => m.md5 === key)?.setSpotlight(key, String(data.spotlightedBy ?? ''));
+  }
+
+  removeSpotlight(key: string): void {
+    this.spotlights.delete(key);
+    this.mainWindow.messages.find((m) => m.md5 === key)?.setSpotlight(null);
+  }
+
+  // -------------------------------------------------------------------------
+  // Sending & commands
+  // -------------------------------------------------------------------------
+
+  /** Handles what the user typed. Returns true when the input should clear. */
+  send(raw: string): boolean {
+    if (raw === '') return false;
+    const win = this.getActiveWindow();
+    const slash = getSlashCommand(raw);
+    const isMe = slash === 'ME';
+    const textOnly = removeSlashCommand(raw);
+
+    if (slash && !isMe) {
+      this.input.history.add(raw);
+      this.input.setValue('');
+      if (win !== this.mainWindow && slash !== 'EXIT') {
+        this.error('No commands in private windows. Try /exit', win);
+        return true;
+      }
+      const argsString = raw.substring(slash.length + 1) || '';
+      const parts = argsString.match(/([^ ]+)/g) ?? [];
+      if (!this.runCommand(slash, parts, argsString)) this.error('Unknown command. Try /help', win);
+      // Already cleared above; commands like /reply may have refilled it.
+      return false;
+    }
+    if (!this.authenticated) {
+      Store.write('chat.preLoginText', raw);
+      this.layout.showLogin();
+      return false;
+    }
+    if (!this.source.isConnected()) {
+      this.error(ERROR_STRINGS.notconnected!, win);
+      return false;
+    }
+    if (win !== this.mainWindow) {
+      const m = new UserMessage(raw, this.user);
+      this.addMessage(m, win);
+      this.source.send('PRIVMSG', { nick: win.name, data: raw });
+      this.recordSentWhisper(win.name, raw);
+      this.input.history.add(raw);
+      return true;
+    }
+    if (this.poll.isStarted() && this.poll.isVoteFormat(textOnly)) {
+      if (this.poll.canVote()) {
+        this.info('Your vote has been cast!');
+        this.source.send('CASTVOTE', { vote: raw });
+      } else {
+        this.error('You have already voted!');
+      }
+      return true;
+    }
+    if (this.emotes.has(textOnly)) {
+      this.source.send('MSG', { data: raw });
+      this.input.history.add(raw);
+      return true;
+    }
+    const message = new UserMessage(raw, this.user);
+    this.addMessage(message);
+    this.unresolved.unshift(message);
+    this.source.send('MSG', { data: raw });
+    this.input.history.add(raw);
+    return true;
+  }
+
+  private runCommand(name: string, parts: string[], argsString: string): boolean {
+    const c = this;
+    const table: Record<string, () => void> = {
+      HINT: () => c.cmdHINT(parts),
+      EMOTES: () => c.info(`Available emotes: ${c.emotes.prefixes.join(', ')}.`),
+      HELP: () => {
+        c.info(userHelp());
+        if (c.user.hasModPowers()) c.info(adminHelp());
+      },
+      IGNORE: () => c.cmdIGNORE(parts),
+      UNIGNORE: () => c.cmdUNIGNORE(parts),
+      UNIGNOREALL: () => c.cmdUNIGNOREALL(parts),
+      MUTE: () => c.cmdMUTE(parts),
+      BAN: () => c.cmdBAN(parts, 'BAN'),
+      IPBAN: () => c.cmdBAN(parts, 'IPBAN'),
+      UNMUTE: () => c.cmdUNBAN(parts, 'UNMUTE'),
+      UNBAN: () => c.cmdUNBAN(parts, 'UNBAN'),
+      SUBONLY: () => c.cmdSUBONLY(parts),
+      MAXLINES: () => c.cmdMAXLINES(parts),
+      HIGHLIGHT: () => c.cmdHIGHLIGHT(parts, 'HIGHLIGHT'),
+      UNHIGHLIGHT: () => c.cmdHIGHLIGHT(parts, 'UNHIGHLIGHT'),
+      TIMESTAMPFORMAT: () => c.cmdTIMESTAMPFORMAT(parts),
+      BROADCAST: () => c.source.send('BROADCAST', { data: parts.join(' ') }),
+      RELOADUSERS: () => c.source.send('RELOADUSERS', {}),
+      TAG: () => c.cmdTAG(parts),
+      UNTAG: () => c.cmdUNTAG(parts),
+      UNTAGALL: () => c.cmdUNTAGALL(parts),
+      EMBED: () => c.cmdEMBED(parts),
+      E: () => c.cmdEMBED(parts),
+      POSTEMBED: () => c.cmdPOSTEMBED(parts),
+      PE: () => c.cmdPOSTEMBED(parts),
+      BANINFO: () => void c.cmdBANINFO(),
+      OPEN: () => c.cmdOPEN(parts),
+      O: () => c.cmdOPEN(parts),
+      EXIT: () => c.cmdEXIT(),
+      R: () => c.cmdREPLY(),
+      REPLY: () => c.cmdREPLY(),
+      MENTIONS: () => void c.cmdMENTIONS(parts),
+      M: () => void c.cmdMENTIONS(parts),
+      STALK: () => void c.cmdSTALK(parts),
+      S: () => void c.cmdSTALK(parts),
+      SHOWPOLL: () => c.cmdSHOWPOLL(),
+      SHOWVOTE: () => c.cmdSHOWPOLL(),
+      V: () => c.cmdPOLL(parts, 'POLL'),
+      POLL: () => c.cmdPOLL(parts, 'POLL'),
+      VOTE: () => c.cmdPOLL(parts, 'POLL'),
+      POLLSTOP: () => c.cmdPOLLSTOP(),
+      VOTESTOP: () => c.cmdPOLLSTOP(),
+      VS: () => c.cmdPOLLSTOP(),
+      PIN: () => c.cmdPIN(parts),
+      MOTD: () => c.cmdPIN(parts),
+      UNPIN: () => c.cmdUNPIN(),
+      UNMOTD: () => c.cmdUNPIN(),
+      HOST: () => void c.cmdHOST(argsString),
+      UNHOST: () => void c.cmdUNHOST(),
+      DIE: () => c.source.send('DIE', { data: '' }),
+      SUICIDE: () => c.source.send('DIE', { data: '' }),
+      BITLY: () => c.source.send('DIE', { data: '' }),
+    };
+    for (const alias of ['MESSAGE', 'MSG', 'WHISPER', 'W', 'TELL', 'T', 'NOTIFY'])
+      table[alias] = () => c.cmdWHISPER(parts);
+    for (const alias of ['ADDPHRASE', 'ADDBAN', 'ADDMUTE']) table[alias] = () => c.cmdADDPHRASE(parts);
+    for (const alias of [
+      'REMOVEPHRASE',
+      'REMOVEBAN',
+      'REMOVEMUTE',
+      'DELETEPHRASE',
+      'DELETEBAN',
+      'DELETEMUTE',
+      'DPHRASE',
+      'DBAN',
+      'DMUTE',
+    ]) {
+      table[alias] = () => c.cmdREMOVEPHRASE(parts);
+    }
+    const fn = table[name];
+    if (!fn) return false;
+    fn();
+    return true;
+  }
+
+  cmdHINT(parts: string[]): void {
+    const i = parts[0] ? parseInt(parts[0], 10) - 1 : -1;
+    if (i >= 0 && i < HINTS.length) {
+      this.info(HINTS[i]!);
+      return;
+    }
+    this.hintIndex = this.hintIndex >= HINTS.length - 1 ? 0 : this.hintIndex + 1;
+    this.info(HINTS[this.hintIndex]!);
+  }
+
+  private validNicks(parts: string[], usage: string): string[] | null {
+    const valid: string[] = [];
+    for (const nick of parts) {
+      if (!nickRegex.test(nick)) {
+        this.info(`${nick} is not a valid nick - ${usage}.`);
+        return null;
+      }
+      valid.push(nick);
+    }
+    return valid;
+  }
+
+  cmdIGNORE(parts: string[]): void {
+    if (!parts[0]) {
+      this.info(
+        this.ignoring.size
+          ? `Ignoring the following people: ${[...this.ignoring].join(', ')}.`
+          : 'Your ignore list is empty.',
+      );
+      return;
+    }
+    if (parts.some((u) => u.toLowerCase() === this.user.username)) {
+      this.info("You can't add yourself to your ignore list.");
+      return;
+    }
+    const valid = this.validNicks(parts, '/ignore <nick> OR /ignore <nick_1> <nick_2> ... <nick_n>');
+    if (!valid) return;
+    const added: string[] = [];
+    for (const nick of valid) {
+      const user = this.users.get(nick.toLowerCase());
+      if (user?.isBot()) {
+        this.info(`You cannot ignore ${nick} because they are a bot.`);
+        continue;
+      }
+      this.ignore(nick, true);
+      if (user) this.autocomplete.remove(user.displayName, true);
+      added.push(nick);
+    }
+    if (added.length === 0) return;
+    this.status(
+      added.length === 1
+        ? `Ignoring ${added[0]}`
+        : `Added the following people to your ignore list: ${added.join(', ')}`,
+    );
+  }
+
+  cmdUNIGNORE(parts: string[]): void {
+    if (parts.length === 0) {
+      this.error('Invalid nick - /unignore <nick> OR /unignore <nick_1> <nick_2> ... <nick_n>');
+      return;
+    }
+    const valid = this.validNicks(parts, '/unignore <nick> OR /unignore <nick_1> <nick_2> ... <nick_n>');
+    if (!valid) return;
+    for (const nick of valid) {
+      this.ignore(nick, false);
+      const user = this.users.get(nick.toLowerCase());
+      if (user) this.autocomplete.add(user.displayName, false, Date.now());
+    }
+    this.status(`${valid.join(', ')} ${parts.length === 1 ? 'has' : 'have'} been removed from your ignore list`);
+  }
+
+  cmdUNIGNOREALL(parts: string[]): void {
+    const c = (parts[0] ?? '').toLowerCase();
+    if (c !== 'yes' && c !== 'y') {
+      this.error('This command requires confirmation - /unignoreall yes OR /unignoreall y');
+      return;
+    }
+    this.ignoring.clear();
+    this.settings.set('ignorenicks', []);
+    this.applySettings();
+    this.status('Your ignore list has been cleared.');
+  }
+
+  cmdMUTE(parts: string[]): void {
+    if (parts.length === 0) {
+      this.info('Usage: /mute <nick> [<time>].');
+    } else if (!nickRegex.test(parts[0]!)) {
+      this.info('Invalid nick - /mute <nick> [<time>].');
+    } else {
+      const duration = parts[1] ? parseTimeInterval(parts[1]) : NaN;
+      this.source.send('MUTE', duration > 0 ? { data: parts[0], duration } : { data: parts[0] });
+    }
+  }
+
+  cmdBAN(parts: string[], command: 'BAN' | 'IPBAN'): void {
+    if (parts.length < 3) {
+      this.info(`Usage: /${command} <nick> <time> <reason> (time can be 'permanent').`);
+      return;
+    }
+    if (!nickRegex.test(parts[0]!)) {
+      this.info('Invalid nick.');
+      return;
+    }
+    const payload: Record<string, unknown> = { nick: parts[0], reason: parts.slice(2).join(' ') };
+    if (/^perm/i.test(parts[1]!)) {
+      payload.ispermanent = true;
+    } else {
+      const duration = parseTimeInterval(parts[1]!);
+      if (!(duration > 0)) {
+        this.error(`Invalid duration - /${command.toLowerCase()} <nick> <time> <reason>`);
+        return;
+      }
+      payload.duration = duration;
+    }
+    payload.banip = command === 'IPBAN';
+    this.source.send('BAN', payload);
+  }
+
+  cmdUNBAN(parts: string[], command: 'UNBAN' | 'UNMUTE'): void {
+    if (parts.length === 0) this.info(`Usage: /${command} <nick>.`);
+    else if (!nickRegex.test(parts[0]!)) this.info('Invalid nick.');
+    else this.source.send(command, { data: parts[0] });
+  }
+
+  cmdSUBONLY(parts: string[]): void {
+    const arg = parts[0] ?? '';
+    if (/^off$/i.test(arg)) this.source.send('SUBONLY', { data: 'off' });
+    else if (/^on$/i.test(arg)) this.source.send('SUBONLY', { data: 'on', tier: 1 });
+    else if (/^[1-5]$/.test(arg)) this.source.send('SUBONLY', { data: 'on', tier: parseInt(arg, 10) });
+    else this.error('Invalid argument - /subonly on | off | <tier 1-5>');
+  }
+
+  cmdMAXLINES(parts: string[]): void {
+    if (parts.length === 0) {
+      this.info(`Maximum lines stored: ${this.num('maxlines')}.`);
+      return;
+    }
+    const n = Math.abs(parseInt(parts[0]!, 10));
+    if (!n) {
+      this.info('Invalid argument - /MAXLINES is expecting a number.');
+      return;
+    }
+    this.set('maxlines', n);
+    this.info(`Set maximum lines to ${n}.`);
+  }
+
+  cmdHIGHLIGHT(parts: string[], command: 'HIGHLIGHT' | 'UNHIGHLIGHT'): void {
+    const highlights = this.list<string>('highlightnicks');
+    if (parts.length === 0) {
+      this.info(highlights.length ? `Currently highlighted users: ${highlights.join(',')}.` : 'No highlighted users.');
+      return;
+    }
+    if (!nickRegex.test(parts[0]!)) {
+      this.error(`Invalid nick - /${command} nick`);
+      return;
+    }
+    const nick = parts[0]!.toLowerCase();
+    const i = highlights.indexOf(nick);
+    if (command === 'UNHIGHLIGHT') {
+      if (i !== -1) highlights.splice(i, 1);
+    } else if (i === -1) {
+      highlights.push(nick);
+    }
+    this.info(command === 'HIGHLIGHT' ? `Highlighting ${nick}.` : `No longer highlighting ${nick}.`);
+    this.set('highlightnicks', highlights);
+  }
+
+  cmdTIMESTAMPFORMAT(parts: string[]): void {
+    if (parts.length === 0) {
+      this.info(
+        `Current format: ${this.str('timestampformat')} (the default is 'HH:mm', for more info: https://day.js.org/docs/en/display/format)`,
+      );
+      return;
+    }
+    const format = parts.join(' ');
+    if (!isValidTimestampFormat(format)) {
+      this.error('Invalid format, see: https://day.js.org/docs/en/display/format');
+      return;
+    }
+    this.set('timestampformat', format);
+    this.info(`New format: ${format}.`);
+  }
+
+  cmdWHISPER(parts: string[]): void {
+    if (!parts[0] || !nickRegex.test(parts[0])) {
+      this.error('Invalid nick - /msg nick message');
+    } else if (parts[0].toLowerCase() === this.user.username) {
+      this.error('Cannot send a message to yourself');
+    } else {
+      const data = parts.slice(1).join(' ');
+      this.replyUsername = parts[0];
+      this.source.send('PRIVMSG', { nick: parts[0], data });
+      this.recordSentWhisper(parts[0], data);
+    }
+  }
+
+  private tagList(): string {
+    let tags = 'Tagged nicks\n\n';
+    this.taggedNicks.forEach((color, nick) => {
+      tags += `    ${nick} (${color}) ${this.taggedNotes.get(nick) ?? ''}\n`;
+    });
+    return `${tags}\n`;
+  }
+
+  private saveTags(): void {
+    this.settings.set('taggednicks', [...this.taggedNicks]);
+    this.settings.set('taggednotes', [...this.taggedNotes]);
+    this.applySettings();
+  }
+
+  cmdTAG(parts: string[]): void {
+    const usage = `Usage. /tag <nick> [<color>, <note>]\n(Available colors: ${TAG_COLORS.join(', ')})`;
+    if (parts.length === 0) {
+      this.info(this.taggedNicks.size ? this.tagList() : 'No tagged nicks.');
+      this.info(usage);
+      return;
+    }
+    if (!nickRegex.test(parts[0]!)) {
+      this.error('Invalid nick - /tag <nick> [<color>, <note>]');
+      return;
+    }
+    const n = parts[0]!.toLowerCase();
+    if (n === this.user.username) {
+      this.error('Cannot tag yourself');
+      return;
+    }
+    if (!this.users.has(n)) {
+      this.error('User must be present in chat to tag.');
+      return;
+    }
+    if (this.taggedNicks.has(n) && parts.length === 1) {
+      this.info(`${n} (${this.taggedNicks.get(n)}) ${this.taggedNotes.get(n) ?? ''}`);
+      this.info(usage);
+      return;
+    }
+    let color: string;
+    let note = this.taggedNotes.get(n) ?? '';
+    if (parts[1]) {
+      if (TAG_COLORS.includes(parts[1].toLowerCase())) {
+        color = parts[1].toLowerCase();
+        note = parts[2] ? parts.slice(2).join(' ') : note;
+      } else {
+        color = TAG_COLORS[Math.floor(Math.random() * TAG_COLORS.length)]!;
+        note = parts.slice(1).join(' ');
+      }
+      if (note.length > 100) note = note.substring(0, 100);
+    } else {
+      color = TAG_COLORS[Math.floor(Math.random() * TAG_COLORS.length)]!;
+    }
+    this.taggedNicks.set(n, color);
+    this.taggedNotes.set(n, note);
+    this.saveTags();
+    this.info(`Tagged ${parts[0]} as ${color}.`);
+  }
+
+  cmdUNTAG(parts: string[]): void {
+    if (parts.length === 0) {
+      this.info(this.taggedNicks.size ? this.tagList() : 'No tagged nicks.');
+      this.info('Usage. /untag <nick>');
+      return;
+    }
+    if (!nickRegex.test(parts[0]!)) {
+      this.error('Invalid nick - /untag <nick> [<color>, <note>]');
+      return;
+    }
+    const n = parts[0]!.toLowerCase();
+    this.taggedNicks.delete(n);
+    this.taggedNotes.delete(n);
+    this.saveTags();
+    this.info(`Un-tagged ${n}.`);
+  }
+
+  cmdUNTAGALL(parts: string[]): void {
+    const c = (parts[0] ?? '').toLowerCase();
+    if (c !== 'yes' && c !== 'y') {
+      this.error('This command requires confirmation - /untagall yes OR /untagall y');
+      return;
+    }
+    this.taggedNicks.clear();
+    this.taggedNotes.clear();
+    this.saveTags();
+    this.status('Your tags have been cleared.');
+  }
+
+  private embedUsage(): void {
+    this.info(
+      'Usage: /embed <link> OR /e <link> (Valid links: Twitch streams, VODs, clips, Youtube, Rumble, Kick streams, AngelThump streams)',
+    );
+  }
+
+  cmdEMBED(parts: string[]): void {
+    try {
+      const hash = convertToHashLink(parts[0]);
+      this.lastEmbedHash = hash;
+      this.bridge.openExternal(`${this.config.dggOrigin}/bigscreen${hash}`);
+      this.info(`Opening ${hash} on Bigscreen in your browser.`);
+    } catch (err) {
+      this.error((err as Error).message);
+      this.embedUsage();
+    }
+  }
+
+  cmdPOSTEMBED(parts: string[]): void {
+    try {
+      const hash = convertToHashLink(parts[0]);
+      this.source.send('MSG', { data: `${hash} ${parts.slice(1).join(' ')}` });
+    } catch (err) {
+      if (this.lastEmbedHash) {
+        this.source.send('MSG', { data: `${this.lastEmbedHash} ${parts.join(' ')}` });
+      } else {
+        this.error((err as Error).message === MISSING_ARG_ERROR ? 'Nothing embedded' : (err as Error).message);
+        this.info(
+          'Usage: /postembed [<link>] [<message>] (Alias: /pe) (Valid links: Twitch streams, VODs, clips, Youtube, Rumble, Kick streams, AngelThump streams)',
+        );
+      }
+    }
+  }
+
+  async cmdBANINFO(): Promise<void> {
+    this.info('Loading ban info ...');
+    try {
+      const data = await this.api.banInfo();
+      if (data === 'bannotfound') {
+        this.info('You have no active bans. Thank you.');
+        return;
+      }
+      const b = isObject(data) ? data : {};
+      const by = typeof b.username === 'string' && b.username ? b.username : 'Chat';
+      const start = formatFull(toTime(String(b.starttimestamp ?? '')));
+      if (!b.endtimestamp) this.info(`Permanent ban by ${by} started on ${start}.`);
+      else
+        this.info(
+          `Temporary ban by ${by} started on ${start} and ending by ${toTime(String(b.endtimestamp)).calendar()}.`,
+        );
+      if (b.reason) {
+        const m = new UserMessage(String(b.reason), new ChatUser(by), String(b.starttimestamp ?? ''));
+        m.historical = true;
+        this.addMessage(m);
+      }
+      this.info('End of ban information.');
+    } catch {
+      this.error('Error loading ban info. Check your profile.');
+    }
+  }
+
+  cmdOPEN(parts: string[]): void {
+    if (!parts[0]) {
+      this.error('No nick specified - /open <nick> OR /o <nick>');
+      return;
+    }
+    if (parts.length > 1) {
+      this.error('Too many arguments provided - /open <nick> OR /o <nick>');
+      return;
+    }
+    const n = parts[0].toLowerCase();
+    if (!nickRegex.test(n)) {
+      this.error('Invalid nick - /open <nick> OR /o <nick>');
+      return;
+    }
+    if (n === this.user.username) {
+      this.error("Can't open a convo with yourself - /open <nick> OR /o <nick>");
+      return;
+    }
+    if (this.getWindow(n)) this.windowToFront(n);
+    else this.openConversation(this.users.get(n)?.displayName ?? parts[0]);
+  }
+
+  cmdEXIT(): void {
+    const win = this.getActiveWindow();
+    if (win !== this.mainWindow) {
+      this.windowToFront(MAIN);
+      this.removeWindow(win.name);
+    }
+  }
+
+  cmdREPLY(): void {
+    const win = this.getActiveWindow();
+    const last = win.lastmessage?.user?.displayName ?? null;
+    const username = this.replyUsername ? this.replyUsername : last;
+    if (!username) this.info('No one to reply to. :(');
+    else this.input.setValue(`/w ${username} `);
+    this.input.focus();
+  }
+
+  async cmdSTALK(parts: string[]): Promise<void> {
+    const args = [...parts];
+    if (args[0] && /^\d+$/.test(args[0])) {
+      args[1] = args[0];
+      args[0] = this.user.username;
+    }
+    if (!args[0] || !nickRegex.test(args[0].toLowerCase())) {
+      this.error('Invalid nick - /stalk <nick> <limit>');
+      return;
+    }
+    if (this.busyStalk) {
+      this.error(`Still busy stalking ${args[0]} ...`);
+      return;
+    }
+    this.busyStalk = true;
+    const limit = args[1] ? parseInt(args[1], 10) : 3;
+    this.info(`Getting messages from ${args[0]} ...`);
+    try {
+      const d = await this.api.stalk(args[0], limit);
+      if (!d || d.lines.length === 0) {
+        this.info(`No messages from ${args[0]}.`);
+      } else {
+        this.info(`Stalked ${args[0]} last seen ${formatFull(toTime(d.lines[d.lines.length - 1]!.timestamp * 1000))}.`);
+        for (const line of d.lines) {
+          const m = new UserMessage(line.text, new ChatUser(d.nick), line.timestamp * 1000);
+          m.historical = true;
+          this.addMessage(m);
+        }
+      }
+    } catch (err) {
+      if ((err as Error).message === 'needlogin') this.error(ERROR_STRINGS.needlogin!);
+      else this.error(`No messages from ${args[0]} received. Try again later.`);
+    } finally {
+      this.busyStalk = false;
+    }
+  }
+
+  async cmdMENTIONS(parts: string[]): Promise<void> {
+    const args = [...parts];
+    if (args[0] && /^\d+$/.test(args[0])) {
+      args[1] = args[0];
+      args[0] = this.user.username;
+    }
+    if (!args[0]) args[0] = this.user.username;
+    if (!nickRegex.test(args[0].toLowerCase())) {
+      this.error('Invalid nick - /mentions <nick> <limit>');
+      return;
+    }
+    if (this.busyMentions) {
+      this.error(`Still busy getting ${args[0]}'s mentions`);
+      return;
+    }
+    this.busyMentions = true;
+    const limit = args[1] ? parseInt(args[1], 10) : 3;
+    this.info(`Getting mentions for ${args[0]} ...`);
+    try {
+      const d = await this.api.mentions(args[0], limit);
+      if (!d || d.length === 0) {
+        this.info(`No mentions for ${args[0]}.`);
+      } else {
+        this.info(`Mentions for ${args[0]} last seen ${formatFull(toTime(d[d.length - 1]!.date * 1000))}.`);
+        for (const a of d) {
+          const m = new UserMessage(a.text, new ChatUser(a.nick), a.date * 1000);
+          m.historical = true;
+          this.addMessage(m);
+        }
+      }
+    } catch (err) {
+      if ((err as Error).message === 'needlogin') this.error(ERROR_STRINGS.needlogin!);
+      else this.error(`No mentions for ${args[0]} received. Try again later.`);
+    } finally {
+      this.busyMentions = false;
+    }
+  }
+
+  cmdSHOWPOLL(): void {
+    if (this.poll.hasPoll()) this.poll.show();
+    else this.error("There hasn't been a poll yet.");
+  }
+
+  cmdPOLL(args: string[], command: string): void {
+    const slash = `/${command.toLowerCase()}`;
+    const { hidden, weighted, parts } = parsePollFlags(args);
+    let parsed: { question: string; options: string[]; time: number };
+    try {
+      parsed = parseQuestionAndTime(parts.join(' '));
+    } catch {
+      this.info(
+        `Usage: ${slash} [--hidden] [--weighted] <question>? <option 1> or <option 2> [or <option 3> [or <option 4> ... [or <option n>]]] [<time>].`,
+      );
+      return;
+    }
+    if (this.poll.isStarted()) {
+      this.error('Poll already started.');
+      return;
+    }
+    if (!this.user.hasAnyRoles(Roles.ADMIN, Roles.MODERATOR, Roles.POLLS)) {
+      this.error('You do not have permission to start a poll.');
+      return;
+    }
+    this.source.send('STARTPOLL', {
+      weighted,
+      hidden,
+      time: parsed.time,
+      question: parsed.question,
+      options: parsed.options,
+    });
+  }
+
+  cmdPOLLSTOP(): void {
+    if (!this.poll.isStarted()) {
+      this.error('No poll started.');
+      return;
+    }
+    if (!this.user.hasAnyRoles(Roles.ADMIN, Roles.MODERATOR, Roles.POLLS)) {
+      this.error('You do not have permission to stop this poll.');
+      return;
+    }
+    this.source.send('STOPPOLL', {});
+  }
+
+  cmdPIN(parts: string[]): void {
+    if (!parts.length) {
+      this.error('No message provided - /pin <message>');
+      return;
+    }
+    this.source.send('PIN', { data: parts.join(' ') });
+  }
+
+  cmdUNPIN(): void {
+    this.source.send('PIN', { data: '' });
+  }
+
+  async cmdHOST(argsString: string): Promise<void> {
+    const args = parseFlags(argsString);
+    let url = args._[0];
+    const displayName = typeof args.displayName === 'string' ? args.displayName : undefined;
+    const title = typeof args.title === 'string' ? args.title : undefined;
+    if (!this.user.hasAnyRoles(Roles.ADMIN, Roles.MODERATOR, Roles.HOST)) {
+      this.error(ERROR_STRINGS.nopermission!);
+      return;
+    }
+    if (!url) {
+      this.error('No argument provided - /host [--display-name <display-name>] [--title <title>] <url>');
+      return;
+    }
+    if (!url.startsWith('http://') && !url.startsWith('https://')) url = `https://${url}`;
+    try {
+      new URL(url);
+    } catch {
+      this.error('Invalid url - /host [--display-name <display-name>] [--title <title>] <url>');
+      return;
+    }
+    const res = await this.api
+      .host(url, displayName, title)
+      .catch(() => ({ success: false, message: 'Request failed' }));
+    if (!res.success) this.error(res.message || 'Request failed');
+  }
+
+  async cmdUNHOST(): Promise<void> {
+    if (!this.user.hasAnyRoles(Roles.ADMIN, Roles.MODERATOR, Roles.HOST)) {
+      this.error(ERROR_STRINGS.nopermission!);
+      return;
+    }
+    const res = await this.api.unhost().catch(() => ({ success: false, message: 'Request failed' }));
+    if (!res.success) this.error(res.message || 'Request failed');
+  }
+
+  cmdADDPHRASE(parts: string[]): void {
+    if (!this.user.hasModPowers()) {
+      this.error(ERROR_STRINGS.nopermission!);
+      return;
+    }
+    if (!parts.length) {
+      this.error('No phrase provided - /addphrase <phrase>');
+      return;
+    }
+    this.source.send('ADDPHRASE', { data: parts.join(' ') });
+  }
+
+  cmdREMOVEPHRASE(parts: string[]): void {
+    if (!this.user.hasModPowers()) {
+      this.error(ERROR_STRINGS.nopermission!);
+      return;
+    }
+    if (!parts.length) {
+      this.error('No phrase provided - /removephrase <phrase>');
+      return;
+    }
+    this.source.send('REMOVEPHRASE', { data: parts.join(' ') });
+  }
+
+  // -------------------------------------------------------------------------
+  // Misc
+  // -------------------------------------------------------------------------
+
+  toggleFavoriteEmote(prefix: string): boolean {
+    const exists = this.favoriteEmotes.has(prefix);
+    if (exists) this.favoriteEmotes.delete(prefix);
+    else this.favoriteEmotes.add(prefix);
+    this.set('favoriteemotes', [...this.favoriteEmotes]);
+    this.menus.get('emotes')?.invalidate();
+    return !exists;
+  }
+
+  /** Remove a user's lines from view after ignoring them. */
+  removeMessagesByNick(nick: string): void {
+    const n = nick.toLowerCase();
+    for (const m of this.mainWindow.messages) if (m.user?.username === n) m.ignore(true);
+  }
+
+  toggleWatchingFocus(): void {
+    this.watchingFocus = !this.watchingFocus;
+    this.layout.root.classList.toggle('watching-focus', this.watchingFocus);
+    this.layout.setWatchingFocus(this.watchingFocus);
+  }
+}

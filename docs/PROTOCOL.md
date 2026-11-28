@@ -1,0 +1,150 @@
+# destiny.gg chat protocol (as used by this client)
+
+Reference for how destiny.gg chat works on the wire. It was derived from the official client ([destinygg/chat-gui](https://github.com/destinygg/chat-gui)) and checked against the live server. When behaviour here and in the official client disagree, the official client wins. Check its current source, or the deployed bundle linked from `https://www.destiny.gg/embed/chat`.
+
+## Connection
+
+|        |                                                                             |
+| ------ | --------------------------------------------------------------------------- |
+| URL    | `wss://chat.destiny.gg/ws` (taken from the page config, see below)          |
+| Origin | must be `https://www.destiny.gg`                                            |
+| Auth   | cookies `sid` (session) and `rememberme` (long-lived), domain `.destiny.gg` |
+| Guest  | connect without cookies; you receive `ME null`                              |
+
+`rememberme` is turned into a fresh `sid` by the website on a normal page load. Before every (re)connect, the app loads `https://www.destiny.gg/embed/chat` with the session cookies (`src/main/main.ts › loadClientConfig`), so the session stays alive, as it does on the website.
+
+In this app the socket lives in the **main process** (`src/main/dgg-socket.ts`). It sends the cookies, the Origin and a regular Chrome user agent. The renderer only sees text frames.
+
+### Reconnect / backoff (`src/renderer/core/source.ts`)
+
+Same rules as the official client:
+
+- A connection counts as healthy only after it stays open for **5 s**.
+- Retry delay = `500ms + random * (min(60s, 3s * 2^attempts) - 500ms)`; attempts reset after a healthy connection.
+- Close code **1001** (Cloudflare cycling) after a healthy connection → reconnect within `random * 1s`, with no countdown.
+- After `ERR toomanyconnections` or `ERR banned`, don't retry.
+
+## Frames
+
+Every frame is `EVENTNAME <payload>`. The payload is JSON when it parses, otherwise raw text (`src/renderer/core/protocol.ts`).
+
+### Server → client
+
+Most user-carrying payloads include a user object: `{ id, nick, roles[], features[], createdDate, watching: {platform,id}|null, subscription: {tier, source}|null, patreonMember, photo }`. Timestamps are unix **milliseconds**.
+
+| Event                                      | Payload / meaning                                                                                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ME`                                       | your user object, or `null` for a guest                                                                                                                 |
+| `HISTORY`                                  | array of raw frame strings (recent `MSG`s, etc.), replayed in order                                                                                     |
+| `NAMES`                                    | `{ users: [user], connectioncount }`, the full user list                                                                                                |
+| `JOIN` / `QUIT`                            | user (+ `timestamp`)                                                                                                                                    |
+| `USERSDELTA`                               | `{ users?: [user], removed?: [user] }`, batched joins/quits                                                                                             |
+| `MSG`                                      | user + `{ timestamp, data }`                                                                                                                            |
+| `PRIVMSG`                                  | whisper to you: user + `{ timestamp, data, messageid }`                                                                                                 |
+| `PRIVMSGSENT`                              | your whisper was delivered                                                                                                                              |
+| `PIN`                                      | user + `{ uuid, timestamp, data }`; `data: ''` = unpinned                                                                                               |
+| `MUTE` / `UNMUTE` / `BAN` / `UNBAN`        | moderator user + `{ data: targetNick, timestamp, duration? (seconds) }`. `UNMUTE` by System (id `-1`) = lifted by a sub/donation                        |
+| `SUBONLY`                                  | `{ data: 'on'                                                                                                                                           | 'off', tier?, nick? }` |
+| `BROADCAST`                                | `{ data, user?, uuid, timestamp }`                                                                                                                      |
+| `DEATH`                                    | user + `{ data, duration, timestamp }`. Someone used `/die`, or a death trigger                                                                         |
+| `ERR`                                      | `{ description, ... }`. See `ERROR_STRINGS` in `core/strings.ts`. Extras: `muted` → `muteTimeLeft` (s); `submode` → `tier`; `bannedphrase` → `filtered` |
+| `POLLSTART`                                | `{ canvote, myvote, weighted, hidden, start, now, time(ms), question, options[], totals[], nick, totalvotes }`                                          |
+| `VOTECAST`                                 | `{ vote (1-based), quantity }`                                                                                                                          |
+| `VOTECOUNTED`                              | `{ vote }`, your vote was accepted                                                                                                                      |
+| `POLLSTOP`                                 | `{ totals?, totalvotes? }`, the final totals for hidden polls                                                                                           |
+| `SUBSCRIPTION`                             | `{ user, tier, tierLabel, amount, streak, data, timestamp, expirationTimestamp, uuid }`                                                                 |
+| `GIFTSUB`                                  | as above + `recipient` (user), `fromMassGift`                                                                                                           |
+| `MASSGIFT`                                 | as above + `quantity`                                                                                                                                   |
+| `DONATION`                                 | `{ user, amount (cents), data, audio? (TTS url), timestamp, expirationTimestamp, uuid }`                                                                |
+| `XPOST`                                    | `{ handle, text, url, timestamp, expirationTimestamp, uuid }`                                                                                           |
+| `VESTABOARD_LEAD` / `_HOURLY` / `_RESET`   | `{ submitter, total (cents), designId, characters (6×22 codes), artist, contributors[{name, amountCents}], isNewDesign, ... }`                          |
+| `SPOTLIGHT` / `UNSPOTLIGHT` / `SPOTLIGHTS` | spotlighted message `{ key, spotlightedBy, user, data, ... }` / `{ key }` / list on connect. `key` = message hash (below)                               |
+| `PAIDEVENTS`                               | array of raw frame strings: the current event-bar contents                                                                                              |
+| `UPDATEUSER`                               | your user object changed (e.g. you subscribed)                                                                                                          |
+| `ADDPHRASE` / `REMOVEPHRASE`               | `{ data: phrase }` (mods)                                                                                                                               |
+| `REFRESHCHATASSETS`                        | `{ cacheKey }`: reload emotes and flairs                                                                                                                |
+| `RELOAD`                                   | the client should reload (the app reloads its UI after a random 4–34 s)                                                                                 |
+| `PING`                                     | reply `PONG` with the same payload                                                                                                                      |
+
+### Client → server
+
+| Frame                                    | Payload                                                          |
+| ---------------------------------------- | ---------------------------------------------------------------- |
+| `MSG`                                    | `{ data }`                                                       |
+| `PRIVMSG`                                | `{ nick, data }`                                                 |
+| `CASTVOTE`                               | `{ vote: "<n>" }`                                                |
+| `STARTPOLL`                              | `{ weighted, hidden, time, question, options[] }`                |
+| `STOPPOLL`                               | `{}`                                                             |
+| `MUTE`                                   | `{ data: nick, duration? }` where duration is in **nanoseconds** |
+| `BAN`                                    | `{ nick, reason, duration? (ns) \| ispermanent: true, banip }`   |
+| `UNMUTE` / `UNBAN`                       | `{ data: nick }`                                                 |
+| `SUBONLY`                                | `{ data: 'on', tier }` or `{ data: 'off' }`                      |
+| `PIN`                                    | `{ data }` (`''` to unpin)                                       |
+| `BROADCAST`, `ADDPHRASE`, `REMOVEPHRASE` | `{ data }`                                                       |
+| `RELOADUSERS`                            | `{}`                                                             |
+| `DIE`                                    | `{ data: '' }`                                                   |
+| `SPOTLIGHT`                              | `{ nick, messageTimestamp, data }`                               |
+| `UNSPOTLIGHT`, `REMOVEEVENT`             | `{ data: key or uuid }`                                          |
+| `PONG`                                   | the `PING` payload                                               |
+
+Message hash (spotlight key, dedup): `md5("" + timestampMs + (userId ?? "") + text)`.
+
+## Client behaviour worth knowing
+
+- **Combos:** a `MSG` whose text (minus any `/command`) is an emote the author can use, and equals the previous line's text, turns the previous line into (or extends) a combo. Any other new line completes the combo. `data-combo-group` is `x2/x5/x10/x20/x30/x50`.
+- **Own messages:** shown immediately, then matched against the server echo by nick + text (`unresolved`). Sending an emote-only line skips the local echo, so combos work.
+- **Rejected messages:** after `ERR` with one of `MESSAGE_REJECTED_ERRORS`, the newest pending own message is the rejected one. This app marks it as failed.
+- **Votes:** while a poll runs, a message that is just a number in `1..options` is sent as `CASTVOTE`.
+
+## HTTP endpoints
+
+All requests go through the main-process proxy (`src/main/http-proxy.ts`, allowlisted hosts). destiny.gg `POST`s need `X-CSRF-Guard: YEE`; the proxy adds `Origin`/`Referer`.
+
+| Endpoint                                                                         | Notes                                                                                                                                           |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /embed/chat`                                                                | HTML; `<script id="chat-include" data-ws-url data-cache-key data-cdn data-ban-appeal-url data-profile-photos data-amazon-tags data-dgg-origin>` |
+| `GET /api/chat/me`                                                               | logged in: the user; guest: 403                                                                                                                 |
+| `GET/POST /api/chat/me/settings`                                                 | array of `[key, value]` pairs. Merge rules in `core/settings.ts › resolveSettings`                                                              |
+| `GET /api/chat/userinfo?username=`                                               | `{ success, data: user + bio/gender/age }`; 404 if no such user                                                                                 |
+| `GET /api/chat/stalk?username=&limit=`                                           | `{ success, data: { nick, lines: [{text, timestamp(s)}] } }`; **403 for guests**                                                                |
+| `GET /api/chat/mentions?username=&limit=`                                        | `{ success, data: [{nick, text, date(s)}] }`; **403 for guests**                                                                                |
+| `GET /api/chat/me/ban`                                                           | `"bannotfound"` or `{ username, reason, starttimestamp, endtimestamp }`                                                                         |
+| `GET /api/messages/unread-count`                                                 | `{ data: { count } }`                                                                                                                           |
+| `GET /api/messages/conversations?search=&last-timestamp=&last-id=`               | `{ data: { results[], more, nextPageOffset } }`                                                                                                 |
+| `GET /api/messages/usr/{nick}/inbox`                                             | array `{ from, message, timestamp }` (also marks them read)                                                                                     |
+| `POST /api/messages/msg/{id}/open`                                               | mark one whisper read                                                                                                                           |
+| `POST /api/stream/host`, `/api/stream/unhost`                                    | `{ url, displayName, title }`, for HOST/mod roles                                                                                               |
+| `{cdn}/emotes/emotes.json?_={cacheKey}`                                          | `[{ prefix, creator, minimumSubTier, patreonOnly?, image[{url,width,height,mime}] }]`                                                           |
+| `{cdn}/emotes/emotes.css`, `{cdn}/flairs/flairs.css`, `{cdn}/flairs/flairs.json` | loaded at runtime, never copied into this repo                                                                                                  |
+| `https://api-v2.rustlesearch.dev/anon/search?username=&channel=Destinygg`        | recent messages for the user card                                                                                                               |
+| `https://www.youtube.com/oembed`, `https://api.fxtwitter.com/status/{id}`        | link previews                                                                                                                                   |
+
+## The emote/flair stylesheet contract
+
+destiny.gg's `emotes.css` and `flairs.css` draw emotes and flairs, including sprite animations, tier-specific effects and combo effects. They expect this DOM, which `src/renderer/ui/messages.ts` produces:
+
+```html
+<div class="msg-chat msg-user flair13 subscriber" data-username="nick">
+  <time class="time" data-unixtimestamp="…">…</time>
+  <span class="features"><i class="flair flair13"></i></span>
+  <a class="user flair13">Nick</a><span class="ctrl">: </span>
+  <span class="text"
+    >…
+    <div class="emote PEPE">PEPE</div>
+    … <span class="chat-user">mention</span></span
+  >
+</div>
+<div class="msg-chat msg-emote" data-combo="5" data-combo-group="x5">
+  …<span class="text"><div class="emote PEPE">PEPE</div></span>
+</div>
+```
+
+- `.user` carries the user's **colour flair** class, the lowest-priority flair with a colour. Sub-tier emote effects use `.user.flairNN ~ .text .emote.X`.
+- The emote picker uses `.emote-item > .emote`, the emote card uses `.chat-menu-inner .emote-image > .emote`, and autocomplete uses `#chat-auto-complete .autocomplete-entry__emote > .emote`.
+- These stylesheets must load **after** the app's stylesheet, as on the website. Otherwise app defaults override name colours.
+
+## Login
+
+- In-app: `https://www.destiny.gg/login?follow=/embed/chat`. When the redirect to `follow` happens, the cookies are already set.
+- **Twitch rejects embedded browsers** (`passport.twitch.tv/api/v1/auth_flow/start` → `400 {"error_code":5025}`, "browser not supported") before the password step. Don't try to get around Twitch's bot detection. Use **Log in with browser** instead: the system browser plus copying the `sid`/`rememberme` cookies.
+- `https://www.destiny.gg/oauth/authorize` exists (destiny.gg OAuth for third-party apps). It's a possible future system-browser login; see `docs/ROADMAP.md`.

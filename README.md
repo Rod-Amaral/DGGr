@@ -1,0 +1,56 @@
+# DGG Chat
+
+A standalone desktop client for [destiny.gg](https://www.destiny.gg) chat on Windows, macOS and Linux.
+
+It is **its own chat client**, not a wrapper around the website. It connects directly to the destiny.gg chat server and API with your destiny.gg login and draws everything itself. That makes it the base for features destiny.gg doesn't have: your own emotes, changed emote behaviour, and other chats in the same window (see the [roadmap](docs/ROADMAP.md)).
+
+## Features
+
+Parity with the web chat:
+
+- **Messages:** destiny.gg's animated emotes and combos, flairs and name colours, links with NSFW/NSFL/spoiler marking, Bigscreen links, greentext, `/me` and mentions.
+- **Commands:** every user and moderator slash command.
+- **Whispers:** tabs and an inbox.
+- **Live events:** polls, the event bar (subs, gifts, donations with TTS, X posts, Vestaboard, spotlights), pinned messages.
+- **Menus:** user list, user cards with recent messages, emote picker and favourites.
+- **Settings:** synced with your destiny.gg profile.
+- **Input and notifications:** autocomplete, input history, notifications.
+
+Desktop extras: always on top, zoom, remembered window, spellcheck, right-click copy/paste, taskbar flash/badge.
+
+## Install
+
+Download the build for your OS: Windows installer or portable, Linux AppImage/deb/tar.gz, or macOS dmg (built in CI). Or build it yourself (below).
+
+- Builds are unsigned. Windows SmartScreen: **More info › Run anyway**. macOS: right-click › **Open** (`xattr -cr "/Applications/DGG Chat.app"` if it says "damaged").
+- Windows notifications need the installer version.
+
+## Logging in
+
+- **Log in:** destiny.gg's own sign-in page (X, Kick, Google, Reddit, Discord) in an app window.
+- **Log in with browser:** for **Twitch**, which blocks sign-in inside apps. Sign in in your normal browser, then paste the two cookies the dialog asks for (`sid`, `rememberme`). You only do this once.
+
+Your login stays in the app's own storage, and **File › Log Out** removes it.
+
+## Development
+
+```sh
+npm ci
+node node_modules/electron/install.js
+npm start            # build + run
+npm run check        # type-check, formatting, unit tests, build
+npm run selftest     # live end-to-end test (guest)
+```
+
+| Doc                                          |                                                   |
+| -------------------------------------------- | ------------------------------------------------- |
+| [CONTRIBUTING.md](CONTRIBUTING.md)           | setup, workflow, layout                           |
+| [AGENTS.md](AGENTS.md)                       | rules for AI agents (and humans)                  |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | how the app is built, extension points            |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md)         | destiny.gg chat protocol, API, emote CSS contract |
+| [docs/TESTING.md](docs/TESTING.md)           | unit tests, self-test, Linux via WSL              |
+| [docs/RELEASING.md](docs/RELEASING.md)       | versioning, packaging, release checklist          |
+| [docs/ROADMAP.md](docs/ROADMAP.md)           | what's next                                       |
+| [CHANGELOG.md](CHANGELOG.md)                 | history                                           |
+
+Not affiliated with destiny.gg. destiny.gg's emotes, flairs and styles are loaded from destiny.gg at runtime and aren't part of this repository.

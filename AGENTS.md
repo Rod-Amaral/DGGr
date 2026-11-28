@@ -1,0 +1,62 @@
+# Agent rules: DGG Chat
+
+Instructions for AI coding agents (Claude Code and others) working in this repository. Humans: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## What this project is
+
+A desktop app (Electron) that is its **own destiny.gg chat client**. It talks directly to `wss://chat.destiny.gg/ws` and the destiny.gg API with the user's login. It must not go back to wrapping the website's `/embed/chat`. Upcoming goals, in [docs/ROADMAP.md](docs/ROADMAP.md): custom emotes, changing emote behaviour, and messages from other chats (Twitch, Kick).
+
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before structural changes. Read [docs/PROTOCOL.md](docs/PROTOCOL.md) before touching anything that talks to destiny.gg.
+
+## Commands
+
+```sh
+npm ci                     # then once: node node_modules/electron/install.js  (npm 11 skips install scripts)
+npm run check              # typecheck + prettier check + unit tests + build  (must pass before every commit)
+npm run format             # fix formatting
+npm test                   # unit tests only
+npm run selftest           # live end-to-end test against destiny.gg (guest)
+npm start                  # build and run the app
+npm run dist:win           # package Windows (on Windows)
+npm run dist:linux:wsl     # test + package Linux from Windows via WSL
+npm run clean              # remove dist-app/ and intermediate files in dist/
+```
+
+On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Git Bash, prefix commands with `export PATH="/c/Program Files/nodejs:$PATH";`.
+
+## Hard rules
+
+1. **No UI frameworks.** Vanilla TypeScript and DOM via `src/renderer/ui/dom.ts › h()`. No React/Vue/Svelte/jQuery.
+2. **Never turn untrusted text into HTML.** No `innerHTML`, `insertAdjacentHTML` or `outerHTML` with chat, user, API or URL data. Format via tokens (`core/text/tokenize.ts`) and render with `h()`/text nodes. Links must pass `safeHref()`.
+3. **Network only through the main process.** The renderer has `connect-src 'none'`. New hosts go into `ALLOWED_HOSTS` in `src/main/http-proxy.ts`, with a reason. Only `*.destiny.gg` gets cookies.
+4. **IPC changes touch all three layers together:** `src/shared/ipc.ts` (contract), `src/preload/*.ts` (bridge) and `src/main/main.ts` (handler, which must check the sender with `fromChatUi` or the window it belongs to).
+5. **Settings compatibility.** Chat settings keys, types and defaults in `core/settings.ts` must match the official client: they sync to the user's destiny.gg profile. Don't rename keys; store select values as strings. App-only options use separate storage and are never uploaded.
+6. **Don't copy destiny.gg's CSS, design or assets into the repo.** Their design/CSS is CC BY-NC-ND. Load `emotes.css`/`flairs.css` from their CDN at runtime, after the app stylesheet, and keep the DOM contract in [docs/PROTOCOL.md](docs/PROTOCOL.md#the-emoteflair-stylesheet-contract). App styles are original.
+7. **Parity is checked against the official client.** When implementing or changing a chat behaviour, read the matching code in [destinygg/chat-gui](https://github.com/destinygg/chat-gui) (`assets/chat/js/`) and mirror it. Note any deliberate deviation in a code comment and in `docs/PROTOCOL.md`.
+8. **Don't bypass third-party bot or anti-abuse protection.** For example, don't spoof browser fingerprints to get past Twitch's login check. Offer a legitimate alternative, like the system browser.
+9. **Secrets:** never log, print, commit or send cookies (`sid`, `rememberme`), tokens or passwords. Never type credentials into login forms for the user; the user enters those themselves.
+10. **Don't send messages to destiny.gg chat from tests or automation.** Tests run as a guest and inject server frames locally (`source.dispatchRaw`).
+
+## Definition of done
+
+- `npm run check` passes.
+- New pure logic has unit tests in `test/`.
+- Behaviour changes to protocol, rendering, menus, login or IPC: `npm run selftest` passes, with a check added in `scripts/selftest.cjs` for the new behaviour.
+- `CHANGELOG.md` has an entry under _Unreleased_.
+- Docs are updated when behaviour, architecture or the protocol understanding changes.
+- Logged-in-only behaviour, which can't be tested without the user's account: say so explicitly, and give the user a short manual check.
+
+## Code conventions
+
+- TypeScript strict (`noUnusedLocals/Parameters`, `noImplicitOverride`). Prettier: 120 columns, single quotes, trailing commas.
+- `src/renderer/core/` is pure logic with no DOM access, so it can be unit-tested. `src/renderer/ui/` holds the DOM views. `chat.ts` is the coordinator.
+- Avoid import cycles. Menus import `Menu` from `ui/menus/base.ts`, never from `menu.ts`.
+- Comments explain _why_, especially where the code mirrors a quirk of the official client.
+- Keep the dependency list small. Pin exact versions. Explain any new dependency in the commit message.
+
+## Git
+
+- Branch from `main`: `feat/…`, `fix/…`, `docs/…`, `chore/…`.
+- [Conventional Commits](https://www.conventionalcommits.org): `feat(emotes): add local emote provider`.
+- Commit only when asked. Never push, tag or publish releases unless asked.
+- Don't commit build output (`dist/`, `dist-app/`) or anything with secrets.
