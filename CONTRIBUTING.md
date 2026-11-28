@@ -24,6 +24,10 @@ npm start
 
 Releases: [docs/RELEASING.md](docs/RELEASING.md).
 
+## License of contributions
+
+By contributing, you agree that your code is licensed under CC BY-SA 3.0 and your design work (CSS, images) under CC BY-NC-ND 3.0, as described in [LICENSE.md](LICENSE.md). If you adapt code from [destinygg/chat-gui](https://github.com/destinygg/chat-gui), keep the attribution header at the top of the file and list the file in `LICENSE.md`.
+
 ## Project layout
 
 ```

@@ -10,7 +10,7 @@
     "name": "DGG Chat Desktop",
     "email": "noreply@example.com"
   },
-  "license": "UNLICENSED",
+  "license": "SEE LICENSE IN LICENSE.md",
   "private": true,
   "scripts": {
     "build": "node scripts/build.mjs",

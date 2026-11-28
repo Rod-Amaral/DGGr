@@ -27,6 +27,7 @@ Download the build for your OS: Windows installer or portable, Linux AppImage/de
 ## Logging in
 
 - **Log in:** destiny.gg's own sign-in page (X, Kick, Google, Reddit, Discord) in an app window.
+- **Log in with login key:** paste a destiny.gg login key (Profile › Developer). Chat and whispers work; settings sync needs one of the other logins.
 - **Log in with browser:** for **Twitch**, which blocks sign-in inside apps. Sign in in your normal browser, then paste the two cookies the dialog asks for (`sid`, `rememberme`). You only do this once.
 
 Your login stays in the app's own storage, and **File › Log Out** removes it.
@@ -51,5 +52,9 @@ npm run selftest     # live end-to-end test (guest)
 | [docs/RELEASING.md](docs/RELEASING.md)       | versioning, packaging, release checklist          |
 | [docs/ROADMAP.md](docs/ROADMAP.md)           | what's next                                       |
 | [CHANGELOG.md](CHANGELOG.md)                 | history                                           |
+
+## License
+
+Code: [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). Design (CSS, images): [CC BY-NC-ND 3.0](https://creativecommons.org/licenses/by-nc-nd/3.0/). This is the same licensing as destiny.gg's chat client, which parts of this project are adapted from. See [LICENSE.md](LICENSE.md).
 
 Not affiliated with destiny.gg. destiny.gg's emotes, flairs and styles are loaded from destiny.gg at runtime and aren't part of this repository.

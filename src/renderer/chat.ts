@@ -1,3 +1,6 @@
+// Adapted in part (chat protocol handling and commands) from destinygg/chat-gui by destiny.gg,
+// CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
+
 import * as linkify from 'linkifyjs';
 import type { ClientConfig, DesktopBridge } from '../shared/ipc';
 import { Api } from './core/api';

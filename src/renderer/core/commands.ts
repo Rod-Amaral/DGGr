@@ -1,3 +1,6 @@
+// Adapted in part (command list) from destinygg/chat-gui by destiny.gg,
+// CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
+
 import { regexSlashCmd } from './regex';
 
 export interface CommandInfo {

@@ -1,3 +1,6 @@
+// Adapted in part (hash-link test vectors) from destinygg/chat-gui by destiny.gg,
+// CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
+
 import { describe, expect, it } from 'vitest';
 import {
   getSlashCommand,

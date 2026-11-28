@@ -35,7 +35,8 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
 7. **Parity is checked against the official client.** When implementing or changing a chat behaviour, read the matching code in [destinygg/chat-gui](https://github.com/destinygg/chat-gui) (`assets/chat/js/`) and mirror it. Note any deliberate deviation in a code comment and in `docs/PROTOCOL.md`.
 8. **Don't bypass third-party bot or anti-abuse protection.** For example, don't spoof browser fingerprints to get past Twitch's login check. Offer a legitimate alternative, like the system browser.
 9. **Secrets:** never log, print, commit or send cookies (`sid`, `rememberme`), tokens or passwords. Never type credentials into login forms for the user; the user enters those themselves.
-10. **Don't send messages to destiny.gg chat from tests or automation.** Tests run as a guest and inject server frames locally (`source.dispatchRaw`).
+10. **License and attribution.** Code is CC BY-SA 3.0, design is CC BY-NC-ND 3.0 ([LICENSE.md](LICENSE.md)). When porting logic from destinygg/chat-gui, add the attribution header comment to the file and list it in `LICENSE.md`.
+11. **Don't send messages to destiny.gg chat from tests or automation.** Tests run as a guest and inject server frames locally (`source.dispatchRaw`).
 
 ## Definition of done
 

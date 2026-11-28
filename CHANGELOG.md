@@ -4,6 +4,12 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- **Log in with a login key:** paste a destiny.gg login key (Profile › Developer). The app checks it with the chat server before saving it. Chat and whispers work; settings sync and the whisper inbox still need a normal login. Available from the File menu, the login prompt and Settings.
+- License (`LICENSE.md`), following destiny.gg's own: code under CC BY-SA 3.0, design under CC BY-NC-ND 3.0, with attribution for the parts adapted from destinygg/chat-gui.
+- GitHub setup: issue templates, security policy, Dependabot, and a release workflow that turns a pushed `v*` tag into a draft GitHub Release with the installers and changelog notes.
+
 ## [2.1.0] - 2026-11-28
 
 ### Added

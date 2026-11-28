@@ -1,0 +1,36 @@
+name: Bug report
+description: Something in DGG Chat doesn't work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Help › About DGG Chat
+      placeholder: '2.1.0'
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, macOS, Linux]
+    validations:
+      required: true
+  - type: dropdown
+    id: login
+    attributes:
+      label: How are you logged in?
+      options: [Guest, Log in (in the app), Log in with browser (cookies), Login key]
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots or error lines from chat help. Never paste cookies, login keys or passwords.

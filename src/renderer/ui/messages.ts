@@ -1,3 +1,6 @@
+// Adapted in part (Vestaboard character map) from destinygg/chat-gui by destiny.gg,
+// CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
+
 import md5 from 'md5';
 import type { ClientConfig } from '../../shared/ipc';
 import type { EmoteRegistry } from '../core/emotes/registry';

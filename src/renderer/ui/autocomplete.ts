@@ -1,3 +1,6 @@
+// Adapted in part (autocomplete ranking) from destinygg/chat-gui by destiny.gg,
+// CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
+
 import type { Chat } from '../chat';
 import { escapeRegex } from '../core/regex';
 import { emoteElement } from './messages';

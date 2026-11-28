@@ -1,3 +1,6 @@
+// Adapted in part (error and hint texts) from destinygg/chat-gui by destiny.gg,
+// CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
+
 export const TAG_COLORS = ['green', 'yellow', 'orange', 'red', 'purple', 'blue', 'sky', 'lime', 'pink', 'black'];
 
 /** Colours for whisper tabs (same palette as the official client). */

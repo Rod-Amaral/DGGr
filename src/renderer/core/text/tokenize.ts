@@ -1,3 +1,6 @@
+// Adapted in part (message formatting rules) from destinygg/chat-gui by destiny.gg,
+// CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
+
 import * as linkify from 'linkifyjs';
 import { nsflRegex, nsfwRegex, spoilersRegex, escapeRegex } from '../regex';
 import { tryHashLink } from './hashlink';

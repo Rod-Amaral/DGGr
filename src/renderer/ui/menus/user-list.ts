@@ -1,3 +1,6 @@
+// Adapted in part (user-list sections) from destinygg/chat-gui by destiny.gg,
+// CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
+
 import type { Chat } from '../../chat';
 import type { UserData } from '../../core/protocol';
 import { ChatUser } from '../../core/user';

@@ -1,3 +1,6 @@
+// Adapted in part (settings defaults and profile-sync rules) from destinygg/chat-gui by destiny.gg,
+// CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
+
 // Chat settings. Keys and defaults match the official client so the settings
 // that destiny.gg stores on the user's profile stay shared with the website.
 

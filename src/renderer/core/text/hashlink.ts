@@ -1,3 +1,6 @@
+// Adapted in part (hash-link conversion) from destinygg/chat-gui by destiny.gg,
+// CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
+
 // Converts stream/video URLs into destiny.gg Bigscreen hash links (#twitch/x).
 
 export const RUMBLE_EMBED_ERROR = 'Rumble links have to be embed links - https://rumble.com/embed/<id>';
