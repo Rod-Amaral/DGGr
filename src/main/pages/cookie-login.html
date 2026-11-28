@@ -173,7 +173,17 @@
     <h1 id="title">Log in with session cookies</h1>
     <p id="intro">Use this if a sign-in provider won't work inside the app.</p>
 
-    <ol class="steps">
+    <ol class="steps" id="key-steps" hidden>
+      <li>
+        <b>Create a login key</b> on destiny.gg: sign in in your browser, then open <i>Profile › Developer</i> and add a
+        login key.
+        <br />
+        <button type="button" class="small" id="open-key-page">Open Profile › Developer</button>
+      </li>
+      <li><b>Copy the key</b> and paste it below.</li>
+    </ol>
+
+    <ol class="steps" id="cookie-steps">
       <li id="step-browser">
         <span id="step-browser-text"
           ><b>Sign in in your browser.</b> Log in to destiny.gg there (any provider, Twitch included) and tick
@@ -205,10 +215,16 @@
     </ol>
 
     <form id="form" autocomplete="off">
-      <label for="sid">sid</label>
-      <input id="sid" type="password" spellcheck="false" autocomplete="off" />
-      <label for="rememberme">rememberme</label>
-      <input id="rememberme" type="password" spellcheck="false" autocomplete="off" />
+      <div id="key-fields" hidden>
+        <label for="key">Login key</label>
+        <input id="key" type="password" spellcheck="false" autocomplete="off" />
+      </div>
+      <div id="cookie-fields">
+        <label for="sid">sid</label>
+        <input id="sid" type="password" spellcheck="false" autocomplete="off" />
+        <label for="rememberme">rememberme</label>
+        <input id="rememberme" type="password" spellcheck="false" autocomplete="off" />
+      </div>
       <label class="show"><input id="reveal" type="checkbox" /> Show values</label>
 
       <div id="status" role="status"></div>
@@ -218,7 +234,12 @@
       </div>
     </form>
 
-    <p class="note" style="margin-top: 14px">
+    <p class="note" id="key-note" style="margin-top: 14px" hidden>
+      A login key works like a password: only paste it here, and delete it on destiny.gg if it ever leaks. With a key
+      you can chat and whisper; settings sync and the whisper inbox need a normal login. <i>Log Out</i> removes the key
+      from the app.
+    </p>
+    <p class="note" id="cookie-note" style="margin-top: 14px">
       These two values work like a password: only paste them here. The app keeps them in its own cookie store, refreshes
       the session by itself afterwards, and <i>Log Out</i> removes them.
     </p>
@@ -233,6 +254,16 @@
           'Your browser opened the destiny.gg login page. Sign in there, then bring the session over to the app with two cookies.';
         $('open').textContent = 'Open the login page again';
       }
+      const keyMode = params.get('mode') === 'key';
+      if (keyMode) {
+        $('title').textContent = 'Log in with a login key';
+        $('intro').textContent =
+          'Use a destiny.gg login key instead of signing in. Handy if your sign-in provider refuses apps.';
+        for (const id of ['key-steps', 'key-fields', 'key-note']) $(id).hidden = false;
+        for (const id of ['cookie-steps', 'cookie-fields', 'cookie-note']) $(id).hidden = true;
+        $('reveal').closest('label').lastChild.textContent = ' Show key';
+      }
+      $('open-key-page').addEventListener('click', () => window.cookieLogin.openKeyPage());
       const isMac = params.get('platform') === 'darwin';
       if (!isMac) {
         document.querySelector('[data-browser="safari"]').hidden = true;
@@ -248,10 +279,32 @@
         const type = e.target.checked ? 'text' : 'password';
         $('sid').type = type;
         $('rememberme').type = type;
+        $('key').type = type;
       });
       $('cancel').addEventListener('click', () => window.cookieLogin.cancel());
       $('form').addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (keyMode) {
+          const key = $('key').value.trim();
+          if (!key) {
+            status('Paste your login key.', 'err');
+            return;
+          }
+          $('submit').disabled = true;
+          status('Checking the key with destiny.gg chat…');
+          try {
+            const res = await window.cookieLogin.submitKey(key);
+            if (res && res.ok) status(`Logged in as ${res.nick}.`, 'ok');
+            else {
+              status((res && res.error) || 'Login failed.', 'err');
+              $('submit').disabled = false;
+            }
+          } catch (err) {
+            status(String(err && err.message ? err.message : err), 'err');
+            $('submit').disabled = false;
+          }
+          return;
+        }
         const sid = $('sid').value.trim();
         const rememberme = $('rememberme').value.trim();
         if (!sid && !rememberme) {
@@ -273,7 +326,7 @@
           $('submit').disabled = false;
         }
       });
-      $('sid').focus();
+      (keyMode ? $('key') : $('sid')).focus();
     </script>
   </body>
 </html>

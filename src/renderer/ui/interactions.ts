@@ -125,6 +125,7 @@ export function bindInteractions(chat: Chat): void {
     if (action === 'login') chat.bridge.auth.login();
     else if (action === 'cookie') chat.bridge.auth.cookieLogin();
     else if (action === 'browser') chat.bridge.auth.loginWithBrowser();
+    else if (action === 'key') chat.bridge.auth.loginWithKey();
   });
 
   document.addEventListener('keydown', (e) => {

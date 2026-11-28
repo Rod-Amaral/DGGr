@@ -30,6 +30,7 @@ import {
 import { Background, canStartAtLogin, ensureWindowsShortcut, launchedHidden, setStartAtLogin } from './background';
 import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
 import { DggSocket } from './dgg-socket';
+import { isPlausibleLoginKey, LOGIN_KEY_COOKIE, LOGIN_KEY_PAGE, verifyLoginKey } from './login-key';
 import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
 
 // ---------------------------------------------------------------------------
@@ -777,7 +778,7 @@ function loginWithBrowser(): void {
   openCookieLogin('browser');
 }
 
-function openCookieLogin(mode: 'manual' | 'browser' = 'manual'): void {
+function openCookieLogin(mode: 'manual' | 'browser' | 'key' = 'manual'): void {
   if (cookieWindow && !cookieWindow.isDestroyed()) {
     cookieWindow.focus();
     return;
@@ -790,7 +791,7 @@ function openCookieLogin(mode: 'manual' | 'browser' = 'manual'): void {
     resizable: false,
     minimizable: false,
     maximizable: false,
-    title: 'Log in with session cookies',
+    title: mode === 'key' ? 'Log in with a login key' : 'Log in with session cookies',
     icon: process.platform === 'darwin' ? undefined : ICON_PATH,
     backgroundColor: '#1a1a1a',
     autoHideMenuBar: true,
@@ -810,6 +811,31 @@ function openCookieLogin(mode: 'manual' | 'browser' = 'manual'): void {
   win
     .loadFile(path.join(ROOT, 'pages', 'cookie-login.html'), { query: { mode, platform: process.platform } })
     .catch(() => {});
+}
+
+/** Checks a login key with the chat server, then stores it as the `authtoken` cookie. */
+async function applyLoginKey(raw: unknown): Promise<{ ok: boolean; error?: string; nick?: string }> {
+  const key = typeof raw === 'string' ? raw.trim() : '';
+  if (!key) return { ok: false, error: 'Paste your login key.' };
+  if (!isPlausibleLoginKey(key)) {
+    return { ok: false, error: 'That doesn\u2019t look like a login key (10\u201364 letters and digits).' };
+  }
+  const check = await verifyLoginKey(key, DEFAULT_CONFIG.wsUrl, userAgent);
+  if (!check.ok) return check;
+  await dggSession.cookies.set({
+    url: 'https://www.destiny.gg',
+    domain: '.destiny.gg',
+    path: '/',
+    name: LOGIN_KEY_COOKIE,
+    value: key,
+    secure: true,
+    httpOnly: true,
+    sameSite: 'lax',
+    expirationDate: Date.now() / 1000 + 365 * 86400,
+  });
+  await dggSession.cookies.flushStore().catch(() => {});
+  notifyAuthChanged();
+  return { ok: true, nick: check.nick };
 }
 
 const COOKIE_VALUE_RE = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]{1,4096}$/;
@@ -914,6 +940,7 @@ function registerIpc(): void {
   ipcMain.on(IPC.logout, (event) => fromChatUi(event) && void logout());
   ipcMain.on(IPC.cookieLogin, (event) => fromChatUi(event) && openCookieLogin());
   ipcMain.on(IPC.loginBrowser, (event) => fromChatUi(event) && loginWithBrowser());
+  ipcMain.on(IPC.loginKey, (event) => fromChatUi(event) && openCookieLogin('key'));
   ipcMain.on(IPC.openExternal, (event, url: unknown) => {
     if (fromChatUi(event) && typeof url === 'string') openExternalSafe(url);
   });
@@ -960,6 +987,19 @@ function registerIpc(): void {
       return { ok: false, error: `Could not set cookies: ${(err as Error).message}` };
     }
   });
+  ipcMain.handle(IPC.keySubmit, async (event, key: unknown) => {
+    if (!cookieWindow || event.sender !== cookieWindow.webContents) return { ok: false, error: 'Not allowed.' };
+    try {
+      const result = await applyLoginKey(key);
+      if (result.ok) setTimeout(() => cookieWindow && !cookieWindow.isDestroyed() && cookieWindow.close(), 1200);
+      return result;
+    } catch (err) {
+      return { ok: false, error: `Could not log in: ${(err as Error).message}` };
+    }
+  });
+  ipcMain.on(IPC.keyOpenPage, (event) => {
+    if (cookieWindow && event.sender === cookieWindow.webContents) openExternalSafe(LOGIN_KEY_PAGE);
+  });
   ipcMain.on(IPC.cookieOpenBrowser, (event) => {
     if (cookieWindow && event.sender === cookieWindow.webContents) openExternalSafe(BROWSER_LOGIN_URL);
   });
@@ -981,6 +1021,7 @@ function buildMenu(): void {
       submenu: [
         { label: 'Log In…', click: () => openLoginWindow() },
         { label: 'Log In with Browser… (for Twitch)', click: () => loginWithBrowser() },
+        { label: 'Log In with Login Key…', click: () => openCookieLogin('key') },
         { label: 'Log In with Session Cookies…', click: () => openCookieLogin() },
         { label: 'Account Status', click: () => void showAccountStatus() },
         { label: 'Log Out', click: () => void logout() },

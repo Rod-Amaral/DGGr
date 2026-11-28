@@ -756,6 +756,37 @@ module.exports = function selftest(ctx) {
     check('cookie login rejects invalid cookies', res && res.ok === false, res);
     cw.close();
 
+    // Login key: format check, then a real round-trip to destiny.gg chat with a fake key.
+    await R('window.dggDesktop.auth.loginWithKey(); return true');
+    await waitFor(() => !!getCookieWindow(), 5000);
+    const kw = getCookieWindow();
+    await waitFor(() => kw.webContents.executeJavaScript('!!window.cookieLogin'), 10000);
+    const keyUi = await kw.webContents.executeJavaScript(
+      "({ title: document.getElementById('title').textContent, key: !document.getElementById('key-fields').hidden, sid: !document.getElementById('cookie-fields').hidden })",
+    );
+    check(
+      'login-key dialog shows the key field',
+      keyUi.title === 'Log in with a login key' && keyUi.key && !keyUi.sid,
+      keyUi,
+    );
+    const shortKey = await kw.webContents.executeJavaScript("window.cookieLogin.submitKey('tooshort')");
+    check(
+      'login key: rejects a malformed key',
+      shortKey.ok === false && /look like a login key/.test(shortKey.error),
+      shortKey,
+    );
+    const fakeKey = await kw.webContents.executeJavaScript(`window.cookieLogin.submitKey('${'z'.repeat(40)}')`);
+    check(
+      'login key: destiny.gg rejects a fake key',
+      fakeKey.ok === false && /didn't accept this login key/.test(fakeKey.error),
+      fakeKey,
+    );
+    const stored = await dggSession().cookies.get({ name: 'authtoken' });
+    check('login key: a rejected key is not stored', stored.length === 0, stored.length);
+    await shot(kw.webContents, '6c-login-key');
+    kw.close();
+    await waitFor(() => !getCookieWindow(), 3000);
+
     // --- security --------------------------------------------------------------
     const blocked = await R("return (await window.dggDesktop.http({ url: 'https://example.com/' })).body");
     check('HTTP proxy refuses non-allowlisted hosts', blocked === 'blocked', blocked);

@@ -4,12 +4,13 @@ Reference for how destiny.gg chat works on the wire. It was derived from the off
 
 ## Connection
 
-|        |                                                                             |
-| ------ | --------------------------------------------------------------------------- |
-| URL    | `wss://chat.destiny.gg/ws` (taken from the page config, see below)          |
-| Origin | must be `https://www.destiny.gg`                                            |
-| Auth   | cookies `sid` (session) and `rememberme` (long-lived), domain `.destiny.gg` |
-| Guest  | connect without cookies; you receive `ME null`                              |
+|           |                                                                                                                                                                  |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| URL       | `wss://chat.destiny.gg/ws` (taken from the page config, see below)                                                                                               |
+| Origin    | must be `https://www.destiny.gg`                                                                                                                                 |
+| Auth      | cookies `sid` (session) and `rememberme` (long-lived), domain `.destiny.gg`                                                                                      |
+| Login key | cookie `authtoken=<key>`, used by the server when there is no `sid`. Keys are created at destiny.gg › Profile › Developer and are alphanumeric, 10–64 characters |
+| Guest     | connect without cookies; you receive `ME null`                                                                                                                   |
 
 `rememberme` is turned into a fresh `sid` by the website on a normal page load. Before every (re)connect, the app loads `https://www.destiny.gg/embed/chat` with the session cookies (`src/main/main.ts › loadClientConfig`), so the session stays alive, as it does on the website.
 
@@ -147,5 +148,6 @@ destiny.gg's `emotes.css` and `flairs.css` draw emotes and flairs, including spr
 ## Login
 
 - In-app: `https://www.destiny.gg/login?follow=/embed/chat`. When the redirect to `follow` happens, the cookies are already set.
+- **Login key:** the app checks a key by connecting with only `authtoken=<key>` and reading `ME`: a user object means valid, `null` means ignored (`src/main/login-key.ts`). Website API calls (settings sync, whisper inbox) don't use the key, so they act as a guest.
 - **Twitch rejects embedded browsers** (`passport.twitch.tv/api/v1/auth_flow/start` → `400 {"error_code":5025}`, "browser not supported") before the password step. Don't try to get around Twitch's bot detection. Use **Log in with browser** instead: the system browser plus copying the `sid`/`rememberme` cookies.
 - `https://www.destiny.gg/oauth/authorize` exists (destiny.gg OAuth for third-party apps). It's a possible future system-browser login; see `docs/ROADMAP.md`.

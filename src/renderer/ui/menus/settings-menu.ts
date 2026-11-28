@@ -222,13 +222,23 @@ export class SettingsMenu extends Menu {
     const cookie = h('button', { class: 'btn', type: 'button' }, 'Log in with browser');
     cookie.title = 'Sign in in your normal browser (needed for Twitch), then paste two cookies';
     cookie.addEventListener('click', () => c.bridge.auth.loginWithBrowser());
+    const key = h('button', { class: 'btn', type: 'button' }, 'Log in with key');
+    key.title = 'Use a destiny.gg login key (Profile › Developer)';
+    key.addEventListener('click', () => c.bridge.auth.loginWithKey());
     const logout = h('button', { class: 'btn', type: 'button' }, 'Log out');
     logout.addEventListener('click', () => c.bridge.auth.logout());
     const reconnect = h('button', { class: 'btn', type: 'button' }, 'Reconnect');
     reconnect.addEventListener('click', () => c.reconnect());
     this.account.replaceChildren(
       h('p', { class: 'muted' }, c.authenticated ? `Logged in as ${c.user.displayName}.` : 'Not logged in.'),
-      h('div', { class: 'btn-row' }, c.authenticated ? logout : login, c.authenticated ? null : cookie, reconnect),
+      h(
+        'div',
+        { class: 'btn-row' },
+        c.authenticated ? logout : login,
+        c.authenticated ? null : cookie,
+        c.authenticated ? null : key,
+        reconnect,
+      ),
       h('p', { class: 'muted small' }, 'Settings sync with your destiny.gg profile when you are logged in.'),
     );
   }

@@ -117,6 +117,7 @@ export class LayoutView {
           { class: 'login-hint' },
           'Signing in with Twitch? Use “Log in with browser” — Twitch blocks sign-in inside apps.',
         ),
+        h('button', { class: 'link-btn', type: 'button', dataset: { action: 'key' } }, 'Use a login key'),
         h('button', { class: 'link-btn', type: 'button', dataset: { action: 'cookie' } }, 'Paste session cookies'),
         h('button', { class: 'link-btn', type: 'button', dataset: { action: 'cancel' } }, 'No thanks'),
       ),
