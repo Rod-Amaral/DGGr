@@ -6,10 +6,10 @@
   "homepage": "https://www.destiny.gg",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Rod-Amaral/dgg-chat-desktop.git"
+    "url": "git+https://github.com/Rod-Amaral/DGGr.git"
   },
   "bugs": {
-    "url": "https://github.com/Rod-Amaral/dgg-chat-desktop/issues"
+    "url": "https://github.com/Rod-Amaral/DGGr/issues"
   },
   "desktopName": "dggr.desktop",
   "main": "dist-app/main.js",
