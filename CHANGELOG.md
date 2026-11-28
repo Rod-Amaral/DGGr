@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-11-28
+
 ### Added
 
 - Runs as a background app: closing the window keeps the chat connected in the system tray (tray menu: open, notification options, keep running, start at login, quit). The first close shows a one-time hint.
