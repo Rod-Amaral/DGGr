@@ -92,9 +92,9 @@ export class Background {
     if (this.unseen > 0) parts.push(`${this.unseen} new notification${this.unseen === 1 ? '' : 's'}`);
     if (this.unreadWhispers > 0)
       parts.push(`${this.unreadWhispers} unread whisper${this.unreadWhispers === 1 ? '' : 's'}`);
-    this.tray.setToolTip(parts.length ? `DGG Chat — ${parts.join(', ')}` : 'DGG Chat');
+    this.tray.setToolTip(parts.length ? `DGGr — ${parts.join(', ')}` : 'DGGr');
     const menu = Menu.buildFromTemplate([
-      { label: 'Open DGG Chat', click: () => this.deps.show() },
+      { label: 'Open DGGr', click: () => this.deps.show() },
       { type: 'separator' },
       {
         label: 'Notify When Mentioned',
@@ -123,7 +123,7 @@ export class Background {
         click: (i) => this.deps.setPref('startAtLogin', i.checked),
       },
       { type: 'separator' },
-      { label: 'Quit DGG Chat', click: () => this.deps.quit() },
+      { label: 'Quit DGGr', click: () => this.deps.quit() },
     ]);
     this.tray.setContextMenu(menu);
   }
@@ -229,7 +229,7 @@ function executablePath(): string {
 
 function linuxAutostartFile(): string {
   const config = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
-  return path.join(config, 'autostart', 'dgg-chat-desktop.desktop');
+  return path.join(config, 'autostart', 'dggr.desktop');
 }
 
 export function setStartAtLogin(on: boolean): void {
@@ -245,7 +245,7 @@ export function setStartAtLogin(on: boolean): void {
     const quoted = `"${exe.replace(/(["`$\\])/g, '\\$1')}"`;
     fs.writeFileSync(
       file,
-      `[Desktop Entry]\nType=Application\nName=DGG Chat\nComment=destiny.gg chat\nExec=${quoted} ${HIDDEN_ARG}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`,
+      `[Desktop Entry]\nType=Application\nName=DGGr\nComment=destiny.gg chat\nExec=${quoted} ${HIDDEN_ARG}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`,
     );
   } else {
     fs.rmSync(file, { force: true });
@@ -276,7 +276,7 @@ export function launchedHidden(): boolean {
  */
 export function ensureWindowsShortcut(appId: string): void {
   if (process.platform !== 'win32' || !app.isPackaged) return;
-  const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'DGG Chat.lnk');
+  const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'DGGr.lnk');
   const target = executablePath();
   try {
     if (fs.existsSync(lnk)) {
@@ -286,7 +286,7 @@ export function ensureWindowsShortcut(appId: string): void {
     shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', {
       target,
       appUserModelId: appId,
-      description: 'DGG Chat',
+      description: 'DGGr',
       icon: target,
       iconIndex: 0,
     });

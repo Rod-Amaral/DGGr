@@ -1,6 +1,6 @@
 # Security policy
 
-DGG Chat handles destiny.gg session cookies and login keys, so security reports are welcome.
+DGGr handles destiny.gg session cookies and login keys, so security reports are welcome.
 
 ## Reporting a vulnerability
 

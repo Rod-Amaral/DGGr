@@ -43,7 +43,7 @@ const LOGIN_URL = `${DGG_ORIGIN}/login?follow=${encodeURIComponent(CHAT_PATH)}`;
 /** Login page opened in the user's default browser (lands on their profile). */
 const BROWSER_LOGIN_URL = `${DGG_ORIGIN}/login?follow=${encodeURIComponent('/profile')}`;
 const PARTITION = 'persist:dgg';
-const APP_ID = 'dggchat.desktop.app';
+const APP_ID = 'dggr.desktop.app';
 const APP_SCHEME = 'app';
 const APP_HOST = 'chat';
 const APP_URL = `${APP_SCHEME}://${APP_HOST}/index.html`;
@@ -450,7 +450,7 @@ function createMainWindow(startHidden = false): void {
     ...position,
     minWidth: 300,
     minHeight: 360,
-    title: 'DGG Chat',
+    title: 'DGGr',
     icon: process.platform === 'darwin' ? undefined : ICON_PATH,
     backgroundColor: '#111214',
     show: false,
@@ -554,7 +554,7 @@ function showTrayHintOnce(): void {
   saveSettings();
   background.notifier(
     {
-      title: 'DGG Chat is still running',
+      title: 'DGGr is still running',
       body: "You'll still get a notification when someone mentions you. Use the tray icon to open or quit the app.",
     },
     () => focusMainWindow(),
@@ -1062,7 +1062,7 @@ function buildMenu(): void {
           click: (item) => setPref('startAtLogin', item.checked),
         },
         { type: 'separator' },
-        { label: 'Quit DGG Chat', accelerator: 'CmdOrCtrl+Q', click: () => quitApp() },
+        { label: 'Quit DGGr', accelerator: 'CmdOrCtrl+Q', click: () => quitApp() },
       ],
     },
     { role: 'editMenu' },
@@ -1121,12 +1121,12 @@ function buildMenu(): void {
       role: 'help',
       submenu: [
         {
-          label: 'About DGG Chat',
+          label: 'About DGGr',
           click: () => {
             const options: Electron.MessageBoxOptions = {
               type: 'info',
-              title: 'About DGG Chat',
-              message: `DGG Chat ${app.getVersion()}`,
+              title: 'About DGGr',
+              message: `DGGr ${app.getVersion()}`,
               detail: `Desktop client for destiny.gg chat.\nElectron ${process.versions.electron} · Chromium ${process.versions.chrome}\n\nNot affiliated with destiny.gg.`,
             };
             if (mainWindow) void dialog.showMessageBox(mainWindow, options);

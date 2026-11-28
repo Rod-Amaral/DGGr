@@ -10,7 +10,6 @@ Planned work, roughly in priority order. Move items to `CHANGELOG.md` when they 
 
 ## Later
 
-- **System-browser login through destiny.gg OAuth** (`/oauth/authorize`). This would replace the cookie copy step. It needs an app registered in the dgg profile's developer settings, and confirmation that the chat server accepts the resulting token.
 - **ESLint** once typescript-eslint supports TypeScript 7.
 - **Auto-update** (electron-updater) once releases are published somewhere.
 - **Code signing** for Windows/macOS.

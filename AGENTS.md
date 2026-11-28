@@ -1,4 +1,4 @@
-# Agent rules: DGG Chat
+# Agent rules: DGGr
 
 Instructions for AI coding agents (Claude Code and others) working in this repository. Humans: see [CONTRIBUTING.md](CONTRIBUTING.md).
 

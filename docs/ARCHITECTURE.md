@@ -1,6 +1,6 @@
 # Architecture
 
-DGG Chat is an Electron app with three parts. The **main process** owns the network and the login, the **renderer** is the chat client itself (vanilla TypeScript, no framework), and a small **preload** bridge connects the two.
+DGGr is an Electron app with three parts. The **main process** owns the network and the login, the **renderer** is the chat client itself (vanilla TypeScript, no framework), and a small **preload** bridge connects the two.
 
 ```
 ┌──────────────────────── main process (Node) ────────────────────────┐

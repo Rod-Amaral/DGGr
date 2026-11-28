@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest an idea for DGG Chat
+description: Suggest an idea for DGGr
 labels: [enhancement]
 body:
   - type: textarea

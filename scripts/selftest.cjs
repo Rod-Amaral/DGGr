@@ -590,7 +590,7 @@ module.exports = function selftest(ctx) {
     check('closing the window keeps the app running in the tray', !win.isDestroyed() && !win.isVisible());
     check(
       'first close explains the tray once',
-      notes.some((n) => n.title === 'DGG Chat is still running'),
+      notes.some((n) => n.title === 'DGGr is still running'),
       notes.map((n) => n.title),
     );
 

@@ -834,7 +834,7 @@ export class Chat implements RenderContext {
     const n = this.totalUnread();
     this.layout.setWhisperBadge(n);
     this.bridge.setUnread(n);
-    const base = 'DGG Chat';
+    const base = 'DGGr';
     document.title = n > 0 ? `(${n}) ${base}` : base;
   }
 

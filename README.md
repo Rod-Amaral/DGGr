@@ -1,4 +1,4 @@
-# DGG Chat
+# DGGr
 
 A standalone desktop client for [destiny.gg](https://www.destiny.gg) chat on Windows, macOS and Linux.
 
@@ -22,7 +22,7 @@ Desktop extras: **runs in the background in the system tray** (closing the windo
 
 Download the build for your OS: Windows installer or portable, Linux AppImage/deb/tar.gz, or macOS dmg (built in CI). Or build it yourself (below).
 
-- Builds are unsigned. Windows SmartScreen: **More info › Run anyway**. macOS: right-click › **Open** (`xattr -cr "/Applications/DGG Chat.app"` if it says "damaged").
+- Builds are unsigned. Windows SmartScreen: **More info › Run anyway**. macOS: right-click › **Open** (`xattr -cr "/Applications/DGGr.app"` if it says "damaged").
 
 ## Logging in
 

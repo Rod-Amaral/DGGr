@@ -10,7 +10,7 @@ Versions follow [SemVer](https://semver.org): **major** for breaking changes to 
 4. Bump the version: `npm version x.y.z --no-git-tag-version`. This updates `package.json` and the lock file.
 5. Commit `chore(release): vX.Y.Z` and tag `vX.Y.Z`.
 6. Build the packages:
-   - Windows: `npm run dist:win` → `dist/DGG-Chat-X.Y.Z-win-x64.exe` (installer) and `-portable.exe`.
+   - Windows: `npm run dist:win` → `dist/DGGr-X.Y.Z-win-x64.exe` (installer) and `-portable.exe`.
    - Linux: `npm run dist:linux:wsl` (from Windows) or `npm run dist:linux` (on Linux) → AppImage, deb, tar.gz.
    - macOS: on a Mac, `npm run dist:mac`. Or push the tag to GitHub, where `.github/workflows/release.yml` builds all three and uploads them as artifacts.
 7. Smoke-test the Windows installer: install it, launch it, confirm it connects and that you stay logged in after a restart.

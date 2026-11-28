@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in DGG Chat doesn't work as expected
+description: Something in DGGr doesn't work as expected
 labels: [bug]
 body:
   - type: textarea
@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: App version
-      description: Help › About DGG Chat
+      description: Help › About DGGr
       placeholder: '2.1.0'
     validations:
       required: true

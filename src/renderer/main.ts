@@ -13,7 +13,7 @@ declare global {
 function boot(): void {
   const root = document.getElementById('app');
   if (!root || !window.dggDesktop) {
-    document.body.textContent = 'DGG Chat failed to start.';
+    document.body.textContent = 'DGGr failed to start.';
     return;
   }
   const chat = new Chat(window.dggDesktop, root);

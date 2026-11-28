@@ -28,5 +28,5 @@ if (existsSync(dist)) {
 
 console.log(all ? 'removed dist-app/ and dist/' : 'removed dist-app/ and intermediate files in dist/');
 if (skipped.length) {
-  console.warn(`skipped (in use; close DGG Chat and run again):\n  ${skipped.join('\n  ')}`);
+  console.warn(`skipped (in use; close DGGr and run again):\n  ${skipped.join('\n  ')}`);
 }

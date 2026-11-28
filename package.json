@@ -1,6 +1,6 @@
 {
-  "name": "dgg-chat-desktop",
-  "productName": "DGG Chat",
+  "name": "dggr",
+  "productName": "DGGr",
   "version": "2.2.0",
   "description": "Standalone desktop client for destiny.gg chat",
   "homepage": "https://www.destiny.gg",
@@ -11,10 +11,10 @@
   "bugs": {
     "url": "https://github.com/Rod-Amaral/dgg-chat-desktop/issues"
   },
-  "desktopName": "dgg-chat-desktop.desktop",
+  "desktopName": "dggr.desktop",
   "main": "dist-app/main.js",
   "author": {
-    "name": "DGG Chat Desktop",
+    "name": "DGGr",
     "email": "noreply@example.com"
   },
   "license": "SEE LICENSE IN LICENSE.md",
@@ -38,9 +38,9 @@
     "dist:linux:wsl": "wsl -e bash scripts/linux-in-wsl.sh"
   },
   "build": {
-    "appId": "dggchat.desktop.app",
-    "productName": "DGG Chat",
-    "artifactName": "DGG-Chat-${version}-${os}-${arch}.${ext}",
+    "appId": "dggr.desktop.app",
+    "productName": "DGGr",
+    "artifactName": "DGGr-${version}-${os}-${arch}.${ext}",
     "directories": {
       "buildResources": "build",
       "output": "dist"
@@ -57,7 +57,7 @@
       "icon": "build/icon.png"
     },
     "portable": {
-      "artifactName": "DGG-Chat-${version}-portable.${ext}"
+      "artifactName": "DGGr-${version}-portable.${ext}"
     },
     "nsis": {
       "oneClick": false,

@@ -4,6 +4,10 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Changed
+
+- **Renamed to DGGr**, with a new app ID (`dggr.desktop.app`) and profile folder (`DGGr`). Nothing carries over from DGG Chat: uninstall it, then log in again in DGGr. Installer files are now named `DGGr-…`.
+
 ## [2.2.0] - 2026-11-28
 
 ### Added
