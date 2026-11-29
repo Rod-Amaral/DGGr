@@ -4,6 +4,16 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-11-29
+
+### Summary
+
+- Install updates directly from the release notice or Settings on desktop and Android.
+- Reopening DGGr or visiting Settings checks for updates. Each release gets one notification.
+- Use a GIF, animated PNG or animated WebP as your skin background.
+- Try the new Paper Mint, Blue Hour and Plum Ink skins.
+- Import older skins and export them in the latest format with your customizations preserved.
+
 ### Added
 
 - **Update** in the new-release notice and Settings downloads the matching GitHub release and starts the update on desktop and Android.
