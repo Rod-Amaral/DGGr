@@ -39,7 +39,7 @@ src/shared/      types shared by main and renderer (IPC contract)
 src/renderer/    the chat client: chat.ts, core/ (pure logic), ui/ (DOM), styles/
 test/            unit tests (+ fixtures/)
 scripts/         build, self-test, icon, clean, WSL Linux build
-build/           packaging resources (icon)
+build/           packaging resources: icon artwork (icon-source.png) and the generated icon.png
 docs/            architecture, protocol, testing, releasing, roadmap
 dist-app/        build output (generated, ignored)
 dist/            packaged installers (generated, ignored)

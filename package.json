@@ -30,7 +30,7 @@
     "format:check": "prettier --check .",
     "check": "npm run typecheck && npm run format:check && npm test && npm run build",
     "selftest": "npm run build && node scripts/run-selftest.js",
-    "icon": "node scripts/make-icon.js",
+    "icon": "electron scripts/make-icon.js",
     "clean": "node scripts/clean.mjs",
     "dist:win": "npm run check && electron-builder --win --x64",
     "dist:mac": "npm run check && electron-builder --mac",

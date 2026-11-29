@@ -4,6 +4,10 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Changed
+
+- **New app icon:** a teal-haired character with a pink "D" hair clip, used for the window, tray, notifications and installers. `npm run icon` now builds `build/icon.png` from the artwork in `build/icon-source.png`.
+
 ## [2.3.0] - 2026-11-28
 
 ### Added
