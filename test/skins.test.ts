@@ -144,7 +144,7 @@ describe('skinCss', () => {
     expect(css).toContain('--bg: #000000');
     expect(css).toContain('--font: ');
     expect(css).toContain('--radius: 0px');
-    expect(css).toContain('.msg-chat > .user');
+    expect(css).toContain(':is(.msg-chat, .user-entry) > .user,');
     expect(css).toContain('#skin-bg .skin-rain');
     expect(css).toContain('@keyframes dggr-msg-typein');
     expect(css).toContain('prefers-reduced-motion');
@@ -179,12 +179,33 @@ describe('skinCss', () => {
     expect(css).toContain('@keyframes dggr-crt-roll');
     expect(css).toContain('@keyframes dggr-crt-flicker');
     expect(css).toMatch(/prefers-reduced-motion[\s\S]*#skin-fx::before \{ animation: none/);
-    // Strength 0 leaves no visible effect; other kinds never show the overlay.
-    const off = structuredClone(builtinSkin('crt')!);
-    off.background.opacity = 0;
-    expect(skinCss(off)).toContain('rgba(0, 0, 0, 0)');
+    expect(css).toContain('0 0 0 40px rgba(0, 0, 0, 0.6)');
     expect(skinCss(builtinSkin('matrix')!)).not.toContain('#skin-fx {');
     expect(css.split('{').length).toBe(css.split('}').length);
+  });
+
+  it('turns off every CRT effect at zero strength, including glow on tinted emotes', () => {
+    const skin = structuredClone(builtinSkin('crt-real')!);
+    skin.background.opacity = 0;
+    const off = skinCss(skin);
+    skin.background.kind = 'none';
+    expect(off).toBe(skinCss(skin));
+    expect(off).toContain('filter: url(#dggr-emote-tint) !important');
+  });
+
+  it('reduces motion on styled names and keeps a solid starting colour for slow pulses', () => {
+    const skin = emptySkin('motion', 'Motion');
+    skin.names.groups.tier3 = { color: '#7043bc', color2: '#bd79f4', effect: 'breathe', halo: null };
+    const css = skinCss(skin);
+    const media = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
+    // The #app anchor beats the specificity of group and individual name rules,
+    // including the editor preview's attribute selector.
+    expect(media).toMatch(
+      /#app :is\(\.msg-chat, \.user-entry\) > \.user, #app \.skin-name-preview[\s\S]*animation: none !important/,
+    );
+    expect(css).toMatch(/--dggr-c1: #7043bc;[\s\S]*--dggr-c: var\(--dggr-c1\);/);
+    skin.motion.respectReducedMotion = false;
+    expect(skinCss(skin)).not.toContain('@media (prefers-reduced-motion: reduce)');
   });
 
   it('tints emotes and flairs through the SVG filter, glowing on a CRT screen', () => {

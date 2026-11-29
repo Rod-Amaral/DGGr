@@ -17,6 +17,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Editing chat settings after a failed profile read retries the sync. Reopening a link preview after a connection error retries it as well.
 - Switching skins uses the selected skin’s custom emote artwork and dimensions. Delete confirmation applies to the selected skin, and a failed deletion leaves the skin available to try again.
 - Android keeps deleted drafts and settings sync markers from reappearing after an interrupted WebView shutdown.
+- On desktop, invalid saved window settings no longer prevent DGGr from opening.
+- The update notice closes when a release check finds a different version.
+- Quoted stream titles and display names with spaces work with `/host`.
+- Mute countdowns show the remaining time after reconnecting or resuming the app.
+- Setting CRT strength to zero removes the screen effects. Skin name animations pause when reduced motion is enabled.
 
 ## [3.3.2] - 2026-11-29
 

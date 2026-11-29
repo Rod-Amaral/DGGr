@@ -1120,7 +1120,7 @@ export class Chat implements RenderContext {
     const target = String(data.data ?? '');
     if (this.user.username === target.toLowerCase()) {
       this.command(`You have been muted by ${data.nick}.`, data.timestamp);
-      if (MutedTimer.isActive(data)) this.mutedTimer.start(Number(data.duration));
+      this.mutedTimer.startFromEvent(data);
     } else {
       this.command(`${target} muted by ${data.nick}.`, data.timestamp);
     }
@@ -1292,7 +1292,7 @@ export class Chat implements RenderContext {
   private onDEATH(data: MsgData & { duration?: number }): void {
     const n = String(data.nick ?? '').toLowerCase();
     const user = this.users.get(n) ?? new ChatUser(data.nick);
-    if (this.user.username === n && MutedTimer.isActive(data)) this.mutedTimer.start(Number(data.duration));
+    if (this.user.username === n) this.mutedTimer.startFromEvent(data);
     this.censor(data.nick);
     this.addMessage(new DeathMessage(String(data.data ?? ''), user, data.timestamp));
   }

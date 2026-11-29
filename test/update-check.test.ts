@@ -58,8 +58,14 @@ function setup(over: Partial<Fake> = {}) {
   const chat = { bridge } as unknown as Chat;
   const checker = new UpdateChecker(chat);
   // Drawing the pop-up needs a DOM: record it instead, and check it was remembered first.
-  (checker as unknown as { showDialog: (r: LatestRelease) => void }).showDialog = (r) => {
+  const view = checker as unknown as {
+    showDialog: (r: LatestRelease) => void;
+    dialog: Pick<HTMLElement, 'remove'> | null;
+  };
+  view.showDialog = (r) => {
     expect(fake.notified).toContain(r.tag);
+    checker.closeDialog();
+    view.dialog = { remove: vi.fn() };
     fake.shown.push(r.tag);
   };
   return { fake, checker };
@@ -186,6 +192,20 @@ describe('UpdateChecker', () => {
     fake.version = '9.0.0';
     await checker.check();
     expect(checker.latest).toBeNull();
+  });
+
+  it('closes an open notice when the latest published release rolls back', async () => {
+    const { fake, checker } = setup();
+    await checker.check();
+    await checker.check();
+    expect(checker.dialogOpen).toBe(true);
+
+    fake.response = async () => ok({ tag_name: 'v8.0.0' });
+    await checker.check();
+
+    expect(checker.dialogOpen).toBe(false);
+    expect(checker.latest?.tag).toBe('v8.0.0');
+    expect(fake.shown).toEqual(['v9.0.0']);
   });
 
   it.each([

@@ -29,22 +29,14 @@ import {
 } from '../shared/ipc';
 import { Background, canStartAtLogin, ensureWindowsShortcut, launchedHidden, setStartAtLogin } from './background';
 import { showWindowWhenReady } from './window-startup';
+import { parseWindowSettings, type WindowSettings } from './window-settings';
 import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
 import { chatCookieHeader, KEY_COOKIE, savedLogin, SESSION_COOKIES } from './auth-cookies';
 import { DggSocket } from './dgg-socket';
 import { FEEDBACK_NOTE } from '../shared/feedback';
 import { encodePhoneLogin, PHONE_LOGIN_TTL_MS, type PhoneLogin } from '../shared/phone-login';
 import qrcode from 'qrcode-generator';
-import {
-  DEFAULT_LITTERBOX_EXPIRY,
-  DEFAULT_UPLOAD_HOST,
-  litterboxExpiry,
-  LITTERBOX_EXPIRIES,
-  UPLOAD_HOSTS,
-  uploadHost,
-  type LitterboxExpiry,
-  type UploadHostId,
-} from '../shared/uploads';
+import { LITTERBOX_EXPIRIES, UPLOAD_HOSTS, uploadHost } from '../shared/uploads';
 import { setupUploadSession, UPLOAD_PARTITION, uploadContents, UploadWindow } from './upload-window';
 import { isPlausibleLoginKey, LOGIN_KEY_COOKIE, LOGIN_KEY_PAGE, verifyLoginKey } from './login-key';
 import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
@@ -104,69 +96,17 @@ if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 // Persistent window settings
 // ---------------------------------------------------------------------------
 
-interface WindowSettings {
-  bounds: { x?: number; y?: number; width: number; height: number };
-  maximized: boolean;
-  alwaysOnTop: boolean;
-  hideMenuBar: boolean;
-  zoomFactor: number;
-  // App preferences (see AppPrefs in shared/ipc.ts)
-  closeToTray: boolean;
-  startAtLogin: boolean;
-  notifyMentions: boolean;
-  notifyWhispers: boolean;
-  notifyMentionsTaggedOnly: boolean;
-  notifyWhispersTaggedOnly: boolean;
-  /** The "still running in the tray" hint was shown once. */
-  trayHintShown: boolean;
-  uploadHost: UploadHostId;
-  litterboxExpiry: LitterboxExpiry;
-  /** Skin in use (its id; the renderer falls back to Default if it's gone). */
-  skin: string;
-  /** Emotes in chat as text (AppPrefs.emotesAsText). */
-  emotesAsText: boolean;
-  /** Release tag the "new version" pop-up was last shown for (AppPrefs.releaseNotified). */
-  releaseNotified: string;
-}
-
-const DEFAULT_SETTINGS: WindowSettings = {
-  bounds: { width: 440, height: 860 },
-  maximized: false,
-  alwaysOnTop: false,
-  hideMenuBar: false,
-  zoomFactor: 1,
-  closeToTray: true,
-  startAtLogin: false,
-  notifyMentions: true,
-  notifyWhispers: true,
-  notifyMentionsTaggedOnly: false,
-  notifyWhispersTaggedOnly: false,
-  trayHintShown: false,
-  uploadHost: DEFAULT_UPLOAD_HOST,
-  litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
-  skin: 'default',
-  emotesAsText: false,
-  releaseNotified: '',
-};
-
-let settings: WindowSettings = { ...DEFAULT_SETTINGS };
+let settings = parseWindowSettings();
 let settingsPath = '';
 let saveTimer: NodeJS.Timeout | undefined;
 
 function loadSettings(): void {
   settingsPath = path.join(app.getPath('userData'), 'window-settings.json');
   try {
-    const raw: unknown = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-    if (raw && typeof raw === 'object') settings = { ...DEFAULT_SETTINGS, ...(raw as Partial<WindowSettings>) };
-    settings.uploadHost = uploadHost(settings.uploadHost).id;
-    settings.litterboxExpiry = litterboxExpiry(settings.litterboxExpiry);
-    if (typeof settings.skin !== 'string' || !SKIN_ID_RE.test(settings.skin)) settings.skin = DEFAULT_SETTINGS.skin;
-    if (typeof settings.emotesAsText !== 'boolean') settings.emotesAsText = DEFAULT_SETTINGS.emotesAsText;
-    if (!isReleaseTag(settings.releaseNotified)) settings.releaseNotified = DEFAULT_SETTINGS.releaseNotified;
+    settings = parseWindowSettings(fs.readFileSync(settingsPath, 'utf8'));
   } catch {
-    settings = { ...DEFAULT_SETTINGS };
+    settings = parseWindowSettings();
   }
-  if (!(settings.zoomFactor >= 0.5 && settings.zoomFactor <= 3)) settings.zoomFactor = 1;
 }
 
 function saveSettingsNow(): void {
@@ -531,8 +471,8 @@ function boundsVisible(b: WindowSettings['bounds']): boolean {
 
 function createMainWindow(startHidden = false): void {
   const saved = settings.bounds;
-  const width = Math.max(320, Number(saved.width) || DEFAULT_SETTINGS.bounds.width);
-  const height = Math.max(400, Number(saved.height) || DEFAULT_SETTINGS.bounds.height);
+  const width = Math.max(320, saved.width);
+  const height = Math.max(400, saved.height);
   const position = boundsVisible({ ...saved, width, height }) ? { x: saved.x, y: saved.y } : {};
 
   mainWindow = new BrowserWindow({

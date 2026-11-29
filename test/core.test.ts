@@ -128,6 +128,17 @@ describe('commands', () => {
     expect(a.displayName).toBe('Some Name');
     expect(a.title).toBe('Hello');
   });
+  it('keeps inline quoted /host flags together', () => {
+    const args = parseFlags(`--display-name='Some Name' --title="Live right now" https://x.com/y`);
+    expect(args._).toEqual(['https://x.com/y']);
+    expect(args.displayName).toBe('Some Name');
+    expect(args.title).toBe('Live right now');
+  });
+  it('treats quoted /host values that start with dashes as text', () => {
+    const args = parseFlags('--title "-- Live now" https://x.com/y');
+    expect(args._).toEqual(['https://x.com/y']);
+    expect(args.title).toBe('-- Live now');
+  });
 });
 
 describe('time', () => {

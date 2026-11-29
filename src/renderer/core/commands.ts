@@ -99,24 +99,24 @@ export function adminHelp(): string {
  * the subset of yargs-parser the /host command uses (`--display-name`, `--title`).
  */
 export function parseFlags(input: string): { _: string[]; [key: string]: string | string[] | boolean } {
-  const tokens: string[] = [];
-  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
-  for (const m of input.matchAll(re)) tokens.push(m[1] ?? m[2] ?? m[3] ?? '');
+  // Keep quoting through option detection so a quoted value can start with `--`.
+  const tokens = input.match(/(?:--[^\s=]+=)?(?:"[^"]*"|'[^']*')(?=\s|$)|\S+/g) ?? [];
   const out: { _: string[]; [key: string]: string | string[] | boolean } = { _: [] };
   const camel = (s: string) => s.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+  const unquote = (s: string) => s.replace(/^(["'])([\s\S]*)\1$/, '$2');
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i]!;
     if (t.startsWith('--') && t.length > 2) {
       const eq = t.indexOf('=');
       const key = eq > -1 ? t.slice(2, eq) : t.slice(2);
       let value: string | boolean;
-      if (eq > -1) value = t.slice(eq + 1);
-      else if (i + 1 < tokens.length && !tokens[i + 1]!.startsWith('--')) value = tokens[(i += 1)]!;
+      if (eq > -1) value = unquote(t.slice(eq + 1));
+      else if (i + 1 < tokens.length && !tokens[i + 1]!.startsWith('--')) value = unquote(tokens[(i += 1)]!);
       else value = true;
       out[key] = value;
       out[camel(key)] = value;
     } else {
-      out._.push(t);
+      out._.push(unquote(t));
     }
   }
   return out;

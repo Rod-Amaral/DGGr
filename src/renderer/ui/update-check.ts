@@ -91,8 +91,10 @@ export class UpdateChecker {
     const saved = prefs?.releaseNotified;
     if (isReleaseTag(saved) && (!this.notified || isNewer(saved, this.notified))) this.notified = saved;
     const { banner, popup } = updateDecision(release, info.version, this.notified);
+    const previousTag = this.latest?.tag;
     this.latest = banner ? release : null;
     this.pending = popup ? release : null;
+    if (this.dialogOpen && this.latest?.tag !== previousTag) this.closeDialog();
     this.changed();
   }
 

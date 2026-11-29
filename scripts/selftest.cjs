@@ -106,6 +106,10 @@ module.exports = function selftest(ctx) {
     await waitFor(() => wc.executeJavaScript('!!window.__dggChat'), 20000);
     await serveRelease(R, 'v0.0.0');
     check('renderer booted from app://', wc.getURL().startsWith('app://chat/'), wc.getURL());
+    check(
+      'startup falls back to valid desktop window settings',
+      settings().zoomFactor === 1 && wc.getZoomFactor() === 1 && settings().closeToTray === true,
+    );
     if (background().tray) {
       const showed = await waitFor(() => win.isVisible(), 7000, 50);
       const previousHint = settings().trayHintShown;
@@ -384,6 +388,19 @@ module.exports = function selftest(ctx) {
     );
     await sim(`DEATH ${JSON.stringify({ ...user('Victim'), timestamp: now, data: 'Victim died', duration: 600 })}`);
     check('DEATH message', await R("return c.mainWindow.lastmessage.type === 'DEATH'"));
+    for (const [event, payload] of [
+      ['MUTE', { ...user('SomeMod', { roles: ['MODERATOR'] }), data: selfNick }],
+      ['DEATH', { ...user(selfNick), data: 'Replayed death' }],
+    ]) {
+      const frame = `${event} ${JSON.stringify({ ...payload, timestamp: Date.now() - 180000, duration: 300 })}`;
+      await sim(`HISTORY ${JSON.stringify([frame])}`);
+      const placeholder = await R(`
+        const text = c.input.el.placeholder;
+        c.mutedTimer.stop();
+        return text;
+      `);
+      check(`replayed ${event} shows the time left on the mute`, placeholder.includes('in 2 minutes'), placeholder);
+    }
     await sim(
       `SUBONLY ${JSON.stringify({ ...user('M', { roles: ['MODERATOR'] }), timestamp: now, data: 'on', tier: 2 })}`,
     );
@@ -465,6 +482,25 @@ module.exports = function selftest(ctx) {
     );
     await run('/notacommand');
     check('unknown command', (await lastLines(1))[0].includes('Unknown command. Try /help'));
+    const hostArgs = await R(`
+      const originalHost = c.api.host;
+      let args;
+      c.api.host = async (...values) => { args = values; return { success: true }; };
+      try {
+        c.setUser({ nick: 'HostTest', id: 999902, roles: ['HOST'] });
+        c.send(${JSON.stringify(`/host --display-name='Destiny stream' --title="Live right now" https://www.twitch.tv/destiny`)});
+        return args;
+      } finally {
+        c.api.host = originalHost;
+        c.setUser(null);
+      }
+    `);
+    check(
+      '/host passes quoted titles and display names to the API as complete values',
+      JSON.stringify(hostArgs) ===
+        JSON.stringify(['https://www.twitch.tv/destiny', 'Destiny stream', 'Live right now']),
+      hostArgs,
+    );
     await run('/w');
     check('/w validates the nick', (await lastLines(1))[0].includes('Invalid nick - /msg nick message'));
     await run('/stalk Destiny 2');
@@ -1273,6 +1309,9 @@ module.exports = function selftest(ctx) {
 
     // --- skins ---------------------------------------------------------------
     {
+      // The login checks can reconnect the guest socket. Keep live ME and NAMES
+      // from replacing the simulated skin fixtures and settings.
+      await R('c.source.disconnect()');
       const skinNow = Date.now();
       const skinMsg = (nick, data, ts) =>
         sim(
@@ -1460,6 +1499,18 @@ module.exports = function selftest(ctx) {
           crts.slice(0, 2).every((s) => !/dggr-emote-tint/.test(s.emote)),
         crts.map(({ id, emote, tint }) => ({ id, emote, tint })),
       );
+      const zeroCrt = await R(`
+        const skin = c.skins.active;
+        c.skins.apply({ ...skin, background: { ...skin.background, opacity: 0 } });
+        const fx = document.querySelector('#skin-fx');
+        return { display: getComputedStyle(fx).display, glow: getComputedStyle(c.layout.root).textShadow,
+          rolling: getComputedStyle(fx, '::before').animationName };
+      `);
+      check(
+        'skins: zero CRT strength removes the overlay, rolling band and glow',
+        zeroCrt.display === 'none' && zeroCrt.rolling === 'none' && zeroCrt.glow === 'none',
+        zeroCrt,
+      );
       await R("c.skins.activate('matrix'); return true");
       await wait(300);
       check('skins: the CRT overlay is gone on other skins', (await css('#skin-fx', 'display')) === 'none');
@@ -1482,7 +1533,7 @@ module.exports = function selftest(ctx) {
       await wait(300);
       const nameStyle = (nick) =>
         R(`const e = [...document.querySelectorAll('.chat-lines .msg-chat[data-username="${nick}"] > .user')].pop(); if (!e) return null;
-           const s = getComputedStyle(e); return { color: s.color, fill: s.webkitTextFillColor, bgPos: s.backgroundPosition, filter: s.filter }`);
+           const s = getComputedStyle(e); return { color: s.color, fill: s.webkitTextFillColor, bgPos: s.backgroundPosition, filter: s.filter, anim: s.animationName }`);
       const sample = async () => ({
         t1: await nameStyle('tieronesub'),
         t2: await nameStyle('tiertwosub'),
@@ -1515,10 +1566,10 @@ module.exports = function selftest(ctx) {
       );
       await R("c.menus.get('users').show(); return true");
       await wait(400);
-      const listFive = await R(
-        `const e = document.querySelector('[data-menu=users] .user-entry[data-username="listfiver"] > .user'); if (!e) return null;
-         const s = getComputedStyle(e); return { fill: s.webkitTextFillColor, anim: s.animationName }`,
-      );
+      const listFiveStyle = () =>
+        R(`const e = document.querySelector('[data-menu=users] .user-entry[data-username="listfiver"] > .user'); if (!e) return null;
+         const s = getComputedStyle(e); return { fill: s.webkitTextFillColor, anim: s.animationName }`);
+      const listFive = await listFiveStyle();
       const listDestiny = await R(
         `const e = document.querySelector('[data-menu=users] .user-entry[data-username="destiny"] > .user'); return e ? getComputedStyle(e).animationName : 'not in list'`,
       );
@@ -1527,6 +1578,27 @@ module.exports = function selftest(ctx) {
         listFive?.fill === 'rgba(0, 0, 0, 0)' && listFive.anim === 'dggr-name-slide',
         { listFive, listDestiny },
       );
+      wc.debugger.attach();
+      try {
+        await wc.debugger.sendCommand('Emulation.setEmulatedMedia', {
+          features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+        });
+        const still = { chat: await sample(), list: await listFiveStyle() };
+        check(
+          'skins: reduced motion stops tier, moderator and custom name animations in chat and the user list',
+          still.chat.t5?.anim === 'none' &&
+            still.chat.mod?.anim === 'none' &&
+            still.chat.mod?.fill === 'rgb(184, 184, 184)' &&
+            still.chat.destiny?.anim === 'none' &&
+            still.list?.anim === 'none',
+          still,
+        );
+      } finally {
+        await wc.debugger.sendCommand('Emulation.setEmulatedMedia', {
+          features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+        });
+        wc.debugger.detach();
+      }
       await R("c.menus.get('users').hide(); c.menus.get('skins').show(); return true");
       const taggedFive = await nameStyle('taggedfive');
       const taggedOne = await nameStyle('taggedone');
@@ -2003,6 +2075,17 @@ module.exports = function selftest(ctx) {
       check(
         'updates: an acknowledged release keeps its Settings banner on the next visit',
         (await seesNotes('Release notes after dismissal')) && !(await popupShown()),
+      );
+      await toggleSettings();
+      await serveRelease(R, 'v99.2.0', ['Soon to be withdrawn']);
+      await R('await c.updates.check()');
+      const showedWithdrawnRelease = await popupShown();
+      await serveRelease(R, 'v99.1.0', ['Latest published release']);
+      await R('await c.updates.check()');
+      await toggleSettings();
+      check(
+        'updates: a withdrawn release closes its open notice and Settings shows the published release',
+        showedWithdrawnRelease && !(await popupShown()) && (await seesNotes('Latest published release')),
       );
       await toggleSettings();
       await R('c.bridge = window.dggDesktop; await c.updates.handle(null)');
