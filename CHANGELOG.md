@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-11-29
+
 ### Added
 
 - **Litterbox expiry setting:** choose how long Litterbox keeps uploads (1 hour, 12 hours, 1 day or 3 days; 1 hour by default, the site's own default). It's in Settings (shown when Litterbox is the upload site) and **File › Litterbox Keeps Files For**. The desktop upload window selects it on Litterbox's page, and the Android app sends it with the upload.
