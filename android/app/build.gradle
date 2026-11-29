@@ -1,5 +1,25 @@
 apply plugin: 'com.android.application'
 
+// Release signing (docs/ANDROID.md): from environment variables (CI: DGGR_KEYSTORE,
+// DGGR_KEYSTORE_PASSWORD, DGGR_KEY_ALIAS, DGGR_KEY_PASSWORD) or from the local,
+// git-ignored android/keystore.properties (storeFile, passwordFile, keyAlias).
+// Without either, release builds are left unsigned; debug builds are unaffected.
+def signingProps = new Properties()
+def signingPropsFile = rootProject.file('keystore.properties')
+if (signingPropsFile.exists()) signingPropsFile.withInputStream { signingProps.load(it) }
+def signingValue = { String env, String prop ->
+    def v = System.getenv(env) ?: signingProps.getProperty(prop)
+    v == null ? null : v.trim()
+}
+def releaseStoreFile = signingValue('DGGR_KEYSTORE', 'storeFile')
+def releasePassword = signingValue('DGGR_KEYSTORE_PASSWORD', 'storePassword')
+if (!releasePassword && signingProps.getProperty('passwordFile')) {
+    releasePassword = new File(signingProps.getProperty('passwordFile').trim()).text.trim()
+}
+def releaseKeyAlias = signingValue('DGGR_KEY_ALIAS', 'keyAlias') ?: 'dggr'
+def releaseKeyPassword = signingValue('DGGR_KEY_PASSWORD', 'keyPassword') ?: releasePassword
+def canSignRelease = releaseStoreFile && releasePassword && new File(releaseStoreFile).exists()
+
 android {
     namespace = "dggr.android.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -16,8 +36,20 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (canSignRelease) {
+                storeFile file(releaseStoreFile)
+                storeType 'pkcs12'
+                storePassword releasePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
+            if (canSignRelease) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

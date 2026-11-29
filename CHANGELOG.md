@@ -6,7 +6,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Added
 
-- The release workflow also builds the Android APK (`DGGr-X.Y.Z-android.apk`) and attaches it to the draft release.
+- The release workflow also builds the Android APK (`DGGr-X.Y.Z-android.apk`), signed with the DGGr release key so updates install over each other, and attaches it to the draft release. `npm run android:release` builds the same signed APK locally.
 
 ## [2.6.0] - 2026-11-29
 

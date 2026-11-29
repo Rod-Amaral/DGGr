@@ -38,6 +38,7 @@
     "dist:linux:wsl": "wsl -e bash scripts/linux-in-wsl.sh",
     "android:web": "node scripts/build-android.mjs && cap sync android",
     "android:apk": "npm run android:web && node scripts/android-gradle.mjs assembleDebug",
+    "android:release": "npm run android:web && node scripts/android-gradle.mjs assembleRelease",
     "android:icons": "electron scripts/android-icons.js"
   },
   "build": {

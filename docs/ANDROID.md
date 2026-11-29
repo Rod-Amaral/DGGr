@@ -58,6 +58,7 @@ Requirements:
 ```sh
 npm run android:icons   # launcher icons + splash from build/icon.png (after changing the icon)
 npm run android:apk     # web bundle (dist-android/) → cap sync → Gradle assembleDebug
+npm run android:release # same, signed release build (needs the release key; see Releases)
 # APK: android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -89,7 +90,14 @@ Checked so far, in the emulator (Android 17, 1080×2400):
 
 ### Releases
 
-The release workflow (`.github/workflows/release.yml`, job `android`) builds `DGGr-X.Y.Z-android.apk` on every version tag and attaches it to the draft release with the desktop installers. It's a **debug-signed** APK. Each build machine has its own debug key, so Android won't update an installed copy that was signed by a different machine (a local build, or an older CI build). Uninstall first in that case. A fixed release-signing key (kept as a GitHub secret) would remove that step.
+The release workflow (`.github/workflows/release.yml`, job `android`) builds `DGGr-X.Y.Z-android.apk` on every version tag and attaches it to the draft release with the desktop installers.
+
+It's **signed with the DGGr release key**, so each release installs over the previous one and keeps your login and settings.
+
+- **On GitHub:** the key is in the repository's Actions secrets: `ANDROID_KEYSTORE_BASE64` (the PKCS12 keystore), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`dggr`) and `ANDROID_KEY_PASSWORD`.
+- **On the maintainer's PC:** it's in `%USERPROFILE%\.dggr-signing\`. `android/keystore.properties` (git-ignored, paths only) points Gradle at it, so `npm run android:release` builds the same signed APK locally.
+- **Back up that folder** (e.g. in a password manager). Losing the key means future releases can't update existing installs.
+- **Debug builds** (`npm run android:apk`) still use the machine's debug key. Switching between a debug build and a release build on one phone needs an uninstall.
 
 ## What's missing
 
@@ -99,5 +107,5 @@ Next phases, in [ROADMAP.md](ROADMAP.md):
 - Checking a login key with the chat server before saving it. Desktop does this; Android saves the key and reports it if chat rejects it.
 - "Share to DGGr" from other apps (the upload button and file picker already work), and Imgur with its own app key.
 - Long-press on a message for its actions, and tap-to-show emote names.
-- A release build: signing, an APK in GitHub Releases, and maybe Google Play later.
+- Google Play, maybe later. Signed APKs are already in GitHub Releases.
 - Encrypted cookie storage (EncryptedSharedPreferences / Keystore).
