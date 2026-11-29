@@ -1,49 +1,6 @@
 import type { Chat } from '../chat';
-import { youtubeIdRegex } from '../core/regex';
-import { h } from './dom';
-
-const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|avif)$/i;
-const IMGUR_HOSTS = new Set(['imgur.com', 'www.imgur.com', 'm.imgur.com']);
-const IMGUR_ID = /^\/(\w{5,8})(?:\.(?:gifv|mp4))?$/;
-const SHORT_IMAGE_HOSTS = new Set([
-  'catbox.moe',
-  'files.catbox.moe',
-  'kappa.lol',
-  'gachi.gay',
-  'femboy.beauty',
-  'segs.lol',
-]);
-const SHORT_PATH = /^\/\w+$/;
-const KNOWN_IMAGE_HOSTS = new Set([...IMGUR_HOSTS, 'i.imgur.com', ...SHORT_IMAGE_HOSTS, 'pbs.twimg.com']);
-const X_HOSTS = new Set(['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com']);
-const X_POST = /^\/\w{1,15}\/status\/(\d{2,19})/;
-
-export function imagePreviewUrl(href: string, previewAll: boolean): string | null {
-  let url: URL;
-  try {
-    url = new URL(href);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== 'https:') return null;
-  if (IMGUR_HOSTS.has(url.hostname) || url.hostname === 'i.imgur.com') {
-    const m = url.pathname.match(IMGUR_ID);
-    if (m) return `https://i.imgur.com/${m[1]}m.jpg`;
-  }
-  if (SHORT_IMAGE_HOSTS.has(url.hostname) && SHORT_PATH.test(url.pathname)) return url.href;
-  if (!previewAll && !KNOWN_IMAGE_HOSTS.has(url.hostname)) return null;
-  return IMAGE_EXT.test(url.pathname) ? url.href : null;
-}
-
-export function xPostId(href: string): string | null {
-  try {
-    const url = new URL(href);
-    if (!X_HOSTS.has(url.hostname)) return null;
-    return url.pathname.match(X_POST)?.[1] ?? null;
-  } catch {
-    return null;
-  }
-}
+import { linkPreviewTarget, type LinkPreviewTarget } from '../core/text/link-preview';
+import { h, safeHref } from './dom';
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -54,7 +11,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-/** Hover tooltips for YouTube videos, X posts and images. */
+/** Previews for YouTube videos, X posts and images in chat. */
 export class LinkPreview {
   private tip: HTMLElement;
   private cache = new Map<string, Promise<HTMLElement | null>>();
@@ -63,34 +20,70 @@ export class LinkPreview {
   constructor(private readonly chat: Chat) {
     this.tip = h('div', { class: 'link-preview-tip', hidden: true });
     chat.layout.root.append(this.tip);
-    chat.layout.outputFrame.addEventListener('mouseover', (e) => {
-      const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a.externallink');
-      if (a && a !== this.current) void this.enter(a);
-    });
-    chat.layout.outputFrame.addEventListener('mouseout', (e) => {
-      const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a.externallink');
-      if (a && a === this.current && !a.contains(e.relatedTarget as Node)) this.leave();
-    });
-    chat.layout.outputFrame.addEventListener('scroll', () => this.leave(), true);
+    const output = chat.layout.outputFrame;
+    if (document.documentElement.classList.contains('platform-android')) {
+      // The official client uses hover. On Android, a tap previews and a second tap opens the link.
+      // Ignore synthetic mouseovers from taps so only the click changes the preview.
+      document.addEventListener('click', (e) => this.tap(e));
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) this.leave();
+      });
+      output.addEventListener('scroll', () => this.followLink(), true);
+    } else {
+      output.addEventListener('mouseover', (e) => {
+        const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a.externallink');
+        if (!a || a === this.current) return;
+        const target = this.target(a);
+        if (target) void this.enter(a, target);
+      });
+      output.addEventListener('mouseout', (e) => {
+        const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a.externallink');
+        if (a && a === this.current && !a.contains(e.relatedTarget as Node)) this.leave();
+      });
+      output.addEventListener('scroll', () => this.leave(), true);
+    }
   }
 
-  private build(a: HTMLAnchorElement): Promise<HTMLElement | null> {
-    const href = a.href;
-    const flagged = a.matches('.nsfw-link, .nsfl-link, .spoilers-link');
-    const key = `${href}|${this.chat.bool('previewallimages')}|${flagged}`;
+  private target(a: HTMLAnchorElement): LinkPreviewTarget | null {
+    return linkPreviewTarget(
+      a.href,
+      this.chat.bool('previewallimages'),
+      a.matches('.nsfw-link, .nsfl-link, .spoilers-link'),
+    );
+  }
+
+  private tap(e: MouseEvent): void {
+    const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a.externallink[href]') : null;
+    const secondTap = a === this.current;
+    this.leave();
+    if (!a || !this.chat.layout.outputFrame.contains(a) || e.defaultPrevented) return;
+    const href = safeHref(a.href);
+    if (!href) return;
+    if (secondTap) {
+      e.preventDefault();
+      this.chat.bridge.openExternal(href);
+      return;
+    }
+    const target = this.target(a);
+    if (!target) return;
+    e.preventDefault();
+    void this.enter(a, target, true);
+  }
+
+  private build(target: LinkPreviewTarget): Promise<HTMLElement | null> {
+    const key = `${target.kind}:${target.value}`;
     let p = this.cache.get(key);
     if (!p) {
-      p = this.make(href, flagged).catch(() => null);
+      p = this.make(target).catch(() => null);
       this.cache.set(key, p);
       if (this.cache.size > 200) this.cache.delete(this.cache.keys().next().value!);
     }
     return p;
   }
 
-  private async make(href: string, flagged: boolean): Promise<HTMLElement | null> {
-    const yt = href.match(youtubeIdRegex);
-    if (yt) {
-      const r = await this.chat.api.youtubeOEmbed(yt[1]!);
+  private async make({ kind, value }: LinkPreviewTarget): Promise<HTMLElement> {
+    if (kind === 'youtube') {
+      const r = await this.chat.api.youtubeOEmbed(value);
       const img = r.thumbnail_url ? await loadImage(r.thumbnail_url).catch(() => null) : null;
       return h(
         'div',
@@ -100,10 +93,8 @@ export class LinkPreview {
         h('span', null, r.author_name),
       );
     }
-    if (flagged) return null;
-    const xid = xPostId(href);
-    if (xid) {
-      const post = await this.chat.api.xPost(xid);
+    if (kind === 'x') {
+      const post = await this.chat.api.xPost(value);
       const author = (post.author ?? {}) as { name?: string; screen_name?: string };
       const media = ((post.media as { all?: { type?: string; url?: string; thumbnail_url?: string }[] } | undefined)
         ?.all ?? [])[0];
@@ -117,17 +108,35 @@ export class LinkPreview {
         mediaUrl && /^https:/.test(mediaUrl) ? await loadImage(mediaUrl).catch(() => null) : null,
       );
     }
-    const img = imagePreviewUrl(href, this.chat.bool('previewallimages'));
-    if (img) return h('div', { class: 'link-preview' }, await loadImage(img));
-    return null;
+    return h('div', { class: 'link-preview' }, await loadImage(value));
   }
 
-  private async enter(a: HTMLAnchorElement): Promise<void> {
+  private async enter(a: HTMLAnchorElement, target: LinkPreviewTarget, tapped = false): Promise<void> {
     this.current = a;
-    const content = await this.build(a);
-    if (this.current !== a || !content || !a.isConnected) return;
-    this.tip.replaceChildren(content.cloneNode(true));
+    if (tapped) this.show(a, h('span', null, 'Loading preview…'));
+    const content = await this.build(target);
+    if (this.current !== a || !a.isConnected) return;
+    if (content) this.show(a, content.cloneNode(true));
+    else if (tapped) this.show(a, h('span', null, 'Preview unavailable'));
+  }
+
+  private show(a: HTMLAnchorElement, content: Node): void {
+    this.tip.replaceChildren(content);
     this.tip.hidden = false;
+    this.position(a);
+  }
+
+  private followLink(): void {
+    const a = this.current;
+    if (!a) return;
+    // Keep the preview usable while incoming messages scroll the chat.
+    const link = a.getBoundingClientRect();
+    const output = this.chat.layout.outputFrame.getBoundingClientRect();
+    if (!a.isConnected || link.bottom <= output.top || link.top >= output.bottom) this.leave();
+    else this.position(a);
+  }
+
+  private position(a: HTMLAnchorElement): void {
     const r = a.getBoundingClientRect();
     const root = this.chat.layout.root.getBoundingClientRect();
     const tr = this.tip.getBoundingClientRect();

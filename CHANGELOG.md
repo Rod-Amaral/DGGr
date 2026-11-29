@@ -11,6 +11,10 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
   - Until you update, the top of Settings shows the same notice and link.
   - Works on desktop and Android; it asks GitHub's public API, without your destiny.gg login.
 
+### Changed
+
+- **Android:** tap a supported chat link to preview it, then tap it again to open it in your browser.
+
 ## [3.1.2] - 2026-11-29
 
 ### Added

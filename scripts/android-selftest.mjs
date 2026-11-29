@@ -266,6 +266,49 @@ async function main() {
   );
   check('NSFW links are underlined in red', nsfw === 'rgb(255, 32, 32)', nsfw);
 
+  // Use a local preview response and intercept browser opens on the test device.
+  await inject(
+    `MSG ${user('PreviewPoster', { data: 'https://youtu.be/DGGrPreview https://example.com/preview.png' })}`,
+  );
+  const previewTaps = await R(`
+    const links = c.layout.outputFrame.querySelectorAll('[data-username="previewposter"] a.externallink');
+    const [video, image] = links;
+    const tip = document.querySelector('.link-preview-tip');
+    const originalOpen = b.openExternal;
+    const originalPreview = c.api.youtubeOEmbed;
+    const opened = [];
+    b.openExternal = (url) => opened.push(url);
+    c.api.youtubeOEmbed = async () => ({ title: 'Test preview', author_name: 'Test channel', thumbnail_url: '' });
+    const tap = (link) => {
+      let intercepted = false;
+      window.addEventListener('click', (event) => {
+        intercepted = event.defaultPrevented;
+        event.preventDefault();
+      }, { once: true });
+      link.click();
+      return intercepted;
+    };
+    try {
+      video.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      const mouseoverIgnored = tip.hidden;
+      const firstIntercepted = tap(video);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const firstPreviewed = !tip.hidden && tip.querySelector('strong')?.textContent === 'Test preview' && !opened.length;
+      const secondIntercepted = tap(video);
+      const secondOpened = opened.length === 1 && opened[0] === video.href && tip.hidden;
+      const previewDisabledOpensDirectly = !tap(image) && opened.length === 1 && tip.hidden;
+      return { mouseoverIgnored, firstIntercepted, firstPreviewed, secondIntercepted, secondOpened, previewDisabledOpensDirectly };
+    } finally {
+      b.openExternal = originalOpen;
+      c.api.youtubeOEmbed = originalPreview;
+    }
+  `);
+  check(
+    'previewable links preview on the first tap and open on the second',
+    Object.values(previewTaps).every(Boolean),
+    previewTaps,
+  );
+
   // A simulated login (local only), so mentions are highlighted like for a real user.
   await R(
     "c.setUser({ nick: 'AndroidTester', roles: ['USER'], features: [], createdDate: '2020-01-01T00:00:00Z' }); c.applySettings(false); return true",

@@ -96,6 +96,7 @@ Message hash (spotlight key, dedup): `md5("" + timestampMs + (userId ?? "") + te
 - **Own messages:** shown immediately, then matched against the server echo by nick + text (`unresolved`). Sending an emote-only line skips the local echo, so combos work.
 - **Rejected messages:** after `ERR` with one of `MESSAGE_REJECTED_ERRORS`, the newest pending own message is the rejected one. This app marks it as failed.
 - **Notifications (deviation):** the website shows browser notifications based on the synced settings `notificationhighlight`/`notificationwhisper`. This app instead uses its own app-only preferences (on by default) and native notifications, and leaves those synced values untouched.
+- **Link previews (Android deviation):** the website shows previews on hover. On Android, tap a link with an available preview to show it, then tap the same link again to open it in the browser. Links that don't qualify for a preview open on the first tap.
 - **`/help` (deviation):** after the command list, the app adds a line saying feature requests and bug reports go to `rod_rod` by whisper (`src/shared/feedback.ts`).
 - **Votes:** while a poll runs, a message that is just a number in `1..options` is sent as `CASTVOTE`.
 

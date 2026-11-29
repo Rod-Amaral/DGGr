@@ -39,7 +39,7 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
         kind: 'check',
         key: 'previewallimages',
         label: 'Preview images from any site',
-        title: 'Preview image links on any site when hovered. Loading the image shares your IP address with that site.',
+        title: 'Preview image links from any HTTPS site. Loading the image shares your IP address with that site.',
       },
       { kind: 'check', key: 'hidensfw', label: 'Hide messages with NSFW links' },
       { kind: 'check', key: 'hidensfl', label: 'Hide messages with NSFL links' },

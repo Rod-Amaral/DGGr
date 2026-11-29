@@ -582,6 +582,29 @@ module.exports = function selftest(ctx) {
     await waitFor(() => opened.length > 0, 3000);
     check('links open in the browser', opened[0] === 'https://example.com/from-chat', opened);
 
+    // Desktop previews still appear on hover and one click opens the link.
+    opened.length = 0;
+    await sim(
+      `MSG ${JSON.stringify({ ...user('PreviewPoster'), timestamp: Date.now(), data: 'https://youtu.be/DGGrPreview' })}`,
+    );
+    await R(`
+      const link = document.querySelector('[data-username="previewposter"] a.externallink');
+      const original = c.api.youtubeOEmbed;
+      c.api.youtubeOEmbed = async () => ({ title: 'Test preview', author_name: 'Test channel', thumbnail_url: '' });
+      try { link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); }
+      finally { c.api.youtubeOEmbed = original; }
+      return true;
+    `);
+    const previewShown = await waitFor(() =>
+      R("return document.querySelector('.link-preview-tip:not([hidden]) strong')?.textContent === 'Test preview'"),
+    );
+    await R('document.querySelector(\'[data-username="previewposter"] a.externallink\').click(); return true');
+    await waitFor(() => opened.length > 0, 3000);
+    check(
+      'desktop links preview on hover and open on the first click',
+      previewShown && opened[0] === 'https://youtu.be/DGGrPreview',
+    );
+
     // --- background app: tray, close-to-tray, notifications --------------------
     const bg = background();
     fs.writeFileSync(path.join(outDir, 'tray-normal.png'), bg.iconPng(false));
