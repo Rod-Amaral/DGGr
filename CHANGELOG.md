@@ -22,6 +22,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Quoted stream titles and display names with spaces work with `/host`.
 - Mute countdowns show the remaining time after reconnecting or resuming the app.
 - Setting CRT strength to zero removes the screen effects. Skin name animations pause when reduced motion is enabled.
+- Desktop chat reconnects when a network interruption leaves the socket silently stalled, and clock adjustments no longer affect retry timing.
+- Reconnecting retries failed emote and flair stylesheets while keeping the last working styles.
+- Browsing sent messages keeps the oldest entry visible and updates the character counter. Pending message echoes are cleared when their lines leave scrollback.
+- Rapid skin switches keep the latest selection. The editor saves only committed colour and slider changes, and discards image picks from a previous skin or editor session.
+- Reopening the Litterbox upload window applies the latest file expiry setting.
 
 ## [3.3.2] - 2026-11-29
 

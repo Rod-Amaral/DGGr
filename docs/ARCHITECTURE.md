@@ -30,7 +30,10 @@ DGGr is an Electron app with three parts. The **main process** owns the network 
 - **Sessions:** the destiny.gg session lives in the `persist:dgg` partition. Login windows and dgg page windows use it; the chat UI never touches cookies.
 - **Navigation:** the chat window never navigates, and links open in the system browser. Login windows may visit OAuth providers only while a login flow is active (`loginFlow`).
 - **Upload window** (`src/main/upload-window.ts`): the upload button opens the chosen file host (femboy.beauty, Imgur or Litterbox) in a sandboxed app window with **its own session** (`persist:uploads`, no destiny.gg cookies, no preload). It may navigate to any https page, and its pop-ups (e.g. a host's sign-in) stay in that session. The main process attaches the DevTools protocol to that window only to read the host's **upload response** (`Network.getResponseBody` for requests `isUploadRequest()` matches). `src/main/upload-links.ts` accepts only links in that host's format. When all uploads finish, it sends them to the chat UI (`uploadLinks`), which inserts them at the caret, and the window closes.
+
 - **Untrusted text:** user text is always turned into DOM with `textContent`/`createTextNode`, via `ui/dom.ts › h()`. Message formatting produces tokens (`core/text/tokenize.ts`) that are rendered as nodes, never as HTML strings.
+
+Reopening the same Litterbox window applies a newly saved expiry preference. Opening it again with the same preference keeps any expiry selected on the page.
 
 ## Background mode and notifications
 
@@ -68,6 +71,8 @@ interface EmoteProvider {
 - `Emote.render`: `'css'` is drawn by a stylesheet keyed on `.emote.<prefix>`, the way dgg does it. `'image'` is drawn from `image.url` with inline size.
 - `setDisabled(prefixes)` hides emotes, which then render as plain text.
 - Tier/Patreon permissions come from `minimumSubTier`/`patreonOnly`, enforced by `canUse`/`usableBy`, for both rendering and autocomplete.
+
+If an emote or flair stylesheet fails to load, the last working stylesheet stays in use. Reconnecting retries the failed stylesheet and can reuse the loaded metadata.
 
 ### New-version notices
 

@@ -11,6 +11,7 @@ export class InputHistory {
   private history: string[];
   private index = -1;
   private lastInput = '';
+  private draftCaret = 0;
 
   constructor(private readonly input: HTMLTextAreaElement) {
     const stored = Store.read<string[]>('chat.history');
@@ -20,30 +21,35 @@ export class InputHistory {
   /** Returns true when the key was handled. */
   onKey(e: KeyboardEvent): boolean {
     if (!(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-      this.show(e.key === 'ArrowUp' ? -1 : 1);
-      return true;
+      return this.show(e.key === 'ArrowUp' ? -1 : 1);
     }
     this.index = -1;
     return false;
   }
 
-  private show(direction: number): void {
+  private show(direction: -1 | 1): boolean {
     if (this.index < 0) {
-      if (direction !== -1) return;
+      if (direction === 1 || this.history.length === 0) return false;
+      const { selectionStart, selectionEnd, value } = this.input;
+      // Let the textarea move the caret between draft lines before recalling history.
+      if (selectionStart !== selectionEnd || value.slice(0, selectionStart).includes('\n')) return false;
       this.index = this.history.length;
-      this.lastInput = this.input.value;
-      if (this.index <= 0) return;
+      this.lastInput = value;
+      this.draftCaret = selectionStart;
     }
     const index = this.index + direction;
-    let value = this.lastInput;
-    if (index >= this.history.length || index < 0) {
-      if (index >= this.history.length) this.index = -1;
+    if (index < 0) return true;
+    if (index >= this.history.length) {
+      this.index = -1;
+      this.input.value = this.lastInput;
+      this.input.setSelectionRange(this.draftCaret, this.draftCaret);
     } else {
       this.index = index;
-      value = this.history[index]!;
+      const value = this.history[index]!;
+      this.input.value = value;
+      this.input.setSelectionRange(value.length, value.length);
     }
-    this.input.value = value;
-    this.input.setSelectionRange(value.length, value.length);
+    return true;
   }
 
   add(message: string): void {
@@ -96,6 +102,7 @@ export class ChatInput {
         e.preventDefault();
         ac().reset();
         this.resize();
+        this.updateCount();
         return;
       }
       if (e.key === 'Shift' && !this.shiftDown && ac().criteria) {

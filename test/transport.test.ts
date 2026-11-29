@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { parseClientConfig } from '../src/main/client-config';
 import { DggSocket, isAllowedSocketUrl } from '../src/main/dgg-socket';
@@ -37,7 +37,7 @@ describe('websocket transport', () => {
 
   beforeAll(async () => {
     server = createServer();
-    wss = new WebSocketServer({ server });
+    wss = new WebSocketServer({ server, autoPong: false });
     wss.on('connection', (ws, req) => {
       seen.cookie = req.headers.cookie;
       seen.origin = req.headers.origin;
@@ -112,6 +112,40 @@ describe('websocket transport', () => {
     sock.disconnect();
     expect(sock.send('unsent')).toBe(false);
     expect(events).toEqual(beforeDisconnect);
+  });
+
+  it('closes a socket that stops answering after staying healthy across several heartbeats', async () => {
+    const events: WsEvent[] = [];
+    const sock = new DggSocket(
+      (e) => events.push(e),
+      async () => '',
+      () => 'x',
+      () => true,
+      50,
+    );
+    let pings = 0;
+    let respond = true;
+    wss.once('connection', (peer) => {
+      peer.on('ping', (data) => {
+        pings += 1;
+        if (respond) peer.pong(data);
+      });
+    });
+
+    try {
+      await sock.connect(`ws://127.0.0.1:${port}/ws`);
+      await vi.waitFor(() => expect(pings).toBeGreaterThanOrEqual(3), { interval: 10 });
+      expect(events.map((e) => e.type)).toEqual(['connecting', 'open', 'message']);
+
+      respond = false;
+      await vi.waitFor(() => expect(events.at(-1)).toEqual({ type: 'close', code: 1006, reason: '' }), {
+        interval: 10,
+      });
+      expect(events.filter((e) => e.type === 'close')).toHaveLength(1);
+      expect(sock.send('unsent')).toBe(false);
+    } finally {
+      sock.disconnect();
+    }
   });
 });
 
@@ -236,5 +270,57 @@ describe('connection backoff (renderer source)', () => {
     expect(s.isConnected()).toBe(false);
     expect(closes).toEqual([3250]);
     s.disconnect();
+  });
+
+  it('caps backoff through repeated server rejections and resets it after a healthy session', async () => {
+    vi.useFakeTimers();
+    const f = fakeTransport();
+    const s = new DggSource(f.t, () => 0.5);
+    const closes: number[] = [];
+    s.on('CLOSE', (ms) => closes.push(ms));
+    try {
+      await s.connect('wss://chat.destiny.gg/ws');
+      for (const [i, delay] of [3250, 6250, 12250, 24250, 30250, 30250].entries()) {
+        f.fire({ type: 'open' });
+        f.fire({ type: 'close', code: 1001, reason: 'try later' });
+        expect(closes.at(-1)).toBe(delay);
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(f.connects).toHaveLength(i + 1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(f.connects).toHaveLength(i + 2);
+      }
+      f.fire({ type: 'open' });
+      await vi.advanceTimersByTimeAsync(5000);
+      f.fire({ type: 'close', code: 1006, reason: '' });
+      expect(closes.at(-1)).toBe(1750);
+    } finally {
+      s.disconnect();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { name: 'jumps ahead during an unsteady connection', elapsed: 300, clockJump: 3_600_000, delay: 3250 },
+    { name: 'jumps back during a healthy connection', elapsed: 5000, clockJump: -3_600_000, delay: 0 },
+  ])('preserves backoff when the system clock $name', async ({ elapsed, clockJump, delay }) => {
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
+    const startedAt = 7_200_000;
+    const wallClock = vi.spyOn(Date, 'now').mockReturnValue(startedAt);
+    const f = fakeTransport();
+    const s = new DggSource(f.t, () => 0.5);
+    const closes: number[] = [];
+    s.on('CLOSE', (ms) => closes.push(ms));
+    try {
+      await s.connect('wss://chat.destiny.gg/ws');
+      f.fire({ type: 'open' });
+      await vi.advanceTimersByTimeAsync(elapsed);
+      wallClock.mockReturnValue(startedAt + elapsed + clockJump);
+      f.fire({ type: 'close', code: 1001, reason: 'going away' });
+      expect(closes).toEqual([delay]);
+    } finally {
+      s.disconnect();
+      wallClock.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

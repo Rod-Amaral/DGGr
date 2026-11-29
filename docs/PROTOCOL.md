@@ -25,6 +25,8 @@ Same rules as the official client:
 - Close code **1001** (Cloudflare cycling) after a healthy connection → reconnect within `random * 1s`, with no countdown.
 - After `ERR toomanyconnections` or `ERR banned`, don't retry.
 
+DGGr measures the five-second threshold with a monotonic clock, so wall-clock adjustments leave retries unaffected. The desktop and Android transports send WebSocket control pings every 30 seconds so they can detect a silent network drop and reconnect.
+
 DGGr reports an intentional disconnect and clears the connection state in the shared client. Both transports close silently on request. DGGr also discards any connection still waiting on client configuration.
 
 ## Frames
@@ -95,12 +97,13 @@ Message hash (spotlight key, dedup): `md5("" + timestampMs + (userId ?? "") + te
 ## Client behaviour worth knowing
 
 - **Combos:** a `MSG` whose text (minus any `/command`) is an emote the author can use, and equals the previous line's text, turns the previous line into (or extends) a combo. Any other new line completes the combo. `data-combo-group` is `x2/x5/x10/x20/x30/x50`.
-- **Own messages:** shown immediately, then matched against the server echo by nick + text (`unresolved`). Sending an emote-only line skips the local echo, so combos work.
+- **Own messages:** shown immediately, then matched against the server echo by nick + text (`unresolved`). Sending an emote-only line skips the local echo, so combos work. When a pending line leaves scrollback, its next server echo can be displayed as a regular message.
 - **Rejected messages:** after `ERR` with one of `MESSAGE_REJECTED_ERRORS`, the newest pending own message is the rejected one. This app marks it as failed.
 - **Notifications (deviation):** the website shows browser notifications based on the synced settings `notificationhighlight`/`notificationwhisper`. This app instead uses its own app-only preferences (on by default) and native notifications, and leaves those synced values untouched.
 - **Link previews (Android deviation):** the website shows previews on hover. On Android, tap a link with an available preview to show it, then tap the same link again to open it in the browser. Links that don't qualify for a preview open on the first tap.
 - **Link preview retries (deviation):** DGGr keeps successful previews for reuse across messages. A failed preview can be retried by dismissing and reopening it.
 - **Scrollback (deviation):** reconnect history follows the latest lines only if the chat was already following them. Switching chat tabs keeps the reader's position, and resuming live chat trims any excess lines that accumulated while reading.
+- **Sent-message history** differs from the web client. Up stays on the oldest entry when it reaches the end of history. Down past the newest entry restores the draft and its selection. Arrow keys still move the caret between lines inside a multiline draft.
 - **Autocomplete (deviation):** spaces, line breaks and tabs separate words in a draft. Completing a word keeps adjacent line breaks and tabs in place.
 - **`/help` (deviation):** after the command list, the app adds a line saying feature requests and bug reports go to `rod_rod` by whisper (`src/shared/feedback.ts`).
 - **`/host`:** `--title` and `--display-name` accept quoted values in both `--option value` and `--option=value` form.

@@ -6,7 +6,7 @@ import { ComboMessage, type ChatMessage, type RenderContext } from './messages';
 const PIN_TOLERANCE_PX = 30;
 
 /** One scrollback: the main chat or a whisper conversation. */
-export class ChatWindow extends Emitter<{ show: undefined; hide: undefined }> {
+export class ChatWindow extends Emitter<{ show: undefined; hide: undefined; remove: ChatMessage[] }> {
   readonly el: HTMLElement;
   readonly lines: HTMLElement;
   messages: ChatMessage[] = [];
@@ -118,12 +118,14 @@ export class ChatWindow extends Emitter<{ show: undefined; hide: undefined }> {
     last.remove();
     this.messages.pop();
     this.lastmessage = this.messages[this.messages.length - 1] ?? null;
+    this.emit('remove', [last]);
   }
 
   removeMessage(message: ChatMessage): void {
     message.remove();
     this.messages = this.messages.filter((m) => m !== message);
     this.lastmessage = this.messages[this.messages.length - 1] ?? null;
+    this.emit('remove', [message]);
   }
 
   update(forcePin = false): void {
@@ -153,5 +155,6 @@ export class ChatWindow extends Emitter<{ show: undefined; hide: undefined }> {
     if (excess <= 0) return;
     const removed = this.messages.splice(0, excess);
     for (const m of removed) m.remove();
+    this.emit('remove', removed);
   }
 }

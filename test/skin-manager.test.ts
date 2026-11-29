@@ -9,14 +9,16 @@ import v2Export from './fixtures/skins/v2.dggr-skin.json';
 import v2CrtExport from './fixtures/skins/v2-crt.dggr-skin.json';
 
 function setup(stored: { id: string; json: string } | null = null) {
+  const appendStyle = vi.fn<(style: { textContent: string }) => void>();
   vi.stubGlobal('document', {
     createElement: () => ({ appendChild() {}, setAttribute() {} }),
     createElementNS: () => ({ appendChild() {}, setAttribute() {} }),
-    head: { append() {} },
+    head: { append: appendStyle },
     body: { prepend() {}, append() {} },
     documentElement: { dataset: {} },
   });
-  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
+  const cacheSkin = vi.fn();
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: cacheSkin });
   vi.stubGlobal(
     'MutationObserver',
     class {
@@ -27,18 +29,30 @@ function setup(stored: { id: string; json: string } | null = null) {
   const remove = vi.fn<(id: string) => Promise<boolean>>().mockResolvedValue(true);
   const exportFile = vi.fn<(name: string, json: string) => Promise<boolean>>().mockResolvedValue(true);
   const setSkin = vi.fn();
+  const onPrefsChanged = vi.fn<(listener: (prefs: { skin: string }) => void) => void>();
   const error = vi.fn();
   const chat = {
     layout: { output: {} },
     bridge: {
       skins: { save, remove, exportFile, list: async () => (stored ? [stored.json] : []) },
-      prefs: { setSkin, set: vi.fn(), get: async () => ({ skin: stored?.id }), onChanged: vi.fn() },
+      prefs: { setSkin, set: vi.fn(), get: async () => ({ skin: stored?.id }), onChanged: onPrefsChanged },
     },
     onSkinEmotesChanged: vi.fn(),
     error,
   } as unknown as Chat;
   const emotes = new SkinEmoteProvider();
-  return { skins: new SkinManager(chat, emotes), emotes, save, remove, exportFile, setSkin, error };
+  return {
+    skins: new SkinManager(chat, emotes),
+    css: () => appendStyle.mock.calls[0][0].textContent,
+    emotes,
+    save,
+    remove,
+    exportFile,
+    setSkin,
+    onPrefsChanged,
+    cacheSkin,
+    error,
+  };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -118,6 +132,83 @@ describe('selecting newly saved skins', () => {
     expect(skins.get(saved!.id)).toBe(saved);
     expect(skins.active.id).toBe('teto');
     expect(setSkin).toHaveBeenCalledExactlyOnceWith('teto');
+  });
+
+  it('keeps rapid menu selections while old preference snapshots arrive', async () => {
+    const { skins, save, setSkin, onPrefsChanged } = setup({ id: v2Export.id, json: JSON.stringify(v2Export) });
+    await skins.load();
+    skins.activate('teto');
+    skins.activate(v2Export.id);
+    expect(setSkin.mock.calls).toEqual([['teto'], [v2Export.id]]);
+    for (const [listener] of onPrefsChanged.mock.calls) listener({ skin: 'teto' });
+
+    await skins.update((skin) => (skin.colors.accent = '#123456'));
+    expect(skins.active.id).toBe(v2Export.id);
+    expect(save.mock.lastCall?.[0]).toBe(v2Export.id);
+  });
+});
+
+describe('previewing skin edits', () => {
+  it.each(['built-in', 'installed'])(
+    'keeps a provisional change out of the %s skin and its saved file',
+    async (kind) => {
+      const { skins, save, cacheSkin } = setup();
+      if (kind === 'installed') await skins.create();
+      const { id, colors } = skins.active;
+      const originalAccent = colors.accent;
+      save.mockClear();
+      cacheSkin.mockClear();
+
+      for (const shade of ['#123456', '#234567', '#345678']) {
+        await skins.update((skin) => (skin.colors.accent = shade), false);
+      }
+      expect(skins.active.colors.accent).toBe(originalAccent);
+      expect(save).not.toHaveBeenCalled();
+      expect(cacheSkin).not.toHaveBeenCalled();
+
+      skins.activate('teto');
+      skins.activate(id);
+      expect(skins.active.colors.accent).toBe(originalAccent);
+      await skins.update((skin) => (skin.colors.accent = '#456789'), false);
+      await skins.update((skin) => (skin.text.font = 'mono'));
+      const [savedId, json] = save.mock.lastCall!;
+      const reopened = setup({ id: savedId, json });
+      await reopened.skins.load();
+      expect(reopened.skins.active.colors.accent).toBe(originalAccent);
+      expect(reopened.skins.active.text.font).toBe('mono');
+    },
+  );
+
+  it('saves the value supplied when a preview is committed', async () => {
+    const { skins, save } = setup();
+    await skins.create();
+    await skins.update((skin) => (skin.colors.accent = '#123456'), false);
+    await skins.update((skin) => (skin.colors.accent = '#234567'));
+
+    expect(skins.active.colors.accent).toBe('#234567');
+    expect(JSON.parse(save.mock.lastCall![1]).colors.accent).toBe('#234567');
+  });
+
+  it('restores the committed preview when a provisional change is abandoned during the first save', async () => {
+    const { skins, save, css } = setup();
+    let finish!: (saved: boolean) => void;
+    save.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const pending = skins.update((skin) => (skin.colors.accent = '#123456'));
+    await skins.update((skin) => (skin.colors.accent = '#234567'), false);
+    expect(css()).toContain('--accent: #234567');
+
+    skins.discardPreview();
+    expect(css()).toContain('--accent: #123456');
+    expect(skins.active.id).toBe('default');
+    finish(true);
+    expect(await pending).toMatchObject({ ok: true });
+    expect(skins.active.colors.accent).toBe('#123456');
+    expect(save).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -45,18 +45,24 @@ interface PendingRequest {
 }
 
 export class UploadWindow {
-  private win: BrowserWindow | null = null;
-  private host: UploadHost | null = null;
+  private active: { win: BrowserWindow; host: UploadHost; expiry: LitterboxExpiry } | null = null;
 
   constructor(private readonly deps: Deps) {}
 
   get window(): BrowserWindow | null {
-    return this.win && !this.win.isDestroyed() ? this.win : null;
+    const win = this.active?.win;
+    return win && !win.isDestroyed() ? win : null;
   }
 
   open(host: UploadHost, options: UploadOptions = {}): void {
     const current = this.window;
-    if (current && this.host?.id === host.id) {
+    const active = this.active;
+    const expiry = litterboxExpiry(options.litterboxExpiry);
+    if (current && active?.host.id === host.id) {
+      if (host.id === 'litterbox' && active.expiry !== expiry) {
+        active.expiry = expiry;
+        selectLitterboxExpiry(current.webContents, expiry);
+      }
       if (current.isMinimized()) current.restore();
       current.show();
       current.focus();
@@ -80,8 +86,8 @@ export class UploadWindow {
         spellcheck: true,
       },
     });
-    this.win = win;
-    this.host = host;
+    const upload = { win, host, expiry };
+    this.active = upload;
     win.setMenuBarVisibility(false);
     // Keep our title so the window is recognisable in the taskbar.
     win.on('page-title-updated', (e) => e.preventDefault());
@@ -89,23 +95,12 @@ export class UploadWindow {
     uploadContents.add(id);
     win.on('closed', () => {
       uploadContents.delete(id);
-      if (this.win === win) {
-        this.win = null;
-        this.host = null;
-      }
+      if (this.active === upload) this.active = null;
     });
     this.capture(win, host);
     if (host.id === 'litterbox') {
-      // Select the user's expiry the way a click on the page does (its 1h/12h/24h/72h buttons).
-      const expiry = litterboxExpiry(options.litterboxExpiry);
       win.webContents.on('did-finish-load', () => {
-        const u = win.webContents.getURL();
-        if (!u.startsWith('https://litterbox.catbox.moe/')) return;
-        win.webContents
-          .executeJavaScriptInIsolatedWorld(ISOLATED_WORLD, [
-            { code: `(() => { const b = document.getElementById(${JSON.stringify(expiry)}); if (b) b.click(); })()` },
-          ])
-          .catch(() => {});
+        selectLitterboxExpiry(win.webContents, upload.expiry);
       });
     }
     win.webContents.loadURL(host.url).catch(() => {});
@@ -185,6 +180,14 @@ export class UploadWindow {
       console.error('Upload window: network capture failed:', err);
     });
   }
+}
+
+/** Select the expiry using the host's own buttons. */
+function selectLitterboxExpiry(wc: WebContents, expiry: LitterboxExpiry): void {
+  if (!wc.getURL().startsWith('https://litterbox.catbox.moe/')) return;
+  wc.executeJavaScriptInIsolatedWorld(ISOLATED_WORLD, [
+    { code: `document.getElementById(${JSON.stringify(expiry)})?.click()` },
+  ]).catch(() => {});
 }
 
 /** femboy.beauty's "append file extension" setting (kept in the page's localStorage). */
