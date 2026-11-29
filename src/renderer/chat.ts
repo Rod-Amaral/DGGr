@@ -164,6 +164,7 @@ export class Chat implements RenderContext {
     this.bindSource();
     this.applySettings(false);
     this.setUser(null);
+    this.watchSettingsFromOtherWindows();
   }
 
   // -------------------------------------------------------------------------
@@ -386,6 +387,27 @@ export class Chat implements RenderContext {
   loadCachedSettings(): void {
     const cached = Store.read<[string, SettingValue][]>(SETTINGS_KEY);
     this.setSettings(new Map(Array.isArray(cached) ? cached : []), false);
+  }
+
+  /**
+   * Desktop can show several chat windows; they share this localStorage, and
+   * the browser tells the others when one writes it. Take over the settings
+   * another window saved, without saving or uploading them again: the window
+   * the user changed them in already does that.
+   */
+  watchSettingsFromOtherWindows(): void {
+    window.addEventListener('storage', (event) => {
+      if (event.key !== SETTINGS_KEY || event.newValue === null) return;
+      let entries: unknown;
+      try {
+        entries = JSON.parse(event.newValue);
+      } catch {
+        return;
+      }
+      if (!Array.isArray(entries)) return;
+      this.setSettings(new Map(entries as [string, SettingValue][]));
+      this.getActiveWindow().update();
+    });
   }
 
   setSettings(incoming: SettingsMap, apply = true): void {

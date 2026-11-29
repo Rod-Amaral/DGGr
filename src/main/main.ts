@@ -54,6 +54,13 @@ import { isReleaseTag } from '../renderer/core/releases';
 import { PORTABLE_FAILURE_ARG } from './portable-worker';
 import { createDesktopInstaller } from './desktop-release';
 import { installTarUpdate, tarAppArchiveIsFile } from './tar-update';
+import {
+  cascadeBounds,
+  MAX_CHAT_WINDOWS,
+  NotificationDeduper,
+  parseExtraWindows,
+  type WindowState,
+} from './window-set';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -104,9 +111,15 @@ if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 // Persistent window settings
 // ---------------------------------------------------------------------------
 
+/** Command-line flag (and Windows jump-list task) that opens another chat window. */
+const NEW_WINDOW_ARG = '--new-window';
+
 interface WindowSettings {
+  /** The first chat window's position and size. */
   bounds: { x?: number; y?: number; width: number; height: number };
   maximized: boolean;
+  /** Further chat windows that were open, reopened on the next start (window-set.ts). */
+  extraWindows: WindowState[];
   alwaysOnTop: boolean;
   hideMenuBar: boolean;
   zoomFactor: number;
@@ -132,6 +145,7 @@ interface WindowSettings {
 const DEFAULT_SETTINGS: WindowSettings = {
   bounds: { width: 440, height: 860 },
   maximized: false,
+  extraWindows: [],
   alwaysOnTop: false,
   hideMenuBar: false,
   zoomFactor: 1,
@@ -163,6 +177,7 @@ function loadSettings(): void {
     if (typeof settings.skin !== 'string' || !SKIN_ID_RE.test(settings.skin)) settings.skin = DEFAULT_SETTINGS.skin;
     if (typeof settings.emotesAsText !== 'boolean') settings.emotesAsText = DEFAULT_SETTINGS.emotesAsText;
     if (!isReleaseTag(settings.releaseNotified)) settings.releaseNotified = DEFAULT_SETTINGS.releaseNotified;
+    settings.extraWindows = parseExtraWindows(settings.extraWindows);
   } catch {
     settings = { ...DEFAULT_SETTINGS };
   }
@@ -256,24 +271,86 @@ function makeUserAgent(ua: string): string {
 // State
 // ---------------------------------------------------------------------------
 
-let mainWindow: BrowserWindow | null = null;
+/**
+ * One chat window: its own page, chat connection and place on screen. Login,
+ * cookies, chat settings (the app session's localStorage), app prefs and the
+ * skin are shared by all of them (see docs/ARCHITECTURE.md › Several windows).
+ */
+interface ChatWindow {
+  win: BrowserWindow;
+  socket: DggSocket;
+  state: WindowState;
+  /** Unread whispers this window reported. */
+  unread: number;
+  /** Closed by the user while other windows stay open: no longer part of the saved set. */
+  dropped: boolean;
+}
+
+/** Open chat windows, oldest first. The first one's state is `settings.bounds`. */
+const chatWindows: ChatWindow[] = [];
+/** The chat window the user used last (menu commands, dialogs, uploads go there). */
+let lastFocused: ChatWindow | null = null;
 let loginWindow: BrowserWindow | null = null;
 let cookieWindow: BrowserWindow | null = null;
 let dggSession: Session;
 let userAgent = '';
-let unreadCount = 0;
 /** Set once the user really quits, so closing the window stops hiding it. */
 let quitting = false;
 let background: Background;
 const loginFlow = new Map<number, boolean>();
+const notificationDedupe = new NotificationDeduper();
 
-const socket = new DggSocket(
-  (event: WsEvent) => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.wsEvent, event);
-  },
-  async () => chatCookieHeader(await dggSession.cookies.get({ url: 'https://chat.destiny.gg/ws' })),
-  () => userAgent,
-);
+const chatCookies = async () => chatCookieHeader(await dggSession.cookies.get({ url: 'https://chat.destiny.gg/ws' }));
+
+function liveChatWindows(): ChatWindow[] {
+  return chatWindows.filter((c) => !c.win.isDestroyed());
+}
+
+function chatWindowFor(contents: WebContents): ChatWindow | null {
+  return liveChatWindows().find((c) => c.win.webContents === contents) ?? null;
+}
+
+/** The window in front, else the one used last, else the first. */
+function activeChatWindow(): ChatWindow | null {
+  const live = liveChatWindows();
+  return (
+    live.find((c) => c.win.isFocused()) ?? (lastFocused && live.includes(lastFocused) ? lastFocused : live[0]) ?? null
+  );
+}
+
+/** The first chat window (also what the self-test calls the main window). */
+function primaryWindow(): BrowserWindow | null {
+  return liveChatWindows()[0]?.win ?? null;
+}
+
+/** A parent for dialogs: the chat window the user is using. */
+function dialogParent(): BrowserWindow | undefined {
+  return activeChatWindow()?.win;
+}
+
+/** Sends to every chat window (shared state changed: prefs, login). */
+function broadcast(channel: string, ...args: unknown[]): void {
+  for (const c of liveChatWindows()) c.win.webContents.send(channel, ...args);
+}
+
+/** Set when quitting: the windows close one by one then, and must not shrink the saved set. */
+let windowSetFrozen = false;
+
+/** Saves which windows are open, for the next start, and keeps it as it is until the app exits. */
+function freezeWindowSet(): void {
+  rememberWindows();
+  windowSetFrozen = true;
+}
+
+/** Copies the open windows into the settings: the first one, then the rest. */
+function rememberWindows(): void {
+  if (windowSetFrozen) return;
+  const kept = chatWindows.filter((c) => !c.dropped);
+  if (!kept.length) return; // the last window keeps its place for the next start
+  settings.bounds = { ...kept[0]!.state.bounds };
+  settings.maximized = kept[0]!.state.maximized;
+  settings.extraWindows = kept.slice(1).map((c) => ({ bounds: { ...c.state.bounds }, maximized: c.state.maximized }));
+}
 
 // ---------------------------------------------------------------------------
 // Sessions
@@ -427,7 +504,7 @@ app.on('web-contents-created', (_event, contents) => {
 
   contents.on('will-navigate', (event) => {
     const url = event.url;
-    if (mainWindow && contents === mainWindow.webContents) {
+    if (chatWindowFor(contents)) {
       // The chat UI never navigates; links go to the browser.
       event.preventDefault();
       openExternalSafe(url);
@@ -529,13 +606,23 @@ function boundsVisible(b: WindowSettings['bounds']): boolean {
   });
 }
 
-function createMainWindow(startHidden = false): void {
-  const saved = settings.bounds;
+interface ChatWindowOptions {
+  /** Saved place on screen; a new window opens next to the active one. */
+  state?: WindowState;
+  startHidden?: boolean;
+}
+
+/** Opens a chat window. Each one runs its own copy of the chat with its own connection. */
+function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
+  const from = activeChatWindow();
+  const saved =
+    options.state?.bounds ??
+    cascadeBounds(from && !from.win.isMaximized() ? from.win.getBounds() : null, DEFAULT_SETTINGS.bounds);
   const width = Math.max(320, Number(saved.width) || DEFAULT_SETTINGS.bounds.width);
   const height = Math.max(400, Number(saved.height) || DEFAULT_SETTINGS.bounds.height);
   const position = boundsVisible({ ...saved, width, height }) ? { x: saved.x, y: saved.y } : {};
 
-  mainWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width,
     height,
     ...position,
@@ -557,48 +644,72 @@ function createMainWindow(startHidden = false): void {
       backgroundThrottling: false,
     },
   });
-  const win = mainWindow;
+  const cw: ChatWindow = {
+    win,
+    socket: new DggSocket(
+      (event: WsEvent) => {
+        if (!win.isDestroyed()) win.webContents.send(IPC.wsEvent, event);
+      },
+      chatCookies,
+      () => userAgent,
+    ),
+    state: { bounds: { ...position, width, height }, maximized: options.state?.maximized === true },
+    unread: 0,
+    dropped: false,
+  };
+  chatWindows.push(cw);
   if (settings.hideMenuBar) win.setMenuBarVisibility(false);
-  if (settings.maximized) win.maximize();
+  if (cw.state.maximized) win.maximize();
 
-  if (!startHidden) showWindowWhenReady(win);
+  if (!options.startHidden) showWindowWhenReady(win);
 
   const rememberBounds = () => {
     if (win.isDestroyed()) return;
-    settings.maximized = win.isMaximized();
-    if (!settings.maximized && !win.isMinimized() && !win.isFullScreen()) settings.bounds = win.getBounds();
+    cw.state.maximized = win.isMaximized();
+    if (!cw.state.maximized && !win.isMinimized() && !win.isFullScreen()) cw.state.bounds = win.getBounds();
+    rememberWindows();
     saveSettings();
   };
   win.on('resize', rememberBounds);
   win.on('move', rememberBounds);
   win.on('close', (event) => {
     rememberBounds();
-    saveSettingsNow();
-    // Closing hides the window; the chat keeps running in the tray.
-    if (!quitting && settings.closeToTray && background?.tray) {
+    const others = liveChatWindows().some((c) => c !== cw && !c.dropped);
+    if (!quitting && !others && settings.closeToTray && background?.tray) {
+      // The last window hides instead; the chat keeps running in the tray.
       event.preventDefault();
       win.hide();
       showTrayHintOnce();
+    } else if (!quitting && others) {
+      // Closing one of several windows closes just that one, for good.
+      cw.dropped = true;
     }
+    rememberWindows();
+    saveSettingsNow(); // the set of open windows is on disk at once
   });
   // Windows log-off / shutdown must not be blocked by close-to-tray.
   win.on('session-end', () => {
     // Windows logoff/shutdown can end the process without before-quit.
     quitting = true;
+    freezeWindowSet();
     persistAll();
   });
   win.on('closed', () => {
-    mainWindow = null;
-    socket.disconnect();
+    cw.socket.disconnect();
+    const i = chatWindows.indexOf(cw);
+    if (i >= 0) chatWindows.splice(i, 1);
+    if (lastFocused === cw) lastFocused = null;
+    updateUnread();
   });
   win.on('focus', () => {
+    lastFocused = cw;
     win.flashFrame(false);
     background?.seen();
   });
 
   const wc = win.webContents;
   // With backgroundThrottling off, the renderer sees a visible page even in the tray.
-  let awaitingReturn = startHidden;
+  let awaitingReturn = options.startHidden === true;
   const hidden = () => {
     awaitingReturn = true;
   };
@@ -626,25 +737,64 @@ function createMainWindow(startHidden = false): void {
   });
 
   wc.loadURL(APP_URL).catch(() => {});
+  return cw;
 }
 
+/** File › New Window, Ctrl+Shift+N, the tray, the jump list or a second launch. */
+function openNewWindow(): ChatWindow | null {
+  if (liveChatWindows().length >= MAX_CHAT_WINDOWS) {
+    focusWindow(activeChatWindow());
+    return null;
+  }
+  const cw = createChatWindow();
+  rememberWindows();
+  saveSettingsNow(); // the set of open windows is on disk at once
+  return cw;
+}
+
+function focusWindow(cw: ChatWindow | null): void {
+  if (!cw || cw.win.isDestroyed()) return;
+  if (cw.win.isMinimized()) cw.win.restore();
+  if (!cw.win.isVisible()) cw.win.show();
+  cw.win.focus();
+}
+
+/** Brings DGGr back: every window that is in the tray, then the active one in front. */
 function focusMainWindow(): void {
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    createMainWindow();
+  const live = liveChatWindows();
+  if (!live.length) {
+    createChatWindow();
     return;
   }
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  if (!mainWindow.isVisible()) mainWindow.show();
-  mainWindow.focus();
+  for (const c of live) if (!c.win.isVisible()) c.win.show();
+  focusWindow(activeChatWindow());
 }
 
-/** Tray click: hide the window if it's in front, otherwise bring it back. */
+/** Tray click: hide the windows if DGGr is in front, otherwise bring them back. */
 function toggleMainWindow(): void {
-  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) {
-    mainWindow.hide();
+  const live = liveChatWindows();
+  if (live.some((c) => c.win.isVisible() && c.win.isFocused())) {
+    for (const c of live) c.win.hide();
   } else {
     focusMainWindow();
   }
+}
+
+/**
+ * Starting DGGr again while it runs: windows waiting in the tray come back;
+ * if they're all open already, another window opens, as if the app were
+ * started twice. Start-at-login (`--hidden`) never opens anything.
+ */
+function onSecondInstance(argv: readonly string[]): void {
+  if (!app.isReady()) return;
+  if (argv.includes(NEW_WINDOW_ARG)) {
+    openNewWindow();
+    return;
+  }
+  if (argv.includes('--hidden')) return;
+  const live = liveChatWindows();
+  if (!live.length || live.some((c) => !c.win.isVisible())) focusMainWindow();
+  else openNewWindow();
 }
 
 function quitApp(): void {
@@ -707,7 +857,7 @@ function setPref(key: AppPrefKey, value: boolean): void {
   saveSettingsNow(); // a user preference: on disk right away, so it survives any kind of exit
   buildMenu();
   background.refresh();
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
+  broadcast(IPC.prefsChanged, appPrefs());
 }
 
 function setUploadHost(id: unknown): void {
@@ -716,7 +866,7 @@ function setUploadHost(id: unknown): void {
   settings.uploadHost = host.id;
   saveSettingsNow(); // a user preference: on disk right away, so it survives any kind of exit
   buildMenu();
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
+  broadcast(IPC.prefsChanged, appPrefs());
 }
 
 function setLitterboxExpiry(id: unknown): void {
@@ -725,21 +875,21 @@ function setLitterboxExpiry(id: unknown): void {
   settings.litterboxExpiry = expiry;
   saveSettingsNow(); // a user preference: on disk right away, so it survives any kind of exit
   buildMenu();
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
+  broadcast(IPC.prefsChanged, appPrefs());
 }
 
 function setReleaseNotified(tag: unknown): void {
   if (!isReleaseTag(tag) || tag === settings.releaseNotified) return;
   settings.releaseNotified = tag;
   saveSettingsNow(); // on disk right away: the pop-up must not come back after a restart
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
+  broadcast(IPC.prefsChanged, appPrefs());
 }
 
 function setSkin(id: unknown): void {
   if (typeof id !== 'string' || !SKIN_ID_RE.test(id) || id === settings.skin) return;
   settings.skin = id;
   saveSettingsNow(); // a user preference: on disk right away, so it survives any kind of exit
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
+  broadcast(IPC.prefsChanged, appPrefs());
 }
 
 /** The user's skins: files in <userData>/skins (see skin-store.ts). */
@@ -754,45 +904,72 @@ const uploads = new UploadWindow({
   onLinks: (urls) => deliverUploadLinks(urls),
 });
 
-function openUpload(): void {
+/** The chat window that asked for the upload gets its link. */
+let uploadTarget: ChatWindow | null = null;
+
+function openUpload(from: ChatWindow | null = activeChatWindow()): void {
+  uploadTarget = from;
   uploads.open(uploadHost(settings.uploadHost), { litterboxExpiry: settings.litterboxExpiry });
 }
 
 function deliverUploadLinks(urls: string[]): void {
   const safe = urls.filter((u) => parseUrl(u)?.protocol === 'https:').slice(0, 20);
   if (!safe.length) return;
-  focusMainWindow();
-  mainWindow?.webContents.send(IPC.uploadLinks, safe);
+  const target = uploadTarget && !uploadTarget.win.isDestroyed() ? uploadTarget : activeChatWindow();
+  if (!target) return;
+  focusWindow(target);
+  target.win.webContents.send(IPC.uploadLinks, safe);
 }
 
-function showNotification(n: DesktopNotification): void {
+function showNotification(n: DesktopNotification, from: ChatWindow): void {
   const whisper = n.kind === 'whisper';
   if (whisper ? !settings.notifyWhispers : !settings.notifyMentions) return;
   // "Only from people I've tagged" (/tag).
   if ((whisper ? settings.notifyWhispersTaggedOnly : settings.notifyMentionsTaggedOnly) && !n.tagged) return;
-  background.notify(n);
+  // Every window sees the same chat; one notification is enough.
+  if (!notificationDedupe.accept(`${n.kind}\n${n.title}\n${n.body}`)) return;
+  background.notify(n, (kind, nick) => {
+    const target = !from.win.isDestroyed() ? from : activeChatWindow();
+    if (!target) return;
+    focusWindow(target);
+    target.win.webContents.send(IPC.notificationClick, { kind, nick });
+  });
 }
 
-function attention(): void {
-  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isFocused()) return;
+function attention(cw: ChatWindow): void {
+  if (cw.win.isDestroyed() || cw.win.isFocused()) return;
   if (process.platform === 'darwin') app.dock?.bounce('informational');
-  else mainWindow.flashFrame(true);
+  else cw.win.flashFrame(true);
 }
 
+/** The tray dot and badge: the most unread whispers any window has (they all see the same ones). */
+function updateUnread(): void {
+  const n = Math.max(0, ...liveChatWindows().map((c) => c.unread));
+  if (process.platform !== 'win32') app.setBadgeCount(n);
+  background?.setUnreadWhispers(n);
+}
+
+/** Zoom is shared: every chat window uses the same size. */
 function setZoom(factor: number): void {
   const z = Math.round(Math.min(3, Math.max(0.5, factor)) * 10) / 10;
   settings.zoomFactor = z;
   saveSettings();
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.setZoomFactor(z);
+  for (const c of liveChatWindows()) c.win.webContents.setZoomFactor(z);
 }
 
+/** Menu commands act on the window in front. */
 function sendMenuCommand(command: MenuCommand): void {
-  focusMainWindow();
-  mainWindow?.webContents.send(IPC.menuCommand, command);
+  const target = activeChatWindow();
+  if (!target) {
+    focusMainWindow();
+    return;
+  }
+  focusWindow(target);
+  target.win.webContents.send(IPC.menuCommand, command);
 }
 
 function notifyAuthChanged(): void {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.authChanged);
+  broadcast(IPC.authChanged);
 }
 
 // ---------------------------------------------------------------------------
@@ -928,7 +1105,7 @@ function openLoginWindow(): void {
 }
 
 async function logout(): Promise<void> {
-  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const parent = dialogParent();
   const options: Electron.MessageBoxOptions = {
     type: 'question',
     buttons: ['Log out', 'Cancel'],
@@ -950,7 +1127,7 @@ function openCookieLogin(mode: 'manual' | 'key' = 'manual'): void {
     cookieWindow.focus();
     return;
   }
-  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const parent = dialogParent();
   const win = new BrowserWindow({
     width: 560,
     height: 720,
@@ -991,7 +1168,7 @@ function openPhoneLogin(): void {
     phoneLoginWindow.focus();
     return;
   }
-  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const parent = dialogParent();
   const win = new BrowserWindow({
     width: 440,
     height: 700,
@@ -1150,7 +1327,8 @@ async function showAccountStatus(): Promise<void> {
     message: nick ? `Logged in as ${nick}` : 'Not logged in',
     detail: nick ? '' : 'Use Account › Log In to sign in with your destiny.gg account.',
   };
-  if (mainWindow) await dialog.showMessageBox(mainWindow, options);
+  const parent = dialogParent();
+  if (parent) await dialog.showMessageBox(parent, options);
   else await dialog.showMessageBox(options);
 }
 
@@ -1176,19 +1354,32 @@ async function loadClientConfig(): Promise<ClientConfig> {
 // IPC
 // ---------------------------------------------------------------------------
 
+/** The chat window that sent this, if it's a chat window showing the chat UI (any of them). */
+function senderChatWindow(event: IpcMainEvent | IpcMainInvokeEvent): ChatWindow | null {
+  if (!isAppUrl(event.senderFrame?.url ?? '')) return null;
+  return chatWindowFor(event.sender);
+}
+
 function fromChatUi(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
-  return !!mainWindow && event.sender === mainWindow.webContents && isAppUrl(event.senderFrame?.url ?? '');
+  return senderChatWindow(event) !== null;
+}
+
+/** Tells the other chat windows that the skin files changed, so an edited skin looks the same everywhere. */
+function skinsChangedBy(event: IpcMainInvokeEvent): void {
+  for (const c of liveChatWindows()) if (c.win.webContents !== event.sender) c.win.webContents.send(IPC.skinsChanged);
 }
 
 function registerIpc(): void {
   ipcMain.on(IPC.wsConnect, (event, url: unknown) => {
-    if (fromChatUi(event) && typeof url === 'string') void socket.connect(url);
+    const cw = senderChatWindow(event);
+    if (cw && typeof url === 'string') void cw.socket.connect(url);
   });
   ipcMain.on(IPC.wsDisconnect, (event) => {
-    if (fromChatUi(event)) socket.disconnect();
+    senderChatWindow(event)?.socket.disconnect();
   });
   ipcMain.on(IPC.wsSend, (event, frame: unknown) => {
-    if (fromChatUi(event) && typeof frame === 'string' && frame.length <= 65536) socket.send(frame);
+    const cw = senderChatWindow(event);
+    if (cw && typeof frame === 'string' && frame.length <= 65536) cw.socket.send(frame);
   });
   ipcMain.handle(IPC.http, (event, request) => {
     if (!fromChatUi(event)) return { ok: false, status: 0, body: 'denied', contentType: '' };
@@ -1214,9 +1405,15 @@ function registerIpc(): void {
   ipcMain.on(IPC.openDggPage, (event, url: unknown) => {
     if (fromChatUi(event) && typeof url === 'string') handleWindowOpen(url);
   });
-  ipcMain.on(IPC.attention, (event) => fromChatUi(event) && attention());
-  ipcMain.on(IPC.focusWindow, (event) => fromChatUi(event) && focusMainWindow());
-  ipcMain.on(IPC.uploadOpen, (event) => fromChatUi(event) && openUpload());
+  ipcMain.on(IPC.attention, (event) => {
+    const cw = senderChatWindow(event);
+    if (cw) attention(cw);
+  });
+  ipcMain.on(IPC.focusWindow, (event) => focusWindow(senderChatWindow(event)));
+  ipcMain.on(IPC.uploadOpen, (event) => {
+    const cw = senderChatWindow(event);
+    if (cw) openUpload(cw);
+  });
   ipcMain.on(IPC.prefsSetUploadHost, (event, id: unknown) => fromChatUi(event) && setUploadHost(id));
   ipcMain.on(IPC.prefsSetLitterboxExpiry, (event, id: unknown) => fromChatUi(event) && setLitterboxExpiry(id));
   ipcMain.on(IPC.prefsSetSkin, (event, id: unknown) => fromChatUi(event) && setSkin(id));
@@ -1227,49 +1424,65 @@ function registerIpc(): void {
     return releaseInstaller.install(tag);
   });
   ipcMain.handle(IPC.skinsList, (event) => (fromChatUi(event) ? skinStore().list() : []));
-  ipcMain.handle(IPC.skinsSave, (event, id: unknown, json: unknown) =>
-    fromChatUi(event) ? skinStore().save(id, json) : false,
-  );
-  ipcMain.handle(IPC.skinsRemove, (event, id: unknown) => fromChatUi(event) && skinStore().remove(id));
-  ipcMain.handle(IPC.skinsExport, (event, fileName: unknown, json: unknown) =>
-    fromChatUi(event) && mainWindow ? exportSkinFile(mainWindow, fileName, json) : false,
-  );
-  ipcMain.handle(IPC.skinsImport, (event) =>
-    fromChatUi(event) && mainWindow ? importSkinFile(mainWindow) : { cancelled: true },
-  );
-  ipcMain.handle(IPC.skinsPickImage, (event, kind: unknown) =>
-    fromChatUi(event) && mainWindow ? pickSkinImage(mainWindow, kind) : { cancelled: true },
-  );
+  ipcMain.handle(IPC.skinsSave, async (event, id: unknown, json: unknown) => {
+    if (!fromChatUi(event)) return false;
+    const ok = await skinStore().save(id, json);
+    if (ok) skinsChangedBy(event);
+    return ok;
+  });
+  ipcMain.handle(IPC.skinsRemove, async (event, id: unknown) => {
+    if (!fromChatUi(event)) return false;
+    const ok = await skinStore().remove(id);
+    if (ok) skinsChangedBy(event);
+    return ok;
+  });
+  ipcMain.handle(IPC.skinsExport, (event, fileName: unknown, json: unknown) => {
+    const cw = senderChatWindow(event);
+    return cw ? exportSkinFile(cw.win, fileName, json) : false;
+  });
+  ipcMain.handle(IPC.skinsImport, (event) => {
+    const cw = senderChatWindow(event);
+    return cw ? importSkinFile(cw.win) : { cancelled: true };
+  });
+  ipcMain.handle(IPC.skinsPickImage, (event, kind: unknown) => {
+    const cw = senderChatWindow(event);
+    return cw ? pickSkinImage(cw.win, kind) : { cancelled: true };
+  });
   ipcMain.on(IPC.setUnread, (event, count: unknown) => {
-    if (!fromChatUi(event) || typeof count !== 'number' || !Number.isFinite(count)) return;
+    const cw = senderChatWindow(event);
+    if (!cw || typeof count !== 'number' || !Number.isFinite(count)) return;
     const n = Math.max(0, Math.floor(count));
-    if (n > unreadCount) attention();
-    unreadCount = n;
-    if (process.platform !== 'win32') app.setBadgeCount(n);
-    background.setUnreadWhispers(n);
+    if (n > cw.unread) attention(cw);
+    cw.unread = n;
+    updateUnread();
   });
   ipcMain.on(IPC.notify, (event, payload: Partial<DesktopNotification> | undefined) => {
-    if (!fromChatUi(event) || !payload || typeof payload !== 'object') return;
-    showNotification({
-      kind: payload.kind === 'whisper' ? 'whisper' : 'mention',
-      title: String(payload.title ?? ''),
-      body: String(payload.body ?? ''),
-      nick: typeof payload.nick === 'string' ? payload.nick : undefined,
-      tagged: payload.tagged === true,
-    });
+    const cw = senderChatWindow(event);
+    if (!cw || !payload || typeof payload !== 'object') return;
+    showNotification(
+      {
+        kind: payload.kind === 'whisper' ? 'whisper' : 'mention',
+        title: String(payload.title ?? ''),
+        body: String(payload.body ?? ''),
+        nick: typeof payload.nick === 'string' ? payload.nick : undefined,
+        tagged: payload.tagged === true,
+      },
+      cw,
+    );
   });
   ipcMain.handle(IPC.prefsGet, (event) => (fromChatUi(event) ? appPrefs() : null));
   ipcMain.on(IPC.prefsSet, (event, key: unknown, value: unknown) => {
     if (fromChatUi(event) && typeof key === 'string' && typeof value === 'boolean') setPref(key as AppPrefKey, value);
   });
   ipcMain.handle(IPC.appInfo, (event) => {
-    if (!fromChatUi(event) || !mainWindow) throw new Error('App info is only available to the chat window.');
+    const cw = senderChatWindow(event);
+    if (!cw) throw new Error('App info is only available to the chat window.');
     return {
       version: app.getVersion(),
       platform: process.platform,
       electron: process.versions.electron,
       chrome: process.versions.chrome,
-      visible: mainWindow.isVisible() && !mainWindow.isMinimized(),
+      visible: cw.win.isVisible() && !cw.win.isMinimized(),
     };
   });
 
@@ -1315,6 +1528,8 @@ function buildMenu(): void {
     {
       label: isMac ? 'Account' : 'File',
       submenu: [
+        { label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: () => void openNewWindow() },
+        { type: 'separator' },
         { label: 'Log In…', click: () => openLoginWindow() },
         { label: 'Log In with Login Key…', click: () => openCookieLogin('key') },
         { label: 'Log In with Session Cookies… (for Twitch, Google, Kick)', click: () => openCookieLogin() },
@@ -1372,7 +1587,7 @@ function buildMenu(): void {
         {
           label: 'Reload App',
           accelerator: 'CmdOrCtrl+R',
-          click: () => mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.reload(),
+          click: () => activeChatWindow()?.win.webContents.reload(),
         },
         { type: 'separator' },
         { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => setZoom(settings.zoomFactor + 0.1) },
@@ -1387,7 +1602,7 @@ function buildMenu(): void {
           click: (item) => {
             settings.alwaysOnTop = item.checked;
             saveSettings();
-            mainWindow?.setAlwaysOnTop(item.checked);
+            for (const c of liveChatWindows()) c.win.setAlwaysOnTop(item.checked);
           },
         },
         ...(isMac
@@ -1400,8 +1615,10 @@ function buildMenu(): void {
                 click: (item: Electron.MenuItem) => {
                   settings.hideMenuBar = item.checked;
                   saveSettings();
-                  mainWindow?.setAutoHideMenuBar(item.checked);
-                  mainWindow?.setMenuBarVisibility(!item.checked);
+                  for (const c of liveChatWindows()) {
+                    c.win.setAutoHideMenuBar(item.checked);
+                    c.win.setMenuBarVisibility(!item.checked);
+                  }
                 },
               },
             ]),
@@ -1410,7 +1627,7 @@ function buildMenu(): void {
         {
           label: 'Toggle Developer Tools',
           accelerator: isMac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I',
-          click: () => mainWindow?.webContents.toggleDevTools(),
+          click: () => activeChatWindow()?.win.webContents.toggleDevTools(),
         },
       ],
     },
@@ -1429,7 +1646,8 @@ function buildMenu(): void {
               message: `DGGr ${app.getVersion()}`,
               detail: `Desktop client for destiny.gg chat.\nElectron ${process.versions.electron} · Chromium ${process.versions.chrome}\n\n${FEEDBACK_NOTE}\n\nNot affiliated with destiny.gg.`,
             };
-            if (mainWindow) void dialog.showMessageBox(mainWindow, options);
+            const parent = dialogParent();
+            if (parent) void dialog.showMessageBox(parent, options);
             else void dialog.showMessageBox(options);
           },
         },
@@ -1439,11 +1657,31 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+/** "New Window" outside the app menu: the Windows taskbar jump list and the macOS Dock menu. */
+function setupNewWindowShortcuts(): void {
+  if (process.platform === 'darwin') {
+    app.dock?.setMenu(Menu.buildFromTemplate([{ label: 'New Window', click: () => void openNewWindow() }]));
+  } else if (process.platform === 'win32' && app.isPackaged) {
+    // A portable build runs from a temporary copy; the task must start the .exe the user has.
+    const program = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+    app.setUserTasks([
+      {
+        program,
+        arguments: NEW_WINDOW_ARG,
+        iconPath: process.execPath,
+        iconIndex: 0,
+        title: 'New Window',
+        description: 'Open another DGGr chat window',
+      },
+    ]);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
 
-app.on('second-instance', () => focusMainWindow());
+app.on('second-instance', (_event, argv) => onSecondInstance(argv));
 
 app.whenReady().then(() => {
   if (app.isPackaged) releaseInstaller = createDesktopInstaller();
@@ -1455,15 +1693,14 @@ app.whenReady().then(() => {
   background = new Background({
     iconPath: ICON_PATH,
     show: () => focusMainWindow(),
+    newWindow: () => void openNewWindow(),
     toggle: () => toggleMainWindow(),
     quit: () => quitApp(),
     menuState: () => appPrefs(),
     setPref: (key, value) => setPref(key, value),
-    isWindowFocused: () =>
-      !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused(),
-    onNotificationClick: (kind, nick) => {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.notificationClick, { kind, nick });
-    },
+    isWindowFocused: () => liveChatWindows().some((c) => c.win.isVisible() && c.win.isFocused()),
+    onNotificationClick: (kind, nick) =>
+      activeChatWindow()?.win.webContents.send(IPC.notificationClick, { kind, nick }),
   });
   const hasTray = background.createTray();
   // Keep the login item pointing at the current executable (e.g. after an update).
@@ -1477,7 +1714,12 @@ app.whenReady().then(() => {
   registerIpc();
   buildMenu();
   // Started by the OS at login: stay in the tray (only if there is a tray to come back from).
-  createMainWindow(hasTray && launchedHidden());
+  const startHidden = hasTray && launchedHidden();
+  createChatWindow({ state: { bounds: settings.bounds, maximized: settings.maximized }, startHidden });
+  // The other windows that were open last time come back too (rule 12).
+  for (const state of settings.extraWindows) createChatWindow({ state, startHidden });
+  lastFocused = chatWindows[0] ?? null;
+  setupNewWindowShortcuts();
   if (process.env.PORTABLE_EXECUTABLE_FILE && process.argv.includes(PORTABLE_FAILURE_ARG)) {
     void dialog.showMessageBox({
       type: 'warning',
@@ -1500,7 +1742,10 @@ app.whenReady().then(() => {
       hooks,
       installTarUpdate,
       tarAppArchiveIsFile,
-      getMainWindow: () => mainWindow,
+      getMainWindow: primaryWindow,
+      getChatWindows: () => liveChatWindows().map((c) => c.win),
+      openNewWindow: () => openNewWindow()?.win ?? null,
+      onSecondInstance,
       getLoginWindow: () => loginWindow,
       openLoginWindow,
       openCookieLogin,
@@ -1527,6 +1772,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   releaseInstaller?.stop();
   quitting = true;
+  freezeWindowSet();
   persistAll();
-  socket.disconnect();
+  for (const c of liveChatWindows()) c.socket.disconnect();
 });

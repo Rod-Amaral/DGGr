@@ -62,6 +62,9 @@ export class SkinManager {
   private readonly tintMatrix: SVGElement;
   private listeners = new Set<() => void>();
   private loaded = false;
+  private diskSyncTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The skin the user chose (AppPrefs.skin), which may be one this window hasn't read yet. */
+  private chosenId: string | null = null;
   private reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
 
   constructor(
@@ -119,6 +122,21 @@ export class SkinManager {
       this.chat.bridge.prefs.get().catch(() => null),
       this.chat.bridge.skins.list().catch(() => [] as string[]),
     ]);
+    this.userSkins = this.parseUserSkins(texts);
+    this.loaded = true;
+    this.chosenId = prefs?.skin ?? DEFAULT_SKIN_ID;
+    this.activate(this.chosenId, false);
+    this.chat.bridge.prefs.onChanged((p) => {
+      this.chosenId = p.skin;
+      if (p.skin !== this.current.id) this.activate(p.skin, false);
+    });
+    this.chat.bridge.skins.onChanged?.(() => {
+      clearTimeout(this.diskSyncTimer);
+      this.diskSyncTimer = setTimeout(() => void this.syncFromDisk(), 150);
+    });
+  }
+
+  private parseUserSkins(texts: string[]): Skin[] {
     const skins: Skin[] = [];
     const ids = new Set(BUILTIN_SKINS.map((s) => s.id));
     for (const text of texts) {
@@ -127,12 +145,22 @@ export class SkinManager {
       ids.add(parsed.skin.id);
       skins.push(parsed.skin);
     }
-    this.userSkins = skins.sort((a, b) => a.name.localeCompare(b.name));
-    this.loaded = true;
-    this.activate(prefs?.skin ?? DEFAULT_SKIN_ID, false);
-    this.chat.bridge.prefs.onChanged((p) => {
-      if (p.skin !== this.current.id) this.activate(p.skin, false);
-    });
+    return skins.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /**
+   * Another chat window saved or removed a skin file: list its skins here too,
+   * and show its edits if this window uses that skin. An edit of a built-in in
+   * progress here is left alone.
+   */
+  private async syncFromDisk(): Promise<void> {
+    const texts = await this.chat.bridge.skins.list().catch(() => null);
+    if (!texts) return;
+    this.userSkins = this.parseUserSkins(texts);
+    // The choice can arrive before the new skin's file is read here: use it now.
+    const chosen = this.chosenId ?? this.current.id;
+    if (!this.builtinEdit && (chosen !== this.current.id || !this.isBuiltin(chosen))) this.activate(chosen, false);
+    else this.emit();
   }
 
   get isLoaded(): boolean {
@@ -177,6 +205,7 @@ export class SkinManager {
     // Built-ins are shared objects: use a copy, so nothing can change them.
     this.current = this.isBuiltin(skin.id) ? cloneSkin(skin) : skin;
     if (save) {
+      this.chosenId = this.current.id;
       this.chat.bridge.prefs.setSkin(this.current.id);
       // Picking a skin applies its emotes-as-text default, if it has one; the user can still flip it after.
       if (this.current.text.emotesAsText !== null)

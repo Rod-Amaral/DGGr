@@ -26,7 +26,7 @@ DGGr is an Electron app with three parts. The **main process** owns the network 
 ## Process boundaries and security
 
 - **Renderer:** `app://chat/index.html` on the default session, with `sandbox: true`, `contextIsolation: true` and no `nodeIntegration`. Its CSP has `connect-src 'none'`, so it can't reach the network itself. Every request goes through `window.dggDesktop`.
-- **Main process:** every IPC handler checks that the sender is the chat UI (`fromChatUi`). The HTTP proxy only allows the hosts in `ALLOWED_HOSTS` and only attaches dgg cookies for `*.destiny.gg`.
+- **Main process:** every IPC handler checks that the sender is a chat window showing the chat UI (`fromChatUi` / `senderChatWindow`). The HTTP proxy only allows the hosts in `ALLOWED_HOSTS` and only attaches dgg cookies for `*.destiny.gg`.
 - **Sessions:** the destiny.gg session lives in the `persist:dgg` partition. Login windows and dgg page windows use it; the chat UI never touches cookies.
 - **Navigation:** the chat window never navigates, and links open in the system browser. Login windows may visit OAuth providers only while a login flow is active (`loginFlow`).
 - **Upload window** (`src/main/upload-window.ts`): the upload button opens the chosen file host (femboy.beauty, Imgur or Litterbox) in a sandboxed app window with **its own session** (`persist:uploads`, no destiny.gg cookies, no preload). It may navigate to any https page, and its pop-ups (e.g. a host's sign-in) stay in that session. The main process attaches the DevTools protocol to that window only to read the host's **upload response** (`Network.getResponseBody` for requests `isUploadRequest()` matches). `src/main/upload-links.ts` accepts only links in that host's format. When all uploads finish, it sends them to the chat UI (`uploadLinks`), which inserts them at the caret, and the window closes.
@@ -36,11 +36,24 @@ DGGr is an Electron app with three parts. The **main process** owns the network 
 
 `src/main/background.ts` owns the tray, native notifications and start-at-login:
 
-- **Close to tray:** the window's `close` is turned into `hide()` unless the user is quitting (`quitting`, set by `before-quit`, the tray/File "Quit" item, Windows `session-end` and `powerMonitor` `shutdown`). The renderer keeps running (`backgroundThrottling: false`), so the chat stays connected. The startup fallback is cancelled on the first show or close.
+- **Close to tray:** closing the **last** chat window is turned into `hide()` unless the user is quitting (`quitting`, set by `before-quit`, the tray/File "Quit" item, Windows `session-end` and `powerMonitor` `shutdown`). The renderer keeps running (`backgroundThrottling: false`), so the chat stays connected. The startup fallback is cancelled on the first show or close.
 - **Notifications:** the renderer decides _what_ is notification-worthy. That's a highlighted line (mention, highlighted nick, custom highlight) or a whisper, while the app is away (`document.hidden || !document.hasFocus()`). It calls `dggDesktop.notify()`. The main process applies the user's prefs, shows an Electron `Notification`, keeps a reference until it's clicked or closed, and counts unseen ones for the tray dot. A click shows the window and sends `notificationClick` back, so the renderer can open the whisper conversation.
 - **App prefs** (`closeToTray`, `startAtLogin`, `notifyMentions`, `notifyWhispers`, `uploadHost`) live in the main process's `window-settings.json`, not in chat settings, so they're never uploaded to destiny.gg.
 - **Start at login:** `app.setLoginItemSettings` on Windows/macOS (with `--hidden`; macOS uses `wasOpenedAtLogin`), and an XDG autostart `.desktop` file on Linux. Packaged builds only.
 - **Windows:** toasts need a Start-menu shortcut carrying the AppUserModelID. The installer makes one; `ensureWindowsShortcut` creates it for portable/unpacked builds.
+
+## Several chat windows (desktop)
+
+The user can open up to eight chat windows (`MAX_CHAT_WINDOWS`, `src/main/window-set.ts`), each a full copy of the renderer. `main.ts` keeps a `ChatWindow` record per window: its `BrowserWindow`, **its own `DggSocket`**, its saved state and its unread count.
+
+- **Opening:** File › New Window (Ctrl+Shift+N), the tray's "New Window", the Windows jump-list task / macOS Dock menu (`--new-window`), and a second launch. The single-instance lock stays: a second launch goes to `onSecondInstance`, which brings back windows that are in the tray, or else opens a new window. `--hidden` (start at login) opens nothing. A new window opens 32 px below and right of the active one.
+- **Independent per window:** the chat connection, tabs and whisper conversations, scrollback and scroll position, input draft, open menus, and position/size.
+- **Shared:** the destiny.gg login (cookies in `persist:dgg`), chat settings (the app session's localStorage), app prefs and the skin in use (`window-settings.json`), the user's skin files, and zoom, always-on-top and the menu-bar setting.
+- **Keeping shared state in sync:** `prefsChanged` and `authChanged` go to every window. Chat settings arrive through the browser's `storage` event (`Chat.watchSettingsFromOtherWindows`), applied without saving or uploading again. After a skin file is saved or removed, the other windows get `skinsChanged` and reread the files (`SkinManager.syncFromDisk`).
+- **IPC:** handlers find the sending window with `senderChatWindow(event)` (any chat window on `app://chat`). Socket frames, uploads, attention, dialogs and `appInfo.visible` belong to the sending window. Menu commands go to the window in front (`activeChatWindow`).
+- **Notifications:** every window sees the same mentions and whispers, so the main process shows the same notification only once in five seconds (`NotificationDeduper`). A click goes to the window that asked. The tray dot shows the highest unread-whisper count of any window.
+- **Closing and quitting:** closing one of several windows closes it for good and disconnects its socket. Closing the last one hides it to the tray, as before, or quits without a tray. Quit closes all of them.
+- **Restored on restart (rule 12):** the first window's place is `bounds`/`maximized`, the others are `extraWindows` in `window-settings.json`. Opening or closing a window saves at once; moves and resizes are saved after 500 ms and on close and quit.
 
 ## Data flow of a chat line
 

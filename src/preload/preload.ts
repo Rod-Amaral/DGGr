@@ -88,6 +88,7 @@ const bridge: DesktopBridge = {
     exportFile: (fileName: string, json: string) => ipcRenderer.invoke(IPC.skinsExport, String(fileName), String(json)),
     importFile: () => ipcRenderer.invoke(IPC.skinsImport),
     pickImage: (kind: SkinImageKind) => ipcRenderer.invoke(IPC.skinsPickImage, String(kind)),
+    onChanged: (listener: () => void) => subscribe<void>(IPC.skinsChanged, () => listener()),
   },
 };
 
