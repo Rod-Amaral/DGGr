@@ -988,8 +988,10 @@ a {
 .pinned-card .msg-chat:hover {
   background: none;
 }
-/* dgg emotes overflow upwards out of their line; leave room inside the card. */
-.pinned-card .msg-chat {
+/* dgg emotes overflow upwards out of their line; leave room inside the card.
+   The label is pulled down into that room, so the room must not shrink: the
+   id keeps this above per-platform message padding (android.css). */
+#chat-pinned-message .pinned-card .msg-chat {
   padding-top: 14px;
 }
 .pinned-label {

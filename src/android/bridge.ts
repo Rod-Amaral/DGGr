@@ -49,6 +49,10 @@ export function createAndroidBridge(): DesktopBridge {
   // Status lines in the chat (the upload has no window of its own on Android).
   const note = (text: string) => window.__dggChat?.info(text);
   let prefs = loadPrefs(localStorage);
+  // Whether DGGr is on screen, from Android itself (appState). The page's own
+  // focus (document.hasFocus) is often false in the WebView while the chat is
+  // open, so it can't decide whether to notify.
+  let appActive = true;
 
   const setPrefs = (next: AppPrefs) => {
     const backgroundChanged = next.closeToTray !== prefs.closeToTray;
@@ -63,6 +67,7 @@ export function createAndroidBridge(): DesktopBridge {
   // "Stay connected in the background" (closeToTray) it stays open.
   void DggNative.setBackgroundMode({ stayConnected: prefs.closeToTray });
   void DggNative.addListener('appState', (e) => {
+    appActive = e.active;
     const chat = window.__dggChat;
     if (!chat) return;
     if (!e.active) {
@@ -150,6 +155,8 @@ export function createAndroidBridge(): DesktopBridge {
     onMenuCommand: (listener: (command: MenuCommand) => void) => menuCommands.on(listener),
     // Only while staying connected in the background, and only for what the user turned on (off by default).
     notify: (n) => {
+      // Never while the chat is open: you're already looking at it.
+      if (appActive) return;
       if (!prefs.closeToTray) return;
       const whisper = n.kind === 'whisper';
       if (whisper ? !prefs.notifyWhispers : !prefs.notifyMentions) return;

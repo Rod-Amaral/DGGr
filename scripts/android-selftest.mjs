@@ -358,6 +358,24 @@ async function main() {
     { titles, calls, prefs: await R('return await b.prefs.get()') },
   );
 
+  // With the chat open, nothing notifies (even when the page itself thinks it lacks focus).
+  shell(`am start -n ${APP}/.MainActivity`);
+  await waitFor(() => resumed(), 10000);
+  await wait(1000);
+  await R(
+    "b.notify({ kind: 'whisper', title: 'OpenChatWhisperer whispered', body: 'hi', nick: 'OpenChatWhisperer' }); return true",
+  );
+  await wait(2500);
+  check('no notifications while the chat is open', !notificationTitles().includes('OpenChatWhisperer whispered'));
+
+  // A pinned message: its PINNED label stays clear of the message under it.
+  await inject(`PIN ${user('PinModA', { roles: ['MODERATOR'], uuid: 'pin-a', data: 'pinned on a phone' })}`);
+  await wait(400);
+  const pin = await R(
+    "const l = document.querySelector('#chat-pinned-message .pinned-label').getBoundingClientRect(); const u = document.querySelector('#chat-pinned-message .msg-chat .user').getBoundingClientRect(); return { labelBottom: Math.round(l.bottom), nameTop: Math.round(u.top) }",
+  );
+  check('the pinned label doesn’t overlap the pinned message', pin.labelBottom <= pin.nameTop, pin);
+
   // Regression: leaving and coming back quickly (screen off/on) used to crash the app
   // (ForegroundServiceDidNotStartInTimeException).
   shell(`am start -n ${APP}/.MainActivity`);

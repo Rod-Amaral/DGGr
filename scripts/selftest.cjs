@@ -266,6 +266,10 @@ module.exports = function selftest(ctx) {
     await sim(
       `PIN ${JSON.stringify({ ...user('PinMod', { roles: ['MODERATOR'] }), uuid: 'pin-test', timestamp: now, data: `Pinned text ${emote}` })}`,
     );
+    const pinBox = await R(
+      "const l = document.querySelector('#chat-pinned-message .pinned-label').getBoundingClientRect(); const u = document.querySelector('#chat-pinned-message .msg-chat .user').getBoundingClientRect(); return { labelBottom: Math.round(l.bottom), nameTop: Math.round(u.top) }",
+    );
+    check('the pinned label doesn’t overlap the pinned message', pinBox.labelBottom <= pinBox.nameTop, pinBox);
     check(
       'PIN shows a pinned message',
       await R(

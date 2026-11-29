@@ -953,6 +953,10 @@ public class DggNativePlugin extends Plugin {
         if (pickerOpen) return;
         if (stayConnected) {
             ChatConnectionService.start(getContext());
+            // The page must know it's in the background: that's when it may notify.
+            JSObject away = new JSObject();
+            away.put("active", false);
+            notifyListeners("appState", away);
             return;
         }
         // Default: no background connection. Close it now; the web side reconnects on return.

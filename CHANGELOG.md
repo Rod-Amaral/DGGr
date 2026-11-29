@@ -4,6 +4,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- **Android:** the pinned message's name no longer overlaps the "PINNED" label.
+- **Android:** no mention or whisper notifications while the chat is open. The app now asks Android whether it's on screen, instead of the page's focus, which the WebView often reports as lost while you're looking at it.
+
 ## [3.1.0] - 2026-11-29
 
 ### Added
