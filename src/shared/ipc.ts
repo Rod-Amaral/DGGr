@@ -43,6 +43,7 @@ export const IPC = {
   phoneLoginOpen: 'dgg:phone-login-open',
   phoneLoginCode: 'dgg:phone-login-code',
   prefsSetSkin: 'dgg:prefs-set-skin',
+  prefsSetReleaseNotified: 'dgg:prefs-set-release-notified',
   skinsList: 'dgg:skins-list',
   skinsSave: 'dgg:skins-save',
   skinsRemove: 'dgg:skins-remove',
@@ -130,6 +131,8 @@ export interface AppPrefs {
   skin: string;
   /** Show emotes in chat as their name (text) instead of the image. */
   emotesAsText: boolean;
+  /** Tag of the release the "new version" pop-up was last shown for ('' = none). */
+  releaseNotified: string;
 }
 
 export type AppPrefKey =
@@ -188,6 +191,8 @@ export interface DesktopBridge {
     setUploadHost(id: UploadHostId): void;
     setLitterboxExpiry(id: LitterboxExpiry): void;
     setSkin(id: string): void;
+    /** Remember that the "new version" pop-up was shown for this release tag. */
+    setReleaseNotified(tag: string): void;
     onChanged(listener: (prefs: AppPrefs) => void): () => void;
   };
   upload: {

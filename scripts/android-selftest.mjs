@@ -421,6 +421,31 @@ async function main() {
     bars,
   );
 
+  // New-version notices: GitHub through the native HTTP allowlist, the pop-up, back closes it.
+  const live = await R(
+    "const res = await b.http({ url: 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest', headers: { Accept: 'application/vnd.github+json' } }); let tag = null; try { tag = JSON.parse(res.body).tag_name; } catch {} return { ok: res.ok, status: res.status, tag }",
+  );
+  check(
+    'updates: GitHub’s latest release is reachable through the native plugin',
+    live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag),
+    live,
+  );
+  await R(
+    "await c.updates.handle({ tag: 'v99.0.0', version: '99.0.0', url: 'https://github.com/Rod-Amaral/DGGr/releases/tag/v99.0.0', summary: ['Test feature', 'Bug fixes'] }); return true",
+  );
+  await wait(400);
+  const popup = await R(
+    "const d = document.querySelector('.update-dialog'); return d ? { title: d.querySelector('h3').textContent, items: d.querySelectorAll('li').length } : null",
+  );
+  check('updates: a newer release shows the pop-up', popup?.title === 'DGGr 99.0.0 is out' && popup.items === 2, popup);
+  await pageShot('update-popup');
+  await pressBack(() => R("return !document.querySelector('.update-dialog')"));
+  check(
+    'updates: back closes the pop-up and keeps the app open',
+    await R("return !document.querySelector('.update-dialog')"),
+  );
+  check('updates: the pop-up is remembered', (await R('return (await b.prefs.get()).releaseNotified')) === 'v99.0.0');
+
   // Skins: built-ins, Matrix, and a user's own skin stored by the native side.
   pid = await connectPage();
   await waitFor(() => R('return c.skins.isLoaded'), 10000);
@@ -464,7 +489,8 @@ async function main() {
       prefs.litterboxExpiry === '24h' &&
       prefs.closeToTray === true &&
       prefs.notifyMentionsTaggedOnly === true &&
-      prefs.emotesAsText === true,
+      prefs.emotesAsText === true &&
+      prefs.releaseNotified === 'v99.0.0',
     prefs,
   );
   check(

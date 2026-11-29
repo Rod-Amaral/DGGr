@@ -6,6 +6,9 @@ dist/
 dist-app/
 dist-android/
 
+# task folders: one git worktree + scratch files per task (AGENTS.md › Tasks and worktrees)
+.tasks/
+
 # logs and local files
 *.log
 .DS_Store

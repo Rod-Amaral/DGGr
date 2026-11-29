@@ -68,6 +68,10 @@ interface EmoteProvider {
 - `setDisabled(prefixes)` hides emotes, which then render as plain text.
 - Tier/Patreon permissions come from `minimumSubTier`/`patreonOnly`, enforced by `canUse`/`usableBy`, for both rendering and autocomplete.
 
+### New-version notices
+
+`ui/update-check.ts` asks GitHub's latest release (`api.github.com`, allowlisted, no cookies) shortly after start and every 6 hours. `core/releases.ts` holds the pure parts: comparing versions, reading the release's `### Summary`, and deciding what to show (`updateDecision`). The pop-up shows once per release; `AppPrefs.releaseNotified` remembers which. The banner stays at the top of Settings while the app is older. The release link is built from the tag, never taken from the response.
+
 ### Skins
 
 `core/skins/` holds the skin format, its validation (`parseSkin`) and the CSS it generates (`skinCss`), all pure and unit-tested. `ui/skins.ts` applies the skin in use: its stylesheet, the background layer and the skin emote provider. `ui/menus/skin-menu.ts` is the editor. Skins are data, never CSS, so imported files can't inject anything. See [SKINS.md](SKINS.md).

@@ -83,7 +83,9 @@ public class DggNativePlugin extends Plugin {
     /** Same list as ALLOWED_HOSTS in src/main/http-proxy.ts. */
     private static final Set<String> ALLOWED_HOSTS = new HashSet<>(Arrays.asList(
             "www.destiny.gg", "destiny.gg", "cdn.destiny.gg", "r2cdn.destiny.gg",
-            "api-v2.rustlesearch.dev", "youtube.com", "www.youtube.com", "api.fxtwitter.com"));
+            "api-v2.rustlesearch.dev", "youtube.com", "www.youtube.com", "api.fxtwitter.com",
+            // New-release check (src/renderer/core/releases.ts).
+            "api.github.com"));
     private static final Set<String> FORBIDDEN_HEADERS = new HashSet<>(Arrays.asList(
             "cookie", "host", "content-length", "origin", "referer", "connection", "user-agent"));
     private static final Pattern LOGIN_KEY = Pattern.compile("^[A-Za-z0-9]{10,64}$");

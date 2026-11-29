@@ -11,6 +11,8 @@ const ALLOWED_HOSTS = new Set([
   'youtube.com',
   'www.youtube.com',
   'api.fxtwitter.com',
+  // New-release check: GitHub's public "latest release" of the DGGr repository (core/releases.ts).
+  'api.github.com',
 ]);
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;

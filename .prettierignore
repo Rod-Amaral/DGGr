@@ -1,4 +1,5 @@
 node_modules/
+.tasks/
 dist/
 dist-app/
 package-lock.json

@@ -69,6 +69,7 @@ const bridge: DesktopBridge = {
     setUploadHost: (id: UploadHostId) => ipcRenderer.send(IPC.prefsSetUploadHost, String(id)),
     setLitterboxExpiry: (id: LitterboxExpiry) => ipcRenderer.send(IPC.prefsSetLitterboxExpiry, String(id)),
     setSkin: (id: string) => ipcRenderer.send(IPC.prefsSetSkin, String(id)),
+    setReleaseNotified: (tag: string) => ipcRenderer.send(IPC.prefsSetReleaseNotified, String(tag)),
     onChanged: (listener: (prefs: AppPrefs) => void) => subscribe<AppPrefs>(IPC.prefsChanged, listener),
   },
   upload: {

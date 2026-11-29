@@ -49,6 +49,7 @@ import { isPlausibleLoginKey, LOGIN_KEY_COOKIE, LOGIN_KEY_PAGE, verifyLoginKey }
 import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
 import { exportSkinFile, importSkinFile, pickSkinImage, SkinStore } from './skin-store';
 import { SKIN_ID_RE } from '../shared/skin-files';
+import { isReleaseTag } from '../renderer/core/releases';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -119,6 +120,8 @@ interface WindowSettings {
   skin: string;
   /** Emotes in chat as text (AppPrefs.emotesAsText). */
   emotesAsText: boolean;
+  /** Release tag the "new version" pop-up was last shown for (AppPrefs.releaseNotified). */
+  releaseNotified: string;
 }
 
 const DEFAULT_SETTINGS: WindowSettings = {
@@ -138,6 +141,7 @@ const DEFAULT_SETTINGS: WindowSettings = {
   litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
   skin: 'default',
   emotesAsText: false,
+  releaseNotified: '',
 };
 
 let settings: WindowSettings = { ...DEFAULT_SETTINGS };
@@ -153,6 +157,7 @@ function loadSettings(): void {
     settings.litterboxExpiry = litterboxExpiry(settings.litterboxExpiry);
     if (typeof settings.skin !== 'string' || !SKIN_ID_RE.test(settings.skin)) settings.skin = DEFAULT_SETTINGS.skin;
     if (typeof settings.emotesAsText !== 'boolean') settings.emotesAsText = DEFAULT_SETTINGS.emotesAsText;
+    if (!isReleaseTag(settings.releaseNotified)) settings.releaseNotified = DEFAULT_SETTINGS.releaseNotified;
   } catch {
     settings = { ...DEFAULT_SETTINGS };
   }
@@ -657,6 +662,7 @@ function appPrefs(): AppPrefs {
     litterboxExpiry: settings.litterboxExpiry,
     skin: settings.skin,
     emotesAsText: settings.emotesAsText,
+    releaseNotified: settings.releaseNotified,
   };
 }
 
@@ -703,6 +709,13 @@ function setLitterboxExpiry(id: unknown): void {
   settings.litterboxExpiry = expiry;
   saveSettingsNow(); // a user preference: on disk right away, so it survives any kind of exit
   buildMenu();
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
+}
+
+function setReleaseNotified(tag: unknown): void {
+  if (!isReleaseTag(tag) || tag === settings.releaseNotified) return;
+  settings.releaseNotified = tag;
+  saveSettingsNow(); // on disk right away: the pop-up must not come back after a restart
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
 }
 
@@ -1191,6 +1204,7 @@ function registerIpc(): void {
   ipcMain.on(IPC.prefsSetUploadHost, (event, id: unknown) => fromChatUi(event) && setUploadHost(id));
   ipcMain.on(IPC.prefsSetLitterboxExpiry, (event, id: unknown) => fromChatUi(event) && setLitterboxExpiry(id));
   ipcMain.on(IPC.prefsSetSkin, (event, id: unknown) => fromChatUi(event) && setSkin(id));
+  ipcMain.on(IPC.prefsSetReleaseNotified, (event, tag: unknown) => fromChatUi(event) && setReleaseNotified(tag));
   ipcMain.handle(IPC.skinsList, (event) => (fromChatUi(event) ? skinStore().list() : []));
   ipcMain.handle(IPC.skinsSave, (event, id: unknown, json: unknown) =>
     fromChatUi(event) ? skinStore().save(id, json) : false,

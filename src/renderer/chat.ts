@@ -16,6 +16,7 @@ import {
 import { DggEmoteProvider } from './core/emotes/dgg-provider';
 import { EmoteRegistry } from './core/emotes/registry';
 import { SkinEmoteProvider, SkinManager } from './ui/skins';
+import { UpdateChecker } from './ui/update-check';
 import { FlairRegistry, parseFlairs } from './core/flairs';
 import { parsePollFlags, parseQuestionAndTime } from './core/poll-parse';
 import { isObject, type MsgData, type UserData } from './core/protocol';
@@ -118,6 +119,7 @@ export class Chat implements RenderContext {
   // UI
   readonly layout: LayoutView;
   readonly skins: SkinManager;
+  readonly updates: UpdateChecker;
   readonly mainWindow: ChatWindow;
   readonly input: ChatInput;
   readonly autocomplete: Autocomplete;
@@ -145,6 +147,7 @@ export class Chat implements RenderContext {
 
     this.layout = new LayoutView(root);
     this.skins = new SkinManager(this, skinEmotes);
+    this.updates = new UpdateChecker(this);
     this.focus = new UserFocus(this);
     this.mainWindow = new ChatWindow(MAIN, 'destiny.gg', this.num('maxlines'), undefined, 'main');
     this.addWindow(MAIN, this.mainWindow);
@@ -214,6 +217,7 @@ export class Chat implements RenderContext {
   async start(): Promise<void> {
     this.status('Welcome to chat!');
     void this.skins.load();
+    this.updates.start();
     this.source.beforeConnect = async () => {
       const previousKey = this.config.cacheKey;
       try {

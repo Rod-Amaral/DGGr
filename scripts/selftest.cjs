@@ -1413,6 +1413,97 @@ module.exports = function selftest(ctx) {
       await R("document.querySelector('[data-tool=settings]').click(); return true");
     }
 
+    // --- new-version notices ---------------------------------------------------
+    {
+      // Live: GitHub's latest release, through the proxy (api.github.com is allowlisted).
+      const live =
+        await R(`const res = await window.dggDesktop.http({ url: 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest', headers: { Accept: 'application/vnd.github+json' } });
+        let tag = null; try { tag = JSON.parse(res.body).tag_name; } catch {}
+        return { ok: res.ok, status: res.status, tag }`);
+      check(
+        'updates: GitHub’s latest release is reachable through the proxy',
+        live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag),
+        live,
+      );
+
+      // A made-up newer release: pop-up once, remembered on disk, link to GitHub, banner in Settings.
+      await R(
+        `await c.updates.handle({ tag: 'v99.0.0', version: '99.0.0', url: 'https://github.com/Rod-Amaral/DGGr/releases/tag/v99.0.0', summary: ['Test feature', 'Bug fixes'] }); return true`,
+      );
+      await wait(200);
+      const dialog = await R(`const d = document.querySelector('.update-dialog'); if (!d) return null;
+        return { title: d.querySelector('h3').textContent, items: [...d.querySelectorAll('li')].map((l) => l.textContent), modal: d.getAttribute('aria-modal'), buttons: [...d.querySelectorAll('button')].map((b) => b.textContent) }`);
+      check(
+        'updates: a newer release shows a pop-up with its summary and a link button',
+        dialog?.title === 'DGGr 99.0.0 is out' &&
+          dialog.items.join('|') === 'Test feature|Bug fixes' &&
+          dialog.modal === 'true' &&
+          dialog.buttons.includes('See what’s new'),
+        dialog,
+      );
+      await shot(wc, '11-update-popup');
+      check(
+        'updates: the pop-up is remembered on disk at once',
+        await waitFor(() => settings().releaseNotified === 'v99.0.0', 3000),
+        settings().releaseNotified,
+      );
+      const before = opened.length;
+      await R("document.querySelector('.update-dialog [data-action=see-release]').click(); return true");
+      await wait(200);
+      check(
+        'updates: “See what’s new” opens the release on GitHub and closes the pop-up',
+        opened.slice(before).includes('https://github.com/Rod-Amaral/DGGr/releases/tag/v99.0.0') &&
+          !(await R("return !!document.querySelector('.update-dialog')")),
+        opened.slice(before),
+      );
+      await R(
+        `await c.updates.handle({ tag: 'v99.0.0', version: '99.0.0', url: 'https://github.com/Rod-Amaral/DGGr/releases/tag/v99.0.0', summary: ['Test feature'] }); return true`,
+      );
+      await wait(200);
+      check(
+        'updates: the pop-up only shows once per release',
+        !(await R("return !!document.querySelector('.update-dialog')")),
+      );
+
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+      await wait(300);
+      const banner = await R(`const b = document.querySelector('[data-menu=settings] .update-banner');
+        return { shown: !!b && !b.hidden, first: b === document.querySelector('[data-menu=settings] .chat-menu-inner').firstElementChild, text: b?.querySelector('.update-banner-title')?.textContent }`);
+      check(
+        'updates: Settings shows the new version at the top, with the link',
+        banner.shown && banner.first && /^DGGr 99\.0\.0 is available/.test(banner.text ?? ''),
+        banner,
+      );
+      const beforeBanner = opened.length;
+      await R(
+        "document.querySelector('[data-menu=settings] .update-banner [data-action=see-release]').click(); return true",
+      );
+      await wait(200);
+      check(
+        'updates: the Settings button opens the release too',
+        opened.slice(beforeBanner).includes('https://github.com/Rod-Amaral/DGGr/releases/tag/v99.0.0'),
+      );
+      await shot(wc, '12-update-banner');
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+
+      // An even newer one shows again; hostile text stays text; Later and Escape close it.
+      await R(
+        `await c.updates.handle({ tag: 'v99.1.0', version: '99.1.0', url: 'https://github.com/Rod-Amaral/DGGr/releases/tag/v99.1.0', summary: ['<img src=x onerror="window.__pwned=1">'] }); return true`,
+      );
+      await wait(300);
+      const hostile = await R(`const d = document.querySelector('.update-dialog');
+        return { shown: !!d, img: !!d?.querySelector('img'), text: d?.querySelector('li')?.textContent, pwned: !!window.__pwned }`);
+      check(
+        'updates: a newer release shows again, and its text is never HTML',
+        hostile.shown && !hostile.img && !hostile.pwned && hostile.text?.startsWith('<img'),
+        hostile,
+      );
+      await R("document.querySelector('.update-dialog [data-action=later]').click(); return true");
+      check('updates: “Later” closes the pop-up', !(await R("return !!document.querySelector('.update-dialog')")));
+      // Back to the real state: no newer release than this build.
+      await R(`await c.updates.handle(null); return true`);
+    }
+
     // --- security --------------------------------------------------------------
     const blocked = await R("return (await window.dggDesktop.http({ url: 'https://example.com/' })).body");
     check('HTTP proxy refuses non-allowlisted hosts', blocked === 'blocked', blocked);
@@ -1498,7 +1589,9 @@ function restartPhase(ctx, phase) {
         "const s = await c.skins.create(); c.skins.update((x) => { x.colors.accent = '#123456'; x.names.self = { color: '#abcdef', color2: null, effect: 'glow' }; }); return s.id",
       );
       await waitFor(() => settings().skin === mySkin, 5000);
-      await R("window.dggDesktop.prefs.set('emotesAsText', true); return true");
+      await R(
+        "window.dggDesktop.prefs.set('emotesAsText', true); window.dggDesktop.prefs.setReleaseNotified('v99.0.0'); return true",
+      );
       await waitFor(() => settings().emotesAsText === true, 3000);
       const skinOnDisk = JSON.parse(
         fs.readFileSync(path.join(app.getPath('userData'), 'window-settings.json'), 'utf8'),
@@ -1551,6 +1644,11 @@ function restartPhase(ctx, phase) {
     await waitFor(() => R('return c.skins.isLoaded'), 5000);
     const skinAfter = await R(
       "const s = c.skins.active; return { id: s.id, accent: s.colors.accent, self: s.names.self && s.names.self.effect, css: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() }",
+    );
+    check(
+      'the release the pop-up was shown for survived the restart',
+      prefs.releaseNotified === 'v99.0.0',
+      prefs.releaseNotified,
     );
     check(
       '"Show emotes as text" survived the restart',

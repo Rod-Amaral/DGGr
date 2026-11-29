@@ -6,7 +6,29 @@ Versions follow [SemVer](https://semver.org): **major** for breaking changes to 
 
 1. `main` is clean and `npm run check` passes.
 2. `npm run selftest` passes, with all checks reported as `PASS`.
-3. Update `CHANGELOG.md`: move items from _Unreleased_ into a new `## [x.y.z] - YYYY-MM-DD` section.
+3. Update `CHANGELOG.md`: move items from _Unreleased_ into a new `## [x.y.z] - YYYY-MM-DD` section, and start that section with a `### Summary`:
+
+   ```md
+   ## [3.2.0] - 2026-12-01
+
+   ### Summary
+
+   - New-version notices: DGGr tells you when a new release is out
+   - Bug fixes
+
+   ### Added
+
+   …
+   ```
+
+   The app shows these lines in its "new version" pop-up and at the top of Settings (`src/renderer/core/releases.ts`), so write them for people using the app:
+   - 1–5 lines, each under 160 characters, plain words (links and formatting are dropped).
+   - Name each new feature briefly.
+   - Bug fixes are one line, "Bug fixes", unless a fix is big enough that people would want to hear about it (for example a crash on start, or lost settings). Then it gets its own line.
+   - A release with only fixes has just "Bug fixes".
+
+   The release notes are this CHANGELOG section (`.github/workflows/release.yml`), so the summary is in them too.
+
 4. Bump the version: `npm version x.y.z --no-git-tag-version`. This updates `package.json` and the lock file.
 5. Commit `chore(release): vX.Y.Z` and tag `vX.Y.Z`.
 6. Build the packages:

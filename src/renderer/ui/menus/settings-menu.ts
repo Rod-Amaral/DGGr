@@ -2,7 +2,7 @@ import type { Chat } from '../../chat';
 import type { AppPrefKey, AppPrefs } from '../../../shared/ipc';
 import type { SettingValue } from '../../core/settings';
 import { LITTERBOX_EXPIRIES, UPLOAD_HOSTS } from '../../../shared/uploads';
-import { h } from '../dom';
+import { append, h } from '../dom';
 import { Menu } from './base';
 
 type Field =
@@ -93,8 +93,14 @@ export class SettingsMenu extends Menu {
   private expiryRow!: HTMLElement;
   private skinSelect!: HTMLSelectElement;
 
+  private updateBanner: HTMLElement;
+
   constructor(chat: Chat, button: HTMLElement) {
     super(chat, 'settings', 'Settings', { button, className: 'settings-menu' });
+    // A newer DGGr release, at the top while the app is older (ui/update-check.ts).
+    this.updateBanner = h('section', { class: 'update-banner', hidden: true, role: 'status' });
+    this.body.append(this.updateBanner);
+    chat.updates.onChange(() => this.renderUpdate());
     for (const section of SECTIONS) {
       const box = h('section', { class: 'settings-section' }, h('h4', null, section.title));
       for (const field of section.fields) {
@@ -108,6 +114,40 @@ export class SettingsMenu extends Menu {
     this.account = h('div', { class: 'settings-account' });
     this.body.append(h('section', { class: 'settings-section' }, h('h4', null, 'Account & app'), this.account));
     chat.bridge.prefs.onChanged((prefs) => this.applyPrefs(prefs));
+  }
+
+  private renderUpdate(): void {
+    const release = this.chat.updates.latest;
+    this.updateBanner.hidden = !release;
+    if (!release) {
+      this.updateBanner.replaceChildren();
+      return;
+    }
+    const see = h(
+      'button',
+      { class: 'btn btn-primary small', type: 'button', dataset: { action: 'see-release' } },
+      'See what’s new',
+    );
+    see.addEventListener('click', () => this.chat.updates.open(release));
+    const summary = release.summary.length
+      ? h(
+          'ul',
+          { class: 'update-summary' },
+          release.summary.map((s) => h('li', null, s)),
+        )
+      : null;
+    this.updateBanner.replaceChildren();
+    append(
+      this.updateBanner,
+      h(
+        'p',
+        { class: 'update-banner-title' },
+        `DGGr ${release.version} is available`,
+        this.chat.updates.currentVersion ? ` (you have ${this.chat.updates.currentVersion})` : '',
+      ),
+      summary,
+      see,
+    );
   }
 
   /** An app preference (not synced to destiny.gg), shown with the chat settings it belongs to. */
@@ -339,6 +379,7 @@ export class SettingsMenu extends Menu {
 
   protected override onShow(): void {
     void this.chat.bridge.prefs.get().then((prefs) => this.applyPrefs(prefs));
+    this.renderUpdate();
     this.fillSkins();
     this.refresh();
   }

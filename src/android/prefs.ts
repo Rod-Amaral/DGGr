@@ -4,6 +4,7 @@
 // login doesn't exist on Android, so it's always off.
 
 import type { AppPrefs } from '../shared/ipc';
+import { isReleaseTag } from '../renderer/core/releases';
 import { SKIN_ID_RE } from '../shared/skin-files';
 import { DEFAULT_LITTERBOX_EXPIRY, litterboxExpiry, uploadHost } from '../shared/uploads';
 
@@ -22,6 +23,7 @@ export const DEFAULT_ANDROID_PREFS: AppPrefs = {
   litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
   skin: 'default',
   emotesAsText: false,
+  releaseNotified: '',
 };
 
 interface StorageLike {
@@ -45,6 +47,7 @@ export function loadPrefs(storage: StorageLike): AppPrefs {
       litterboxExpiry: litterboxExpiry(saved.litterboxExpiry),
       skin: typeof saved.skin === 'string' && SKIN_ID_RE.test(saved.skin) ? saved.skin : DEFAULT_ANDROID_PREFS.skin,
       emotesAsText: bool(saved.emotesAsText, false),
+      releaseNotified: isReleaseTag(saved.releaseNotified) ? saved.releaseNotified : '',
     };
   } catch {
     return { ...DEFAULT_ANDROID_PREFS };

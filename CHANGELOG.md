@@ -4,6 +4,13 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- **New-version notices:** DGGr checks GitHub for a newer release shortly after start and every 6 hours.
+  - When it finds one, a pop-up says what's new, with a button to the release page. It shows once per release.
+  - Until you update, the top of Settings shows the same notice and link.
+  - Works on desktop and Android; it asks GitHub's public API, without your destiny.gg login.
+
 ## [3.1.2] - 2026-11-29
 
 ### Added

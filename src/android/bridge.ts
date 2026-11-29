@@ -19,6 +19,7 @@ import { DEFAULT_CONFIG, parseClientConfig } from '../main/client-config';
 import { extractUploadLinks } from '../main/upload-links';
 import { litterboxExpiry, uploadHost, type LitterboxExpiry, type UploadHostId } from '../shared/uploads';
 import { DggNative } from './native';
+import { isReleaseTag } from '../renderer/core/releases';
 import { MAX_IMAGE_BYTES, SKIN_ID_RE, skinFileName, sniffImageMime, type SkinImageKind } from '../shared/skin-files';
 import { showLoginDialog } from './login-dialog';
 import { loadPrefs, savePrefs } from './prefs';
@@ -187,6 +188,9 @@ export function createAndroidBridge(): DesktopBridge {
       },
       setUploadHost: (id: UploadHostId) => setPrefs({ ...prefs, uploadHost: uploadHost(id).id }),
       setLitterboxExpiry: (id: LitterboxExpiry) => setPrefs({ ...prefs, litterboxExpiry: litterboxExpiry(id) }),
+      setReleaseNotified: (tag: string) => {
+        if (isReleaseTag(tag) && tag !== prefs.releaseNotified) setPrefs({ ...prefs, releaseNotified: tag });
+      },
       setSkin: (id: string) => {
         if (typeof id === 'string' && SKIN_ID_RE.test(id) && id !== prefs.skin) setPrefs({ ...prefs, skin: id });
       },

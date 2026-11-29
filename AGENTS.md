@@ -72,9 +72,44 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
 - Comments explain _why_, especially where the code mirrors a quirk of the official client.
 - Keep the dependency list small. Pin exact versions. Explain any new dependency in the commit message.
 
+## Releases
+
+Follow [docs/RELEASING.md](docs/RELEASING.md). Every release's CHANGELOG section starts with a `### Summary`: 1–5 short, plain lines for people using the app.
+
+- New features: one line each.
+- Fixes: a single "Bug fixes" line, unless a fix is major enough to name.
+
+The app shows the summary in its "new version" pop-up and in Settings, so write it for users, not developers.
+
+## Tasks and worktrees
+
+Each new feature request is worked on in its own task folder, with its own git worktree, never in the main checkout.
+
+- **Where:** `.tasks/` at the repository root. It's in `.gitignore` (and `.prettierignore`), so nothing in it is ever committed.
+- **One folder per task:** `.tasks/<YYYY-MM-DD>_<HHMM>_<feature-slug>/`, using local time and a short kebab-case name. For example `.tasks/2026-11-29_1530_update-notices/`.
+- **Inside:**
+  - `repo/`: the git worktree, on the task's branch:
+
+    ```sh
+    git worktree add .tasks/2026-11-29_1530_update-notices/repo -b feat/update-notices main
+    ```
+
+  - Anything else the task needs: `notes.md` (the request, decisions, what's left), `tmp/`, `screenshots/`, self-test output, downloaded files. Temporary files go here, not in the repository.
+- **Working in it:** run everything from `repo/`. That includes `npm ci`, `node node_modules/electron/install.js` the first time, `npm run check` and the self-tests. Each worktree has its own `node_modules/`.
+- **Several tasks at once:** each has its own folder and branch, so they don't touch each other. Don't edit one task's worktree from another.
+- **Finishing:** when the work is merged (or dropped), remove the worktree and then the task folder:
+
+  ```sh
+  git worktree remove .tasks/<task>/repo
+  ```
+
+  Delete the branch if it's merged. Keep a task folder only while its work is open.
+
+- **Small fixes and docs** may follow the same layout. Releases (version bump, tag) are done from the main checkout on `main`.
+
 ## Git
 
-- Branch from `main`: `feat/…`, `fix/…`, `docs/…`, `chore/…`.
+- Branch from `main`: `feat/…`, `fix/…`, `docs/…`, `chore/…`. Feature branches live in their task's worktree (see above).
 - [Conventional Commits](https://www.conventionalcommits.org): `feat(emotes): add local emote provider`.
 - Commit only when asked. Never push, tag or publish releases unless asked.
 - Don't commit build output (`dist/`, `dist-app/`) or anything with secrets.

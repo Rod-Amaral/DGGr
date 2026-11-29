@@ -15,6 +15,10 @@ export function installBackHandler(): void {
     const chat = window.__dggChat;
     if (closeLoginDialog()) return true;
     if (!chat) return false;
+    if (chat.updates.dialogOpen) {
+      chat.updates.closeDialog();
+      return true;
+    }
     if (!chat.layout.loginScreen.hidden) {
       chat.layout.hideLogin();
       return true;
