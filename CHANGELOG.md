@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.1.1] - 2026-11-29
+
 ### Fixed
 
 - **Android:** the pinned message's name no longer overlaps the "PINNED" label.
