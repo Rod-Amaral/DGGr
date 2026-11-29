@@ -289,11 +289,24 @@ async function main() {
       return intercepted;
     };
     try {
+      video.scrollIntoView({ block: 'nearest', behavior: 'instant' });
       video.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
       const mouseoverIgnored = tip.hidden;
       const firstIntercepted = tap(video);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      const firstPreviewed = !tip.hidden && tip.querySelector('strong')?.textContent === 'Test preview' && !opened.length;
+      // Act on the loaded preview before another frame of live chat can scroll this link away.
+      const firstPreviewed = await new Promise((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (tip.hidden || tip.querySelector('strong')?.textContent !== 'Test preview') return;
+          clearTimeout(timeout);
+          observer.disconnect();
+          resolve(!opened.length);
+        });
+        const timeout = setTimeout(() => {
+          observer.disconnect();
+          resolve(false);
+        }, 2000);
+        observer.observe(tip, { childList: true });
+      });
       const secondIntercepted = tap(video);
       const secondOpened = opened.length === 1 && opened[0] === video.href && tip.hidden;
       const previewDisabledOpensDirectly = !tap(image) && opened.length === 1 && tip.hidden;
@@ -349,11 +362,34 @@ async function main() {
   );
 
   // Default: no background connection.
-  await R("b.prefs.set('closeToTray', false); return true");
+  await R(`
+    b.prefs.set('closeToTray', false);
+    const beforeConnect = c.source.beforeConnect;
+    let resume;
+    const gate = new Promise((resolve) => { resume = resolve; });
+    window.__finishResumeConnect = () => {
+      c.source.beforeConnect = beforeConnect;
+      resume();
+    };
+    c.source.beforeConnect = async (isCurrent) => {
+      window.__resumeConnectStarted = true;
+      await gate;
+      return beforeConnect?.(isCurrent);
+    };
+    return true;
+  `);
   shell('input keyevent 3');
   await wait(2500);
   check('default: no background service after leaving the app', !serviceRunning());
+  const rendererDisconnected = "return !c.source.isConnected() && c.layout.root.classList.contains('disconnected')";
+  check('default: native pause clears the renderer connection state', await R(rendererDisconnected));
   shell(`am start -n ${APP}/.MainActivity`);
+  const resumeStarted = await waitFor(() => R('return window.__resumeConnectStarted === true'), 10000);
+  check(
+    'default: stays disconnected while a new connection is being prepared',
+    resumeStarted && (await R(rendererDisconnected)),
+  );
+  await R('window.__finishResumeConnect(); return true');
   check('default: reconnects when you come back', await waitFor(() => R('return c.source.isConnected()'), 30000));
 
   // Stay connected: background service while away.
@@ -511,9 +547,23 @@ async function main() {
   await R("c.menus.get('skins').hide(); return true");
   await wait(1500);
   await pageShot('skins-matrix-chat');
-  const mySkin = await R(
-    "c.skins.update((s) => { s.colors.accent = '#123456'; }); await new Promise((r) => setTimeout(r, 500)); return c.skins.active.id",
+  check(
+    'skins: a failed write does not select or list a copy of Matrix',
+    await R(`
+      const originalSave = b.skins.save;
+      b.skins.save = async () => false;
+      const count = c.skins.all.length;
+      try {
+        const result = await c.skins.update((s) => { s.colors.accent = '#234567'; });
+        return !result.ok && c.skins.all.length === count && c.skins.active.id === 'matrix' &&
+          (await b.prefs.get()).skin === 'matrix' &&
+          getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() === '#00ff41';
+      } finally {
+        b.skins.save = originalSave;
+      }
+    `),
   );
+  const mySkin = await R("await c.skins.update((s) => { s.colors.accent = '#123456'; }); return c.skins.active.id");
   const stored = await R(
     `return (await b.skins.list()).map((t) => JSON.parse(t)).some((s) => s.id === ${JSON.stringify(mySkin)} && s.colors.accent === '#123456')`,
   );
@@ -523,9 +573,25 @@ async function main() {
   await R(
     "b.prefs.setUploadHost('litterbox'); b.prefs.setLitterboxExpiry('24h'); b.prefs.set('emotesAsText', true); return true",
   );
+  check(
+    'pressing Enter saves a custom highlight immediately in web and native storage',
+    await R(`
+      const field = document.querySelector('[data-menu=settings] textarea[name=customhighlight]');
+      field.value = 'android highlight before restart';
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      const saved = (text) => new Map(JSON.parse(text || '[]')).get('customhighlight')?.[0] === field.value;
+      if (!saved(localStorage.getItem('chat.settings'))) return false;
+      const native = await window.Capacitor.Plugins.DggNative.storageGetAll();
+      return saved(native.items['chat.settings']);
+    `),
+  );
   shell(`am force-stop ${APP}`);
   pid = await launch();
   const prefs = await R('return await b.prefs.get()');
+  check(
+    'custom highlight survives an immediate app restart',
+    await R("return c.list('customhighlight').includes('android highlight before restart')"),
+  );
   check(
     'app settings survive a restart',
     prefs.uploadHost === 'litterbox' &&

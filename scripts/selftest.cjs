@@ -89,6 +89,17 @@ module.exports = function selftest(ctx) {
 
     await waitFor(() => wc.executeJavaScript('!!window.__dggChat'), 20000);
     check('renderer booted from app://', wc.getURL().startsWith('app://chat/'), wc.getURL());
+    if (background().tray) {
+      const showed = await waitFor(() => win.isVisible(), 7000, 50);
+      const previousHint = settings().trayHintShown;
+      settings().trayHintShown = true; // The regular tray check below covers the hint.
+      win.close();
+      settings().trayHintShown = previousHint;
+      const hid = !win.isVisible();
+      await wait(5200);
+      check('closing to the tray during startup keeps the window hidden', showed && hid && !win.isVisible());
+      win.show();
+    }
 
     // --- connection ---------------------------------------------------------
     const connected = await waitFor(
@@ -159,6 +170,34 @@ module.exports = function selftest(ctx) {
     // the reconnect check at the end brings the connection back.
     await R('c.source.disconnect(); return true');
     await waitFor(() => R('return !c.source.isConnected()'), 5000);
+    check(
+      'reconnect retries missing destiny.gg emotes even with skin emotes and loaded flairs',
+      await R(`
+        const registry = c.emotes;
+        const provider = registry.getProviders().find((p) => p.id === 'dgg');
+        const official = registry.all.filter((emote) => emote.provider === 'dgg');
+        const bridge = c.bridge;
+        const load = provider.load;
+        const getJson = c.api.getJson;
+        let retries = 0;
+        try {
+          c.bridge = { ...bridge, clientConfig: async () => ({ ...c.config }) };
+          c.api.getJson = async () => c.flairs.list;
+          provider.load = async () => { throw new Error('simulated CDN error'); };
+          registry.setProviderEmotes('dgg', []);
+          await registry.loadAll();
+          const hasFallback = registry.has('DGGr') && c.flairs.list.length > 0;
+          provider.load = async () => { retries += 1; return official; };
+          await c.source.beforeConnect(() => true);
+          return hasFallback && retries === 1 && registry.prefixes.includes(official[0]?.prefix);
+        } finally {
+          provider.load = load;
+          c.bridge = bridge;
+          c.api.getJson = getJson;
+          registry.setProviderEmotes('dgg', official);
+        }
+      `),
+    );
     const emote = await R('return c.emotes.all.find(e => e.minimumSubTier === 0 && !e.patreonOnly).prefix');
     const now = Date.now();
     const user = (nick, extra = {}) => ({
@@ -487,6 +526,44 @@ module.exports = function selftest(ctx) {
       await R(
         "return JSON.parse(localStorage.getItem('chat.settings')).some(([k, v]) => k === 'showtime' && v === true)",
       ),
+    );
+    check(
+      'profile writes send the newest setting after the older request settles',
+      await R(`
+        const originalSettings = new Map(c.settings);
+        const keys = ['chat.settings.synced', 'chat.settings.pending'];
+        const stored = keys.map((k) => localStorage.getItem(k));
+        const getSettings = c.api.getSettings;
+        const saveSettings = c.api.saveSettings;
+        const requests = [];
+        try {
+          c.api.getSettings = async () => [...originalSettings];
+          c.api.saveSettings = (entries) => new Promise((resolve) => requests.push({ entries, resolve }));
+          c.setUser({ nick: 'SettingsTest', id: 999901 });
+          localStorage.setItem(keys[0], '999901');
+          localStorage.removeItem(keys[1]);
+          await c.loadSettings();
+          c.set('showtime', false);
+          c.set('showtime', true);
+          const oneAtATime = requests.length === 1 && new Map(requests[0].entries).get('showtime') === false;
+          requests[0]?.resolve(true);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          const second = requests[1];
+          const pending = localStorage.getItem(keys[1]) !== null;
+          second?.resolve(true);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          return oneAtATime && pending && !!second && new Map(second.entries).get('showtime') === true &&
+            localStorage.getItem(keys[1]) === null;
+        } finally {
+          c.setUser(null);
+          for (const request of requests) request.resolve(false);
+          c.setSettings(originalSettings);
+          c.cacheSettings();
+          keys.forEach((key, i) => stored[i] === null ? localStorage.removeItem(key) : localStorage.setItem(key, stored[i]));
+          c.api.getSettings = getSettings;
+          c.api.saveSettings = saveSettings;
+        }
+      `),
     );
     await shot(wc, '4-settings');
     await R(
@@ -1246,13 +1323,32 @@ module.exports = function selftest(ctx) {
       await R("c.menus.get('skins').show(); return true");
       await wait(200);
 
+      check(
+        'skins: a failed write leaves the previous skin active and the new skin out of the picker',
+        await R(`
+          const persist = c.skins.persist;
+          c.skins.persist = async () => false;
+          const menu = document.querySelector('[data-menu=skins]');
+          const selected = c.skins.active.id;
+          const count = menu.querySelectorAll('.skin-card').length;
+          try {
+            [...menu.querySelectorAll('.skin-actions button')].find((button) => button.textContent === 'New skin').click();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            return c.skins.active.id === selected && (await c.bridge.prefs.get()).skin === selected &&
+              menu.querySelectorAll('.skin-card').length === count && menu.querySelector('.skin-note').textContent.includes('Couldn’t save');
+          } finally {
+            c.skins.persist = persist;
+          }
+        `),
+      );
+
       // Editing a built-in skin makes a copy, saved as a file.
       await R(`const t = document.querySelector('[data-menu=skins] [data-section=colors]'); t.click(); return true`);
       await wait(200);
       await R(
         `const i = document.querySelector('[data-menu=skins] input[name=color-accent]'); i.value = '#ff00aa'; i.dispatchEvent(new Event('change')); return true`,
       );
-      await wait(400);
+      await waitFor(() => R("return c.skins.active.base === 'matrix'"), 3000);
       const copy = await R(
         'const s = c.skins.active; return { id: s.id, name: s.name, base: s.base, accent: s.colors.accent }',
       );
@@ -1609,7 +1705,7 @@ function restartPhase(ctx, phase) {
       // A skin of the user's own, in use: its file and the choice must survive.
       await waitFor(() => R('return c.skins.isLoaded'), 5000);
       const mySkin = await R(
-        "const s = await c.skins.create(); c.skins.update((x) => { x.colors.accent = '#123456'; x.names.self = { color: '#abcdef', color2: null, effect: 'glow' }; }); return s.id",
+        "const s = await c.skins.create(); await c.skins.update((x) => { x.colors.accent = '#123456'; x.names.self = { color: '#abcdef', color2: null, effect: 'glow' }; }); return s.id",
       );
       await waitFor(() => settings().skin === mySkin, 5000);
       await R(
@@ -1628,6 +1724,15 @@ function restartPhase(ctx, phase) {
         'the chosen skin and its file are written to disk at once',
         skinOnDisk === mySkin && JSON.parse(fs.readFileSync(skinFile, 'utf8')).colors.accent === '#123456',
         { skinOnDisk, mySkin },
+      );
+      check(
+        'pressing Enter commits a custom highlight immediately',
+        await R(`
+          const field = document.querySelector('[data-menu=settings] textarea[name=customhighlight]');
+          field.value = 'highlight before quit';
+          field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+          return new Map(JSON.parse(localStorage.getItem('chat.settings'))).get('customhighlight')?.[0] === field.value;
+        `),
       );
       // Quit like the user would (File/tray "Quit"): must exit, not hide to the tray.
       app.quit();
@@ -1664,6 +1769,10 @@ function restartPhase(ctx, phase) {
       prefs.litterboxExpiry,
     );
     check('chat setting survived the restart', (await R("return c.settings.get('showtime')")) === true);
+    check(
+      'custom highlight survived the immediate quit',
+      await R("return c.list('customhighlight').includes('highlight before quit')"),
+    );
     await waitFor(() => R('return c.skins.isLoaded'), 5000);
     const skinAfter = await R(
       "const s = c.skins.active; return { id: s.id, accent: s.colors.accent, self: s.names.self && s.names.self.effect, css: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() }",

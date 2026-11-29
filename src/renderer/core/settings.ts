@@ -47,6 +47,7 @@ const BOOKKEEPING = new Set(['schemaversion', 'profilesettings']);
 /** Lists of [key, value] pairs merged by key. */
 const PAIR_LISTS = new Set(['taggednicks', 'taggednotes']);
 
+export const SETTINGS_KEY = 'chat.settings';
 export const SYNCED_KEY = 'chat.settings.synced';
 export const PENDING_KEY = 'chat.settings.pending';
 

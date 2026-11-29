@@ -108,8 +108,10 @@ describe('websocket transport', () => {
     await sock.connect(`ws://127.0.0.1:${port}/ws`);
     await new Promise((r) => setTimeout(r, 300));
     expect(events.filter((e) => e.type === 'open').length).toBe(1);
+    const beforeDisconnect = [...events];
     sock.disconnect();
-    expect(events[events.length - 1]).toMatchObject({ type: 'close', code: 1000 });
+    expect(sock.send('unsent')).toBe(false);
+    expect(events).toEqual(beforeDisconnect);
   });
 });
 
@@ -119,7 +121,7 @@ describe('connection backoff (renderer source)', () => {
     const connects: string[] = [];
     const t: Transport = {
       connect: (url) => connects.push(url),
-      disconnect: () => listener({ type: 'close', code: 1000, reason: '' }),
+      disconnect: () => {},
       send: () => {},
       onEvent: (l) => {
         listener = l;
@@ -165,5 +167,74 @@ describe('connection backoff (renderer source)', () => {
     s.handle('ERR', (d) => errs.push(d));
     expect(s.send('MSG', { data: 'x' })).toBe(false);
     expect(errs).toEqual([{ description: 'notconnected' }]);
+  });
+
+  it('closes immediately even when the Android transport sends no close event', async () => {
+    const f = fakeTransport();
+    const s = new DggSource(f.t);
+    const closes: number[] = [];
+    s.on('CLOSE', (ms) => closes.push(ms));
+    await s.connect('wss://chat.destiny.gg/ws');
+    f.fire({ type: 'open' });
+    expect(s.isConnected()).toBe(true);
+
+    s.disconnect();
+    f.fire({ type: 'open' }); // A notification from the discarded socket was already queued.
+    s.disconnect();
+    expect(s.isConnected()).toBe(false);
+    expect(s.send('MSG', { data: 'unsent' })).toBe(false);
+    expect(closes).toEqual([0]);
+  });
+
+  it('cancels a connection while the configuration request is still pending', async () => {
+    const f = fakeTransport();
+    const s = new DggSource(f.t);
+    let finish!: (url: string) => void;
+    s.beforeConnect = () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      });
+    const connect = s.connect('wss://chat.destiny.gg/ws');
+    s.disconnect();
+    finish('wss://chat.destiny.gg/stale');
+    await connect;
+    expect(f.connects).toEqual([]);
+    expect(s.isConnected()).toBe(false);
+  });
+
+  it('ignores a superseded configuration result', async () => {
+    const f = fakeTransport();
+    const s = new DggSource(f.t);
+    const closes: number[] = [];
+    s.on('CLOSE', (ms) => closes.push(ms));
+    let finish!: (url: string) => void;
+    s.beforeConnect = () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      });
+    const older = s.connect('wss://chat.destiny.gg/old');
+    s.disconnect();
+    s.beforeConnect = async () => 'wss://chat.destiny.gg/new';
+    await s.connect();
+    finish('wss://chat.destiny.gg/stale');
+    await older;
+    f.fire({ type: 'open' });
+    expect(f.connects).toEqual(['wss://chat.destiny.gg/new']);
+    expect(s.isConnected()).toBe(true);
+    expect(closes).toEqual([0]);
+    s.disconnect();
+  });
+
+  it('handles a normal close from the server', async () => {
+    const f = fakeTransport();
+    const s = new DggSource(f.t, () => 0.5);
+    const closes: number[] = [];
+    s.on('CLOSE', (ms) => closes.push(ms));
+    await s.connect('wss://chat.destiny.gg/ws');
+    f.fire({ type: 'open' });
+    f.fire({ type: 'close', code: 1000, reason: 'client' });
+    expect(s.isConnected()).toBe(false);
+    expect(closes).toEqual([3250]);
+    s.disconnect();
   });
 });

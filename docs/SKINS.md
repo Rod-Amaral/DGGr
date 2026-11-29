@@ -13,7 +13,7 @@ A skin changes how DGGr looks: colours, the background behind the chat, how name
 | Kasane Teto                       | Her colours (red, grey, black, brass) on a dark background, a rounded font, and her official Synthesizer V2 illustration (by 坂内若) behind the chat, loaded from kasaneteto.jp.                                                                                                                                                                                    |
 | Matrix                            | Green on black, monospace, square corners, digital rain behind the chat, messages that type in. Names: everyone green, tier 1 darker green, tier 2 orange, tier 3 deep purple slowly shifting, tier 4 green, tier 5 rainbow with a white glow, moderators pulsing white, Destiny pulsing deep red, MrMouton gold with a glow, your own name glowing. No DGGr emote. |
 
-Built-in skins never change. The first edit to one makes a copy ("Matrix copy"), which becomes the skin in use. **Reset to …** in each section puts that section back the way the built-in skin it came from has it.
+Built-in skins never change. The first finished edit to one makes a copy ("Matrix copy"), which becomes the skin in use once its file is saved. **Reset to …** in each section puts that section back the way the built-in skin it came from has it.
 
 ## What a skin can change
 
@@ -85,6 +85,7 @@ Images picked in the editor are redrawn on a canvas before they go into a skin (
   - Desktop: Electron's `dialog`.
   - Android: `ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`.
   - An imported skin always gets a new id, so it never replaces one you have.
+  - New, duplicated, and imported skins join the picker after their file is saved. If saving fails, the current selection stays in use.
 - **Start-up:** a small copy of the last skin's CSS, without images, is kept in `localStorage` (`dggr.skin.cache`). It's applied before the skins load, so the app doesn't flash the default look on start.
 
 ## How it applies

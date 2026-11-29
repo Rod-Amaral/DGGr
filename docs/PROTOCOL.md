@@ -25,6 +25,8 @@ Same rules as the official client:
 - Close code **1001** (Cloudflare cycling) after a healthy connection → reconnect within `random * 1s`, with no countdown.
 - After `ERR toomanyconnections` or `ERR banned`, don't retry.
 
+DGGr reports an intentional disconnect and clears the connection state in the shared client. Both transports close silently on request. DGGr also discards any connection still waiting on client configuration.
+
 ## Frames
 
 Every frame is `EVENTNAME <payload>`. The payload is JSON when it parses, otherwise raw text (`src/renderer/core/protocol.ts`).
@@ -99,6 +101,8 @@ Message hash (spotlight key, dedup): `md5("" + timestampMs + (userId ?? "") + te
 - **Link previews (Android deviation):** the website shows previews on hover. On Android, tap a link with an available preview to show it, then tap the same link again to open it in the browser. Links that don't qualify for a preview open on the first tap.
 - **`/help` (deviation):** after the command list, the app adds a line saying feature requests and bug reports go to `rod_rod` by whisper (`src/shared/feedback.ts`).
 - **Votes:** while a poll runs, a message that is just a number in `1..options` is sent as `CASTVOTE`.
+
+DGGr saves committed changes to the device immediately (the website debounces list edits). Profile uploads use the same settings payload and run one at a time so an earlier request cannot replace the latest edit.
 
 ## HTTP endpoints
 

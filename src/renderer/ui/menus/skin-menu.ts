@@ -117,14 +117,18 @@ export class SkinMenu extends Menu {
   }
 
   /** Applies a change to the skin in use. `save` false: live preview while dragging. */
-  private change(fn: (s: Skin) => void, save = true, redraw = false): void {
-    const copied = this.skins.update(fn, save);
-    if (copied) {
+  private async change(fn: (s: Skin) => void, save = true, redraw = false): Promise<boolean> {
+    const { ok, copied } = await this.skins.update(fn, save);
+    if (!ok) {
+      this.say('Couldn’t save the skin on this device.');
+      this.render();
+    } else if (copied) {
       this.say(`Built-in skins don’t change, so your edits went into a copy: “${copied}”.`);
       this.render();
     } else if (redraw) {
       this.renderSection();
     }
+    return ok;
   }
 
   render(): void {
@@ -157,14 +161,14 @@ export class SkinMenu extends Menu {
     this.actions.replaceChildren(
       btn('New skin', 'Start a new skin from Default', () => {
         void this.skins.create().then((s) => {
-          this.say(`Made “${s.name}”. Change anything below; it saves as you go.`);
+          this.say(s ? `Made “${s.name}”. Change anything below; it saves as you go.` : 'Couldn’t save the new skin.');
           this.render();
         });
       }),
       btn('Import', 'Add a skin from a file', () => void this.importSkin()),
       btn('Duplicate', 'Make a copy of this skin', () => {
         void this.skins.duplicate(active.id).then((s) => {
-          if (s) this.say(`Made “${s.name}”.`);
+          this.say(s ? `Made “${s.name}”.` : 'Couldn’t save the copy.');
           this.render();
         });
       }),
@@ -303,9 +307,11 @@ export class SkinMenu extends Menu {
       const reset = h('button', { class: 'btn small', type: 'button' }, `Reset to ${base.name}`);
       reset.title = `Put this section back the way the ${base.name} skin has it`;
       reset.addEventListener('click', () => {
-        const copied = this.skins.resetSection(this.section);
-        if (copied) this.say(`Your edits went into a copy: “${copied}”.`);
-        this.render();
+        void this.skins.resetSection(this.section).then(({ ok, copied }) => {
+          if (!ok) this.say('Couldn’t save the skin on this device.');
+          else if (copied) this.say(`Your edits went into a copy: “${copied}”.`);
+          this.render();
+        });
       });
       parts.push(h('div', { class: 'skin-row skin-reset' }, reset));
     }
@@ -848,8 +854,10 @@ export class SkinMenu extends Menu {
       'When this skin is picked: show emotes as pictures or as their name. “Your setting” keeps Settings › Show emotes as text.';
     emotes.addEventListener('change', () => {
       const value = emotes.value === '' ? null : emotes.value === 'text';
-      this.change((s) => void (s.text.emotesAsText = value));
-      if (value !== null) this.chat.bridge.prefs.set('emotesAsText', value);
+      void this.change((s) => void (s.text.emotesAsText = value)).then((ok) => {
+        if (ok && value !== null && this.skin.text.emotesAsText === value)
+          this.chat.bridge.prefs.set('emotesAsText', value);
+      });
     });
     const reduced = h('input', { type: 'checkbox', name: 'skin-reduced-motion', checked: m.respectReducedMotion });
     reduced.addEventListener('change', () =>

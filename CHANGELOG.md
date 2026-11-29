@@ -4,6 +4,14 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- Custom highlights survive quitting right after saving. Profile settings keep the latest edit when several saves overlap.
+- Android clears the connection indicator when chat disconnects in the background and cancels connection attempts that are still being prepared.
+- DGGr retries failed official emote loads on reconnect, even when a skin has emotes of its own.
+- New skins appear in the picker and can become active once their files have been saved.
+- The desktop window stays in the tray when closed shortly after startup.
+
 ## [3.2.0] - 2026-11-29
 
 ### Summary

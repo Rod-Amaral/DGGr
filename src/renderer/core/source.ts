@@ -41,9 +41,11 @@ export class DggSource extends Emitter<SourceEvents> {
   private connectedAt: number | null = null;
   private retryAttempts = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectionId = 0;
+  private phase: 'closed' | 'preparing' | 'transport' = 'closed';
   retryOnDisconnect = true;
   /** Called before every (re)connect; may refresh the URL/session. */
-  beforeConnect: (() => Promise<string | void>) | null = null;
+  beforeConnect: ((isCurrent: () => boolean) => Promise<string | void>) | null = null;
   private handlers = new Map<string, Set<(data: unknown) => void>>();
 
   constructor(
@@ -69,28 +71,39 @@ export class DggSource extends Emitter<SourceEvents> {
   }
 
   async connect(url?: string): Promise<void> {
+    const id = ++this.connectionId;
+    const isCurrent = () => id === this.connectionId;
     if (url) this.url = url;
-    this.retryAttempts += 1;
+    this.phase = 'preparing';
     this.connected = false;
     this.connectedAt = null;
     this.clearRetry();
     this.retryOnDisconnect = true;
+    let next: string | void = undefined;
     if (this.beforeConnect) {
       try {
-        const next = await this.beforeConnect();
-        if (next) this.url = next;
+        next = await this.beforeConnect(isCurrent);
       } catch {
         /* keep the previous url */
       }
     }
+    if (!isCurrent()) return;
+    if (next) this.url = next;
+    this.retryAttempts += 1;
+    this.phase = 'transport';
     this.transport.connect(this.url);
   }
 
   /** Close without retrying. */
   disconnect(): void {
+    const wasActive = this.phase !== 'closed' || this.retryTimer !== null;
+    this.connectionId += 1;
     this.retryOnDisconnect = false;
     this.clearRetry();
+    this.markClosed();
     this.transport.disconnect();
+    // Both transports close silently on request.
+    if (wasActive) this.emit('CLOSE', 0);
   }
 
   send(event: string, data: unknown): boolean {
@@ -133,6 +146,7 @@ export class DggSource extends Emitter<SourceEvents> {
   }
 
   private onTransport(e: WsEvent): void {
+    if (this.phase !== 'transport') return;
     switch (e.type) {
       case 'connecting':
         this.emit('CONNECTING', e.url);
@@ -154,11 +168,17 @@ export class DggSource extends Emitter<SourceEvents> {
     }
   }
 
-  private onClose(code: number): void {
+  private markClosed(): boolean {
+    this.phase = 'closed';
     this.connected = false;
     const stable = this.connectedAt !== null && Date.now() - this.connectedAt >= STABLE_CONNECTION_MS;
     this.connectedAt = null;
     if (stable) this.retryAttempts = 0;
+    return stable;
+  }
+
+  private onClose(code: number): void {
+    const stable = this.markClosed();
     if (!this.retryOnDisconnect) {
       this.emit('CLOSE', 0);
       return;

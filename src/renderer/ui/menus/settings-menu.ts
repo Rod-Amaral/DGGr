@@ -364,7 +364,8 @@ export class SettingsMenu extends Menu {
       const list = [...new Set(area.value.split(',').map((s) => s.trim()))];
       this.chat.settings.set(field.key, list);
       this.chat.applySettings(false);
-      this.chat.commitSettings();
+      // Cache a committed edit before the app can quit, even if profile syncing has to wait.
+      this.chat.saveSettings();
     };
     area.addEventListener('blur', commit);
     area.addEventListener('keydown', (e) => {

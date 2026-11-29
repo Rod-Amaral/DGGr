@@ -33,9 +33,23 @@ export class SkinEmoteProvider implements EmoteProvider {
 
 export type SkinSection = 'colors' | 'background' | 'names' | 'icons' | 'text' | 'emotes';
 
+interface SkinEditResult {
+  ok: boolean;
+  copied?: string;
+}
+
+interface BuiltinEdit {
+  draft: Skin;
+  next: Skin | null;
+  write?: Promise<SkinEditResult>;
+}
+
 export class SkinManager {
   private userSkins: Skin[] = [];
+  private pendingSkins = new Set<Skin>();
   private current: Skin = cloneSkin(BUILTIN_SKINS[0]!);
+  private builtinEdit: BuiltinEdit | null = null;
+  private selectionId = 0;
   private readonly style: HTMLStyleElement;
   private readonly layer: HTMLElement;
   private rain: DigitalRain | null = null;
@@ -59,7 +73,7 @@ export class SkinManager {
     } catch {
       /* no cache */
     }
-    this.reducedMotion?.addEventListener('change', () => this.applyBackground());
+    this.reducedMotion?.addEventListener('change', () => this.applyBackground(this.builtinEdit?.draft ?? this.current));
     this.watchNewMessages();
   }
 
@@ -122,6 +136,8 @@ export class SkinManager {
   /** Switches skin. `save`: remember it as the user's choice. */
   activate(id: string, save = true): void {
     const skin = this.get(id) ?? this.get(DEFAULT_SKIN_ID)!;
+    this.selectionId += 1;
+    this.builtinEdit = null;
     // Built-ins are shared objects: use a copy, so nothing can change them.
     this.current = this.isBuiltin(skin.id) ? cloneSkin(skin) : skin;
     if (save) {
@@ -134,11 +150,11 @@ export class SkinManager {
   }
 
   /** Applies the skin in use: stylesheet, background, emotes. */
-  apply(): void {
-    const skin = this.current;
+  apply(skin = this.current): void {
     this.style.textContent = skinCss(skin);
-    this.applyBackground();
-    this.applyEmotes();
+    this.applyBackground(skin);
+    this.applyEmotes(skin);
+    if (skin !== this.current) return; // A live preview must not change the saved skin or the picker.
     try {
       const css = skinCss(skin, { images: false });
       if (css.length <= MAX_CACHE) localStorage.setItem(CACHE_KEY, JSON.stringify({ id: skin.id, css }));
@@ -149,27 +165,27 @@ export class SkinManager {
     this.emit();
   }
 
-  private applyBackground(): void {
-    const bg = this.current.background;
+  private applyBackground(skin: Skin): void {
+    const bg = skin.background;
     if (bg.kind !== 'rain') {
       this.rain?.destroy();
       this.rain = null;
       return;
     }
     this.rain ??= new DigitalRain(this.layer);
-    const still = this.current.motion.respectReducedMotion && !!this.reducedMotion?.matches;
+    const still = skin.motion.respectReducedMotion && !!this.reducedMotion?.matches;
     this.rain.configure(bg.rainColor, bg.rainSpeed, still);
   }
 
-  private applyEmotes(): void {
-    const emotes: Emote[] = this.current.emotes.map((e) => ({
+  private applyEmotes(skin: Skin): void {
+    const emotes: Emote[] = skin.emotes.map((e) => ({
       prefix: e.prefix,
       provider: 'skin',
       render: 'image',
       image: { url: e.image, width: e.width, height: e.height },
       minimumSubTier: 0,
       patreonOnly: false,
-      creator: `${this.current.name} skin`,
+      creator: `${skin.name} skin`,
       twitch: false,
     }));
     const key = (list: Emote[]) => list.map((e) => `${e.prefix}:${e.image?.url.length}:${e.image?.width}`).join(' ');
@@ -211,36 +227,67 @@ export class SkinManager {
   // -------------------------------------------------------------------------
 
   /**
-   * Changes the skin in use. A built-in skin is copied first (built-ins never
-   * change), and the copy becomes the skin in use. `save`: write it to the
-   * device now (on a finished change; live previews while dragging pass false).
-   * Returns the name of the copy when one was made.
+   * Changes the skin in use. A built-in's first edit previews a copy and
+   * selects it only once the file has been written.
    */
-  update(change: (skin: Skin) => void, save = true): string | null {
-    let copied: string | null = null;
-    if (this.isBuiltin(this.current.id)) {
-      const copy = this.copyOf(this.current, `${this.current.name} copy`);
-      this.userSkins.push(copy);
-      this.current = copy;
-      this.chat.bridge.prefs.setSkin(copy.id);
-      copied = copy.name;
-      save = true;
+  async update(change: (skin: Skin) => void, save = true): Promise<SkinEditResult> {
+    const current = this.current;
+    if (!this.isBuiltin(current.id)) {
+      change(current);
+      this.apply();
+      return { ok: !save || (await this.persist(current)) };
     }
-    change(this.current);
-    this.apply();
-    if (save) void this.persist(this.current);
-    return copied;
+    const edit = (this.builtinEdit ??= { draft: this.copyOf(current, `${current.name} copy`), next: null });
+    change(edit.draft);
+    this.apply(edit.draft);
+    if (!save) return { ok: true };
+    edit.next = cloneSkin(edit.draft);
+    if (!edit.write) {
+      this.pendingSkins.add(edit.draft);
+      edit.write = this.saveEditedCopy(edit);
+    }
+    return edit.write;
+  }
+
+  private async saveEditedCopy(edit: BuiltinEdit): Promise<SkinEditResult> {
+    let saved: Skin | null = null;
+    let ok = false;
+    // Edits during the first write belong to the same copy, with the latest finished edit written last.
+    while (edit.next) {
+      const next = edit.next;
+      edit.next = null;
+      ok = await this.persist(next);
+      if (ok) saved = next;
+    }
+    this.pendingSkins.delete(edit.draft);
+    const stillEditing = this.builtinEdit === edit;
+    if (stillEditing) this.builtinEdit = null;
+    if (saved) {
+      this.userSkins.push(saved);
+      if (stillEditing) {
+        this.current = saved;
+        this.chat.bridge.prefs.setSkin(saved.id);
+      } else this.emit();
+    }
+    if (stillEditing) this.apply();
+    return { ok, copied: saved?.name };
   }
 
   private copyOf(skin: Skin, name: string): Skin {
     const copy = cloneSkin(skin);
-    copy.id = newSkinId(this.all.map((s) => s.id));
-    copy.name = uniqueName(
-      name,
-      this.all.map((s) => s.name),
-    );
     copy.base = this.isBuiltin(skin.id) ? skin.id : skin.base;
-    return copy;
+    return this.identifyNewSkin(copy, name);
+  }
+
+  private identifyNewSkin(skin: Skin, name: string): Skin {
+    const taken = [...this.all, ...this.pendingSkins];
+    if (this.builtinEdit) taken.push(this.builtinEdit.draft);
+    skin.id = newSkinId(taken.map((s) => s.id));
+    skin.name = uniqueName(
+      name,
+      taken.map((s) => s.name),
+    );
+    return skin;
   }
 
   async persist(skin: Skin): Promise<boolean> {
@@ -249,8 +296,8 @@ export class SkinManager {
     return ok;
   }
 
-  /** A new skin (a copy of Default), in use straight away. */
-  async create(): Promise<Skin> {
+  /** A new skin (a copy of Default), selected after saving. */
+  async create(): Promise<Skin | null> {
     const skin = this.copyOf(BUILTIN_SKINS[0]!, 'My skin');
     return this.addAndUse(skin);
   }
@@ -261,10 +308,15 @@ export class SkinManager {
     return this.addAndUse(this.copyOf(src, `${src.name} copy`));
   }
 
-  private async addAndUse(skin: Skin): Promise<Skin> {
+  private async addAndUse(skin: Skin): Promise<Skin | null> {
+    const selection = ++this.selectionId;
+    this.pendingSkins.add(skin);
+    const ok = await this.persist(skin);
+    this.pendingSkins.delete(skin);
+    if (!ok) return null;
     this.userSkins.push(skin);
-    await this.persist(skin);
-    this.activate(skin.id);
+    if (selection === this.selectionId) this.activate(skin.id);
+    else this.emit();
     return skin;
   }
 
@@ -289,14 +341,9 @@ export class SkinManager {
   async importText(text: string): Promise<{ skin: Skin; dropped: string[] } | { error: string }> {
     const parsed = parseSkinText(text);
     if (!parsed.ok) return { error: parsed.error };
-    const skin = parsed.skin;
-    skin.id = newSkinId(this.all.map((s) => s.id));
-    skin.name = uniqueName(
-      skin.name,
-      this.all.map((s) => s.name),
-    );
+    const skin = this.identifyNewSkin(parsed.skin, parsed.skin.name);
     if (skin.base && !this.isBuiltin(skin.base)) skin.base = null;
-    await this.addAndUse(skin);
+    if (!(await this.addAndUse(skin))) return { error: `Couldn’t save the skin “${skin.name}” on this device.` };
     return { skin, dropped: parsed.dropped };
   }
 
@@ -308,7 +355,7 @@ export class SkinManager {
   }
 
   /** Puts one part of the skin in use back the way its built-in skin has it. */
-  resetSection(section: SkinSection): string | null {
+  resetSection(section: SkinSection): Promise<SkinEditResult> {
     const base = cloneSkin(this.baseOf(this.current));
     return this.update((skin) => {
       if (section === 'colors') skin.colors = base.colors;

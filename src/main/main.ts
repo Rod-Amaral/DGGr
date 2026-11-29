@@ -28,6 +28,7 @@ import {
   type WsEvent,
 } from '../shared/ipc';
 import { Background, canStartAtLogin, ensureWindowsShortcut, launchedHidden, setStartAtLogin } from './background';
+import { showWindowWhenReady } from './window-startup';
 import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
 import { chatCookieHeader, KEY_COOKIE, savedLogin, SESSION_COOKIES } from './auth-cookies';
 import { DggSocket } from './dgg-socket';
@@ -556,10 +557,7 @@ function createMainWindow(startHidden = false): void {
   if (settings.hideMenuBar) win.setMenuBarVisibility(false);
   if (settings.maximized) win.maximize();
 
-  if (!startHidden) {
-    win.once('ready-to-show', () => win.show());
-    setTimeout(() => !win.isDestroyed() && !win.isVisible() && win.show(), 5000);
-  }
+  if (!startHidden) showWindowWhenReady(win);
 
   const rememberBounds = () => {
     if (win.isDestroyed()) return;

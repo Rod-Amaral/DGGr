@@ -86,12 +86,10 @@ export class DggSocket {
     return false;
   }
 
-  /** Close the connection and report it, as the server closing it would. */
+  /** Close on request. The caller owns its intentional disconnect state. */
   disconnect(): void {
-    const had = this.socket !== null;
     this.drop();
     this.generation += 1;
-    if (had) this.emit({ type: 'close', code: 1000, reason: 'client' });
   }
 
   /** Close quietly: no further events from the old socket reach the renderer. */

@@ -36,7 +36,7 @@ DGGr is an Electron app with three parts. The **main process** owns the network 
 
 `src/main/background.ts` owns the tray, native notifications and start-at-login:
 
-- **Close to tray:** the window's `close` is turned into `hide()` unless the user is quitting (`quitting`, set by `before-quit`, the tray/File "Quit" item, Windows `session-end` and `powerMonitor` `shutdown`). The renderer keeps running (`backgroundThrottling: false`), so the chat stays connected.
+- **Close to tray:** the window's `close` is turned into `hide()` unless the user is quitting (`quitting`, set by `before-quit`, the tray/File "Quit" item, Windows `session-end` and `powerMonitor` `shutdown`). The renderer keeps running (`backgroundThrottling: false`), so the chat stays connected. The startup fallback is cancelled on the first show or close.
 - **Notifications:** the renderer decides _what_ is notification-worthy. That's a highlighted line (mention, highlighted nick, custom highlight) or a whisper, while the app is away (`document.hidden || !document.hasFocus()`). It calls `dggDesktop.notify()`. The main process applies the user's prefs, shows an Electron `Notification`, keeps a reference until it's clicked or closed, and counts unseen ones for the tray dot. A click shows the window and sends `notificationClick` back, so the renderer can open the whisper conversation.
 - **App prefs** (`closeToTray`, `startAtLogin`, `notifyMentions`, `notifyWhispers`, `uploadHost`) live in the main process's `window-settings.json`, not in chat settings, so they're never uploaded to destiny.gg.
 - **Start at login:** `app.setLoginItemSettings` on Windows/macOS (with `--hidden`; macOS uses `wasOpenedAtLogin`), and an XDG autostart `.desktop` file on Linux. Packaged builds only.
@@ -64,6 +64,7 @@ interface EmoteProvider {
 ```
 
 - `chat.emotes.addProvider(provider)`. A provider added later overrides earlier ones for the same prefix.
+- The registry tracks load success by provider. Reconnects retry a failed destiny.gg load even when cached or skin emotes can still be drawn.
 - `Emote.render`: `'css'` is drawn by a stylesheet keyed on `.emote.<prefix>`, the way dgg does it. `'image'` is drawn from `image.url` with inline size.
 - `setDisabled(prefixes)` hides emotes, which then render as plain text.
 - Tier/Patreon permissions come from `minimumSubTier`/`patreonOnly`, enforced by `canUse`/`usableBy`, for both rendering and autocomplete.
@@ -83,6 +84,8 @@ interface EmoteProvider {
 ### Settings
 
 Chat settings (`core/settings.ts`) **must keep the website's keys and value types**, because they sync to the destiny.gg profile. For example, select values are stored as strings, and `showremoved` falls back to `1` when unset. Put app-only preferences under different localStorage keys and never upload them.
+
+`core/settings-sync.ts` writes local changes immediately and queues the latest profile snapshot behind any in-flight save. The pending marker survives a failed upload and is cleared when that snapshot is acknowledged. Profile reads wait for the in-flight save, and a login change discards unsent snapshots for the previous session.
 
 ## Android
 

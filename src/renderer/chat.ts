@@ -24,6 +24,7 @@ import { escapeRegex, nickMessageRegex, nickRegex, nsflRegex, nsfwRegex } from '
 import {
   PENDING_KEY,
   resolveSettings,
+  SETTINGS_KEY,
   SETTINGS_DEFAULTS,
   Store,
   SYNCED_KEY,
@@ -31,6 +32,7 @@ import {
   type SettingsMap,
   type SettingValue,
 } from './core/settings';
+import { SettingsSync } from './core/settings-sync';
 import { DggSource } from './core/source';
 import { ERROR_STRINGS, HINTS, MESSAGE_REJECTED_ERRORS, TAG_COLORS } from './core/strings';
 import { convertToHashLink, MISSING_ARG_ERROR } from './core/text/hashlink';
@@ -90,7 +92,6 @@ export class Chat implements RenderContext {
   authenticated = false;
   users = new Map<string, ChatUser>();
   settings: SettingsMap = new Map(SETTINGS_DEFAULTS);
-  settingsLoadedFor: number | null = null;
   ignoring = new Set<string>();
   taggedNicks = new Map<string, string>();
   taggedNotes = new Map<string, string>();
@@ -111,7 +112,8 @@ export class Chat implements RenderContext {
   private highlightSelf: RegExp | null = null;
   private highlightCustom: RegExp | null = null;
   private highlightNicks: RegExp | null = null;
-  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly settingsSync: SettingsSync;
+  private settingsLoadId = 0;
   private busyStalk = false;
   private busyMentions = false;
   private cssLinks = new Map<string, HTMLLinkElement>();
@@ -135,6 +137,7 @@ export class Chat implements RenderContext {
     root: HTMLElement,
   ) {
     this.api = new Api((req) => bridge.http(req));
+    this.settingsSync = new SettingsSync(Store, (entries) => this.api.saveSettings(entries));
     this.source = new DggSource(bridge.ws);
     // Skin emotes first: providers added later win, so destiny.gg's emotes keep their codes.
     const skinEmotes = new SkinEmoteProvider();
@@ -218,16 +221,23 @@ export class Chat implements RenderContext {
     this.status('Welcome to chat!');
     void this.skins.load();
     this.updates.start();
-    this.source.beforeConnect = async () => {
+    this.source.beforeConnect = async (isCurrent) => {
       const previousKey = this.config.cacheKey;
       try {
-        this.config = await this.bridge.clientConfig();
+        const config = await this.bridge.clientConfig();
+        if (!isCurrent()) return;
+        this.config = config;
         this.api.origin = this.config.dggOrigin;
       } catch {
         /* keep previous */
       }
-      // Also retries assets that failed to load last time (the CDN is sometimes slow).
-      if (this.emotes.all.length === 0 || this.flairs.list.length === 0 || previousKey !== this.config.cacheKey) {
+      if (!isCurrent()) return;
+      // Check the official provider separately because a skin can supply emotes before the CDN responds.
+      if (
+        !this.emotes.hasLoadedProvider('dgg') ||
+        this.flairs.list.length === 0 ||
+        previousKey !== this.config.cacheKey
+      ) {
         await this.loadEmotesAndFlairs();
       }
       return this.config.wsUrl;
@@ -238,7 +248,10 @@ export class Chat implements RenderContext {
       .then((p) => this.applyAppPrefs(p))
       .catch(() => {});
     this.bridge.prefs.onChanged((p) => this.applyAppPrefs(p));
-    this.bridge.auth.onChanged(() => this.reconnect());
+    this.bridge.auth.onChanged(() => {
+      this.pauseSettingsSync();
+      this.reconnect();
+    });
     this.bridge.onNotificationClick(({ kind, nick }) => this.onNotificationClick(kind, nick));
     this.bridge.upload.onLinks((urls) => this.insertUploadLinks(urls));
     this.bridge.onMenuCommand((command) => {
@@ -342,6 +355,7 @@ export class Chat implements RenderContext {
   }
 
   setUser(data: UserData | null): void {
+    const previousId = this.user.id;
     if (!data || !data.nick) {
       this.user = new ChatUser(`User${Math.floor(Math.random() * (99999 - 10000 + 1))}10000`);
       this.authenticated = false;
@@ -349,6 +363,7 @@ export class Chat implements RenderContext {
       this.user = this.addUser(data)!;
       this.authenticated = true;
     }
+    if (this.user.id !== previousId) this.pauseSettingsSync();
     for (const cmd of commandAutocomplete(true)) this.autocomplete.remove(cmd);
     for (const cmd of commandAutocomplete(this.user.hasModPowers())) this.autocomplete.add(cmd);
     this.layout.root.classList.toggle('chat-mod', this.user.hasModPowers());
@@ -369,7 +384,7 @@ export class Chat implements RenderContext {
   // -------------------------------------------------------------------------
 
   loadCachedSettings(): void {
-    const cached = Store.read<[string, SettingValue][]>('chat.settings');
+    const cached = Store.read<[string, SettingValue][]>(SETTINGS_KEY);
     this.setSettings(new Map(Array.isArray(cached) ? cached : []), false);
   }
 
@@ -393,45 +408,33 @@ export class Chat implements RenderContext {
   }
 
   cacheSettings(): void {
-    const cached = new Map(this.settings);
-    cached.set('profilesettings', false);
-    Store.write('chat.settings', cached);
+    this.settingsSync.cache(this.settings);
   }
 
   saveSettings(): void {
-    this.cacheSettings();
-    if (this.authenticated) void this.uploadSettings();
+    this.settingsSync.save(this.settings, this.authenticated ? this.user.id : null);
   }
 
-  /** Debounced save for rapid changes (e.g. typing in a settings field). */
-  commitSettings(): void {
-    if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => this.saveSettings(), 1000);
-  }
-
-  async uploadSettings(): Promise<void> {
-    const userId = this.user.id;
-    const token = `${Date.now()}-${Math.random()}`;
-    Store.write(PENDING_KEY, { user: userId, token });
-    if (this.settingsLoadedFor !== userId) return;
-    try {
-      const ok = await this.api.saveSettings([...this.settings]);
-      if (ok && Store.read<{ token?: string }>(PENDING_KEY)?.token === token) Store.remove(PENDING_KEY);
-    } catch {
-      /* stays pending; uploaded on next load */
-    }
+  private pauseSettingsSync(): Promise<void> | null {
+    this.settingsLoadId += 1;
+    return this.settingsSync.pause();
   }
 
   async loadSettings(): Promise<void> {
     const userId = this.user.id;
-    this.settingsLoadedFor = null;
+    if (userId === null) return;
+    const lastWrite = this.pauseSettingsSync();
+    const loadId = this.settingsLoadId;
+    // A fetch could otherwise see an older profile while a write is still landing.
+    if (lastWrite) await lastWrite;
+    if (loadId !== this.settingsLoadId || userId !== this.user.id) return;
     let data: [string, unknown][] | null;
     try {
       data = await this.api.getSettings();
     } catch {
       return;
     }
-    if (!data || userId !== this.user.id) return;
+    if (!data || loadId !== this.settingsLoadId || userId !== this.user.id) return;
     const { settings, upload } = resolveSettings(new Map(data as [string, SettingValue][]), new Map(this.settings), {
       userId,
       syncedFor: Store.read(SYNCED_KEY),
@@ -442,8 +445,8 @@ export class Chat implements RenderContext {
     this.cacheSettings();
     Store.write(SYNCED_KEY, userId);
     this.getActiveWindow().update(true);
-    this.settingsLoadedFor = userId;
-    if (upload) void this.uploadSettings();
+    this.settingsSync.resume(userId);
+    if (upload) this.settingsSync.queue(this.settings, userId);
   }
 
   set(key: string, value: SettingValue, save = true): void {

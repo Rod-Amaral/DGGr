@@ -36,6 +36,8 @@ export interface EmoteProvider {
 export class EmoteRegistry {
   private providers: EmoteProvider[] = [];
   private byProvider = new Map<string, Emote[]>();
+  private loadedProviders = new Set<string>();
+  private loadId = 0;
   private map = new Map<string, Emote>();
   private ordered: Emote[] = [];
   private disabled = new Set<string>();
@@ -46,24 +48,36 @@ export class EmoteRegistry {
   addProvider(provider: EmoteProvider): void {
     this.providers = this.providers.filter((p) => p.id !== provider.id);
     this.providers.push(provider);
+    this.loadedProviders.delete(provider.id);
   }
 
   getProviders(): readonly EmoteProvider[] {
     return this.providers;
   }
 
+  /** Whether the provider's latest load succeeded, even if a failed refresh left old emotes visible. */
+  hasLoadedProvider(id: string): boolean {
+    return this.loadedProviders.has(id);
+  }
+
   /** (Re)loads every provider. A failing provider keeps its last emotes. */
   async loadAll(): Promise<void> {
+    const loadId = ++this.loadId;
     await Promise.all(
       this.providers.map(async (p) => {
         try {
-          this.byProvider.set(p.id, await p.load());
+          const emotes = await p.load();
+          if (loadId !== this.loadId) return;
+          this.byProvider.set(p.id, emotes);
+          this.loadedProviders.add(p.id);
         } catch (err) {
+          if (loadId !== this.loadId) return;
+          this.loadedProviders.delete(p.id);
           console.warn(`emote provider ${p.id} failed`, err);
         }
       }),
     );
-    this.rebuild();
+    if (loadId === this.loadId) this.rebuild();
   }
 
   setProviderEmotes(providerId: string, emotes: Emote[]): void {
