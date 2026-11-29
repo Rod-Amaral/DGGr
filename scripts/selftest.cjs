@@ -1440,7 +1440,7 @@ module.exports = function selftest(ctx) {
         await shot(wc, `9d-skins-${id}`);
       }
       check(
-        'skins: CRT Screen and Orange CRT draw scanlines over the app, glowing text, and take no clicks',
+        'skins: CRT Monitor and Orange CRT draw scanlines over the app, glowing text, and take no clicks',
         crts.every(
           (s) =>
             s.fx === 'block' &&

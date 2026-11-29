@@ -416,7 +416,7 @@ export const BUILTIN_SKINS: readonly Skin[] = [
   defaultSkin(),
   ...MATRIX_VARIANTS.map(matrixLike),
   // Amber phosphor (hue 34), a little towards orange. Names as on Matrix and Orange Matrix.
-  crtSkin('crt', 'CRT Screen', null, false, MATRIX_VARIANTS[0]!.names),
+  crtSkin('crt', 'CRT Monitor', null, false, MATRIX_VARIANTS[0]!.names),
   crtSkin('crt-orange', 'Orange CRT', 34, false, MATRIX_VARIANTS[1]!.names),
   crtSkin('crt-real', 'CRT Monitor - Real', null, true, MATRIX_VARIANTS[0]!.names),
   crtSkin('crt-orange-real', 'Orange CRT - Real', 34, true, MATRIX_VARIANTS[1]!.names),

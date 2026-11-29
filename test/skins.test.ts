@@ -270,7 +270,7 @@ describe('built-in skins', () => {
       return r! > g! ? 'amber' : g! > r! && g! > b! ? 'green' : 'other';
     };
     for (const [id, name, want] of [
-      ['crt', 'CRT Screen', 'green'],
+      ['crt', 'CRT Monitor', 'green'],
       ['crt-orange', 'Orange CRT', 'amber'],
       ['crt-real', 'CRT Monitor - Real', 'green'],
       ['crt-orange-real', 'Orange CRT - Real', 'amber'],
