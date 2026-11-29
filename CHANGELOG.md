@@ -4,6 +4,10 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Twelve ChatGPT-inspired skins with light and dark options for blue, green, yellow, pink, orange and purple.
+
 ## [3.3.1] - 2026-11-29
 
 ### Summary

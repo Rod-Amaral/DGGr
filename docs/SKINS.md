@@ -13,7 +13,18 @@ A skin changes how DGGr looks: colours, the background behind the chat, how name
 | Kasane Teto                       | Her colours (red, grey, black, brass) on a dark background, a rounded font, and her official Synthesizer V2 illustration (by 坂内若) behind the chat, loaded from kasaneteto.jp.                                                                                                                                                                                    |
 | Matrix                            | Green on black, monospace, square corners, digital rain behind the chat, messages that type in. Names: everyone green, tier 1 darker green, tier 2 orange, tier 3 deep purple slowly shifting, tier 4 green, tier 5 rainbow with a white glow, moderators pulsing white, Destiny pulsing deep red, MrMouton gold with a glow, your own name glowing. No DGGr emote. |
 
-Three more built-in skins take inspiration from ChatGPT’s light and dark appearances with a single accent colour:
+The accent skins take inspiration from ChatGPT’s light and dark appearances. Each of the six colours has a light and dark preset.
+
+| Accent | Light         | Dark         |
+| ------ | ------------- | ------------ |
+| Blue   | Mist Blue     | Cobalt Night |
+| Green  | Sea Glass     | Deep Teal    |
+| Yellow | Soft Gold     | Honey Night  |
+| Pink   | Rose Paper    | Dusky Rose   |
+| Orange | Apricot Cream | Fired Clay   |
+| Purple | Lilac Mist    | Violet Dusk  |
+
+The first three accent skins are also available.
 
 - **Paper Mint** pairs a warm paper background with dark ink and jade accents.
 - **Blue Hour** uses a navy background and sky-blue accents.

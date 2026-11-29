@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import animations from '../test/fixtures/animated-backgrounds.json' with { type: 'json' };
+import chatGptSkins from '../test/fixtures/chatgpt-skins.json' with { type: 'json' };
 
 const ROOT = join(import.meta.dirname, '..');
 const APP = 'dggr.android.app';
@@ -506,12 +507,16 @@ async function main() {
   shell('input keyevent 224');
   shell('wm dismiss-keyguard');
   await waitFor(async () => resumed() && (await R('return document.hasFocus()')), 10000);
-  const live = await R(
-    "const res = await b.http({ url: 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest', headers: { Accept: 'application/vnd.github+json' } }); let tag = null; try { tag = JSON.parse(res.body).tag_name; } catch {} return { ok: res.ok, status: res.status, tag }",
-  );
+  // A GitHub rate-limit reply also proves reachability. The fixtures below exercise release content.
+  const live =
+    await R(`const res = await b.http({ url: 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest', headers: { Accept: 'application/vnd.github+json' } });
+    let body = {}; try { body = JSON.parse(res.body) ?? {}; } catch {}
+    const rateLimited = [403, 429].includes(res.status) &&
+      /^https:\\/\\/docs\\.github\\.com\\/rest\\//.test(body.documentation_url) && /rate limit/i.test(body.message);
+    return { ok: res.ok, status: res.status, tag: body.tag_name, rateLimited }`);
   check(
     'updates: GitHub’s latest release is reachable through the native plugin',
-    live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag),
+    (live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag)) || live.rateLimited,
     live,
   );
   // Drive the actual resume and Settings hooks, substituting only the GitHub response.
@@ -611,6 +616,11 @@ async function main() {
     ),
   );
   await R("c.menus.get('skins').show(); return true");
+  check(
+    'skins: the picker includes all twelve new accent skins',
+    await R(`const expected = ${JSON.stringify(Object.keys(chatGptSkins))};
+      return expected.every((id) => !!document.querySelector('[data-menu=skins] .skin-card[data-skin="' + id + '"]'));`),
+  );
   await wait(500);
   await pageShot('skins-default');
   for (const id of ['paper-mint', 'blue-hour', 'plum-ink']) {
@@ -619,6 +629,16 @@ async function main() {
       return c.skins.active.id === id && getComputedStyle(document.documentElement)
         .getPropertyValue('--accent').trim() === c.skins.get(id).colors.accent;`);
     check(`skins: selecting ${id} applies its accent`, applied);
+  }
+  for (const id of ['mist-blue', 'cobalt-night']) {
+    const scheme = chatGptSkins[id];
+    const applied = await R(`const id = ${JSON.stringify(id)};
+      document.querySelector('[data-menu=skins] .skin-card[data-skin="' + id + '"]').click();
+      const style = getComputedStyle(document.documentElement);
+      const skin = c.skins.active;
+      return skin.id === id && style.colorScheme === ${JSON.stringify(scheme)} &&
+        ['bg', 'accent'].every((key) => style.getPropertyValue('--' + key).trim() === skin.colors[key]);`);
+    check(`skins: selecting ${id} applies its ${scheme} palette`, applied);
   }
   await R("document.querySelector('[data-menu=skins] .skin-card[data-skin=matrix]').click(); return true");
   await wait(1200);
@@ -724,7 +744,6 @@ async function main() {
     await R(`return c.skins.active.background.kind === 'image' &&
     c.skins.active.background.image === ${JSON.stringify(animations.png)}`),
   );
-  // Leave the test device on the Default skin, without the test skin.
   await R(`await c.skins.remove(${JSON.stringify(mySkin)}); return true`);
   check(
     'skins: deleting a skin removes it from the phone',
@@ -732,6 +751,37 @@ async function main() {
       `return c.skins.active.id === 'default' && !(await b.skins.list()).some((t) => t.includes(${JSON.stringify(mySkin)}))`,
     ),
   );
+
+  const restartSkin = 'sea-glass';
+  await R(`c.menus.get('settings').show();
+    const select = document.querySelector('[data-menu=settings] select[name=app-skin]');
+    select.value = ${JSON.stringify(restartSkin)};
+    select.dispatchEvent(new Event('change'));`);
+  check(
+    'skins: the built-in accent skin is selected and saved before force-stop',
+    await waitFor(
+      () =>
+        R(`return c.skins.active.id === ${JSON.stringify(restartSkin)} &&
+        (await b.prefs.get()).skin === c.skins.active.id;`),
+      5000,
+    ),
+  );
+  shell(`am force-stop ${APP}`);
+  await launch();
+  check(
+    'skins: the selected accent skin and its palette survive a restart',
+    await waitFor(
+      () =>
+        R(`const skin = c.skins.active;
+        const style = getComputedStyle(document.documentElement);
+        return c.skins.isLoaded && skin.id === ${JSON.stringify(restartSkin)} &&
+          (await b.prefs.get()).skin === skin.id && style.colorScheme === 'light' &&
+          style.getPropertyValue('--accent').trim() === skin.colors.accent;`),
+      10000,
+    ),
+  );
+  // Leave the test device on the Default skin.
+  await R("c.skins.activate('default'); return true");
 }
 
 let crashed = false;

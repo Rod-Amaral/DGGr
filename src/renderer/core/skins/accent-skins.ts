@@ -1,5 +1,5 @@
 // Quiet, accent-led alternatives to the illustrated and animated built-ins.
-import { emptySkin, type Skin } from './model';
+import { emptySkin, type NameStyle, type Skin } from './model';
 
 function accentSkin(id: string, name: string, colors: Skin['colors']): Skin {
   const skin = emptySkin(id, name);
@@ -45,7 +45,6 @@ function paperMint(): Skin {
     spoiler: '#62489f',
   });
   // Many flair colours are meant for a dark chat. Give the tiers ink colours on paper.
-  const ink = (color: string) => ({ color, color2: null, effect: 'none' as const, halo: null });
   skin.names.everyone = ink(skin.colors.name!);
   skin.names.groups = {
     tier1: ink('#235f48'),
@@ -119,4 +118,117 @@ function plumInk(): Skin {
   return skin;
 }
 
-export const ACCENT_SKINS: readonly Skin[] = [paperMint(), blueHour(), plumInk()];
+function ink(color: string): NameStyle {
+  return { color, color2: null, effect: 'none', halo: null };
+}
+
+const light = {
+  text: '#27303d',
+  'text-strong': '#19222d',
+  'text-muted': '#495260',
+  'text-faint': '#505965',
+  'on-accent': '#ffffff',
+  'link-visited': '#624278',
+  green: '#365f32',
+  'info-text': '#375575',
+  'command-text': '#624278',
+  'error-text': '#922b3b',
+  danger: '#a32f3e',
+  warn: '#704714',
+  nsfw: '#af283a',
+  nsfl: '#80670a',
+  spoiler: '#68469a',
+};
+
+const dark = {
+  text: '#e4e7ee',
+  'text-strong': '#f9fafc',
+  'text-muted': '#bcc5d3',
+  'text-faint': '#b1bbc9',
+  'on-accent': '#151a22',
+  'link-visited': '#d3b7ef',
+  green: '#a9d29e',
+  'info-text': '#b2cceb',
+  'command-text': '#dfc3f9',
+  'error-text': '#ffabb2',
+  danger: '#f88d98',
+  warn: '#f6c481',
+  nsfw: '#ff919e',
+  nsfl: '#eed878',
+  spoiler: '#c7b2fc',
+};
+
+type AccentPreset = [id: string, name: string, background: string, accent: string];
+
+const lightPresets: AccentPreset[] = [
+  ['mist-blue', 'Mist Blue', '#f2f6fc', '#22539e'],
+  ['sea-glass', 'Sea Glass', '#eff8f4', '#14664f'],
+  ['soft-gold', 'Soft Gold', '#fcf6e9', '#77540a'],
+  ['rose-paper', 'Rose Paper', '#fbf2f6', '#963761'],
+  ['apricot-cream', 'Apricot Cream', '#fcf3e9', '#8d3a18'],
+  ['lilac-mist', 'Lilac Mist', '#f6f1fb', '#6e409f'],
+];
+
+const darkPresets: AccentPreset[] = [
+  ['cobalt-night', 'Cobalt Night', '#11192c', '#9abbff'],
+  ['deep-teal', 'Deep Teal', '#0f2221', '#79dbb9'],
+  ['honey-night', 'Honey Night', '#282217', '#f5cf78'],
+  ['dusky-rose', 'Dusky Rose', '#271920', '#f6adca'],
+  ['fired-clay', 'Fired Clay', '#2e1d16', '#ffa578'],
+  ['violet-dusk', 'Violet Dusk', '#231a32', '#d6b1ff'],
+];
+
+/** Keep generated tints as opaque hex so the skin editor and export format can use them. */
+function tint(base: string, color: string, weight: number): string {
+  const channels = [1, 3, 5].map((start) => {
+    const from = parseInt(base.slice(start, start + 2), 16);
+    const to = parseInt(color.slice(start, start + 2), 16);
+    return Math.round(from + (to - from) * weight)
+      .toString(16)
+      .padStart(2, '0');
+  });
+  return '#' + channels.join('');
+}
+
+function colorPreset([id, name, bg, accent]: AccentPreset, mode: 'light' | 'dark'): Skin {
+  const palette = mode === 'light' ? light : dark;
+  const panel = tint(bg, '#ffffff', mode === 'light' ? 0.75 : 0.06);
+  const skin = accentSkin(id, name, {
+    ...palette,
+    bg,
+    'bg-raised': tint(bg, accent, 0.05),
+    'bg-panel': panel,
+    'bg-hover': tint(panel, accent, 0.15),
+    'bg-input': tint(bg, palette['on-accent'], 0.8),
+    'historical-bg': tint(bg, accent, 0.04),
+    name: tint(palette['text-strong'], accent, 0.25),
+    border: tint(panel, palette.text, 0.16),
+    'border-strong': tint(panel, palette.text, 0.43),
+    scrollbar: tint(panel, accent, 0.5),
+    accent,
+    'accent-strong': tint(accent, palette['on-accent'], 0.05),
+    link: accent,
+    'highlight-bg': tint(bg, accent, 0.14),
+    'highlight-bar': accent,
+    'whisper-bg': tint(bg, palette['link-visited'], 0.11),
+  });
+  // Use readable tier and role colours on both paper and tinted dark surfaces.
+  skin.names.everyone = ink(skin.colors.name!);
+  skin.names.groups = {
+    tier1: ink(palette.green),
+    tier2: ink(palette.warn),
+    tier3: ink(palette['command-text']),
+    tier4: ink(palette['info-text']),
+    tier5: { ...ink(mode === 'light' ? '#793c69' : '#f6abd7'), color2: palette['info-text'], effect: 'gradient' },
+    mods: ink(palette['error-text']),
+  };
+  return skin;
+}
+
+export const ACCENT_SKINS: readonly Skin[] = [
+  paperMint(),
+  blueHour(),
+  plumInk(),
+  ...lightPresets.map((preset) => colorPreset(preset, 'light')),
+  ...darkPresets.map((preset) => colorPreset(preset, 'dark')),
+];

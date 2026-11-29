@@ -8,8 +8,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { dialog } = require('electron');
 const animations = require('../test/fixtures/animated-backgrounds.json');
+const chatGptSkins = require('../test/fixtures/chatgpt-skins.json');
 
 const LATEST_RELEASE_API = 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest';
+const RESTART_SKIN = 'sea-glass';
 
 // Exercise the real check, parsing, preferences and UI. Only the latest-release
 // HTTP response is simulated. The live proxy check still uses window.dggDesktop.
@@ -1170,6 +1172,12 @@ module.exports = function selftest(ctx) {
           "const s = document.querySelector('[data-menu=settings] select[name=app-skin]'); return !!s && s.value === 'default' && [...s.options].some((o) => o.value === 'matrix')",
         ),
       );
+      check(
+        'skins: Settings lists all twelve new accent skins',
+        await R(`const expected = ${JSON.stringify(Object.keys(chatGptSkins))};
+          const options = [...document.querySelectorAll('[data-menu=settings] select[name=app-skin] option')];
+          return expected.every((id) => options.some((option) => option.value === id));`),
+      );
       await R(
         "[...document.querySelectorAll('[data-menu=settings] button')].find((b) => /Customize skins/.test(b.textContent)).click(); return true",
       );
@@ -1187,6 +1195,18 @@ module.exports = function selftest(ctx) {
           return c.skins.active.id === id && getComputedStyle(document.documentElement)
             .getPropertyValue('--accent').trim() === c.skins.get(id).colors.accent;`);
         check(`skins: selecting ${id} applies its accent`, applied);
+        await R('await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));');
+        await shot(wc, `8-skins-${id}`);
+      }
+      for (const id of ['mist-blue', 'cobalt-night']) {
+        const scheme = chatGptSkins[id];
+        const applied = await R(`const id = ${JSON.stringify(id)};
+          document.querySelector('.skin-card[data-skin="' + id + '"]').click();
+          const style = getComputedStyle(document.documentElement);
+          const skin = c.skins.active;
+          return skin.id === id && style.colorScheme === ${JSON.stringify(scheme)} &&
+            ['bg', 'accent'].every((key) => style.getPropertyValue('--' + key).trim() === skin.colors[key]);`);
+        check(`skins: selecting ${id} applies its ${scheme} palette`, applied);
         await R('await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));');
         await shot(wc, `8-skins-${id}`);
       }
@@ -1559,13 +1579,16 @@ module.exports = function selftest(ctx) {
     // --- new-version notices ---------------------------------------------------
     {
       // Live: GitHub's latest release, through the proxy (api.github.com is allowlisted).
+      // A GitHub rate-limit reply also proves reachability. The fixtures below exercise release content.
       const live =
         await R(`const res = await window.dggDesktop.http({ url: ${JSON.stringify(LATEST_RELEASE_API)}, headers: { Accept: 'application/vnd.github+json' } });
-        let tag = null; try { tag = JSON.parse(res.body).tag_name; } catch {}
-        return { ok: res.ok, status: res.status, tag }`);
+        let body = {}; try { body = JSON.parse(res.body) ?? {}; } catch {}
+        const rateLimited = [403, 429].includes(res.status) &&
+          /^https:\\/\\/docs\\.github\\.com\\/rest\\//.test(body.documentation_url) && /rate limit/i.test(body.message);
+        return { ok: res.ok, status: res.status, tag: body.tag_name, rateLimited }`);
       check(
         'updates: GitHub’s latest release is reachable through the proxy',
-        live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag),
+        (live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag)) || live.rateLimited,
         live,
       );
 
@@ -1742,6 +1765,22 @@ function restartPhase(ctx, phase) {
     const R = (code) => wc.executeJavaScript(`(async () => { const c = window.__dggChat; ${code} })()`);
     await waitFor(() => wc.executeJavaScript('!!window.__dggChat'));
     await serveRelease(R, 'v0.0.0');
+    if (phase === 'restart-3') {
+      const applied = await waitFor(
+        () =>
+          R(`const skin = c.skins.active;
+          const style = getComputedStyle(document.documentElement);
+          return c.skins.isLoaded && skin.id === ${JSON.stringify(RESTART_SKIN)} && style.colorScheme === 'light' &&
+            style.getPropertyValue('--accent').trim() === skin.colors.accent;`),
+        5000,
+      );
+      check(
+        'the selected accent skin and its palette survived the restart',
+        applied && settings().skin === RESTART_SKIN,
+      );
+      app.exit(failed ? 1 : 0);
+      return;
+    }
     const ses = dggSession();
     if (phase === 'restart-1') {
       const base = { url: 'https://www.destiny.gg', domain: '.destiny.gg', path: '/', secure: true, httpOnly: true };
@@ -1947,6 +1986,16 @@ function restartPhase(ctx, phase) {
     check(
       'Settings shows the saved upload site after the restart',
       (await R("return document.querySelector('[data-menu=settings] select[name=app-uploadHost]').value")) === 'imgur',
+    );
+    await R(`const select = document.querySelector('[data-menu=settings] select[name=app-skin]');
+      select.value = ${JSON.stringify(RESTART_SKIN)};
+      select.dispatchEvent(new Event('change'));`);
+    check(
+      'the built-in accent skin is selected and saved before quitting',
+      await waitFor(
+        () => settings().skin === RESTART_SKIN && R(`return c.skins.active.id === ${JSON.stringify(RESTART_SKIN)}`),
+        5000,
+      ),
     );
     app.exit(failed ? 1 : 0);
   })().catch((err) => {

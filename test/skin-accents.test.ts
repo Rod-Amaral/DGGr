@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { builtinSkin } from '../src/renderer/core/skins/builtins';
+import { BUILTIN_SKINS, builtinSkin } from '../src/renderer/core/skins/builtins';
 import { skinCss } from '../src/renderer/core/skins/css';
-import { colorDefault, emptySkin } from '../src/renderer/core/skins/model';
+import { colorDefault, emptySkin, parseSkinText, serializeSkin } from '../src/renderer/core/skins/model';
+import chatGptSkins from './fixtures/chatgpt-skins.json';
 
 /** WCAG contrast ratio for the opaque sRGB colours used by these presets. */
 function contrast(foreground: string, background: string): number {
@@ -17,9 +18,27 @@ function contrast(foreground: string, background: string): number {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-describe.each(['paper-mint', 'blue-hour', 'plum-ink'])('%s', (id) => {
+const accents = { 'paper-mint': 'light', 'blue-hour': 'dark', 'plum-ink': 'dark', ...chatGptSkins };
+
+it('registers each accent skin with a unique ID, display name, background and accent', () => {
+  const skins = BUILTIN_SKINS.filter((skin) => Object.hasOwn(accents, skin.id));
+  expect(skins.map((skin) => skin.id).sort()).toEqual(Object.keys(accents).sort());
+  for (const values of [
+    skins.map((skin) => skin.name),
+    ...['bg', 'accent'].map((key) => skins.map((s) => s.colors[key])),
+  ]) {
+    expect(new Set(values).size).toBe(skins.length);
+  }
+});
+
+describe.each(Object.entries(accents))('%s', (id, scheme) => {
   const skin = builtinSkin(id)!;
   const color = (key: string) => skin.colors[key] ?? colorDefault(key);
+
+  it('keeps its data and native control scheme through export and import', () => {
+    expect(parseSkinText(serializeSkin(skin))).toEqual({ ok: true, skin, dropped: [] });
+    expect(skinCss(skin).includes('color-scheme: light')).toBe(scheme === 'light');
+  });
 
   it('keeps chat text, names, links, menu labels and buttons readable', () => {
     const chatColors = ['text', 'name', 'link', 'link-visited', 'text-muted', 'text-faint', 'green'].map(color);
@@ -28,19 +47,19 @@ describe.each(['paper-mint', 'blue-hour', 'plum-ink'])('%s', (id) => {
       if (style.color2) chatColors.push(style.color2);
     }
     const backgrounds = ['bg', 'historical-bg', 'highlight-bg', 'whisper-bg', 'bg-panel', 'bg-hover'].map(color);
-    if (id === 'paper-mint') {
-      // The optional 14% black tag tint makes the darkest tagged row on Paper Mint.
+    if (scheme === 'light') {
+      // The optional 14% black tag tint makes the darkest tagged row on a light skin.
       const base = color('bg');
       const channel = (start: number) => Math.round(parseInt(base.slice(start, start + 2), 16) * 0.86);
       backgrounds.push(`#${[1, 3, 5].map((start) => channel(start).toString(16).padStart(2, '0')).join('')}`);
     }
     for (const background of backgrounds) {
-      for (const fg of chatColors) {
-        expect(contrast(fg, background), `${fg} on ${background}`).toBeGreaterThanOrEqual(4.5);
-      }
+      const failures = chatColors.filter((foreground) => contrast(foreground, background) < 4.5);
+      expect(failures, `low-contrast foregrounds on ${background}`).toEqual([]);
     }
-    expect(contrast(color('text-muted'), color('bg-panel'))).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(color('on-accent'), color('accent-strong'))).toBeGreaterThanOrEqual(4.5);
+    for (const button of ['accent', 'accent-strong']) {
+      expect(contrast(color('on-accent'), color(button)), `button label on ${button}`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
 

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_SKINS, builtinSkin } from '../src/renderer/core/skins/builtins';
 import { skinCss } from '../src/renderer/core/skins/css';
+import chatGptSkins from './fixtures/chatgpt-skins.json';
 import {
   bytesToDataUrl,
   cleanText,
@@ -200,6 +201,7 @@ describe('built-in skins', () => {
       'paper-mint',
       'blue-hour',
       'plum-ink',
+      ...Object.keys(chatGptSkins),
     ]);
   });
 

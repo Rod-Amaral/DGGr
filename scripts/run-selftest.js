@@ -2,8 +2,8 @@
 
 // Launches the built app (dist-app/) in self-test mode with throwaway profiles:
 //   1. the full end-to-end test (fresh profile);
-//   2. a restart test: two launches sharing one profile, checking that saved
-//      logins survive a restart (see restartPhase in scripts/selftest.cjs).
+//   2. a restart test: launches sharing one profile, checking that saved
+//      logins, preferences and skins survive (see restartPhase in scripts/selftest.cjs).
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -44,9 +44,10 @@ function cleanup(profile) {
   const restartProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'dgg-selftest-restart-'));
   const first = await launch(restartProfile, 'restart-1');
   const second = first === 0 ? await launch(restartProfile, 'restart-2') : 1;
+  const third = second === 0 ? await launch(restartProfile, 'restart-3') : 1;
   cleanup(restartProfile);
 
-  const ok = full === 0 && first === 0 && second === 0;
-  console.log(ok ? 'restart test passed' : `restart test: phase exit codes ${first}/${second}`);
+  const ok = full === 0 && first === 0 && second === 0 && third === 0;
+  console.log(ok ? 'restart test passed' : `restart test: phase exit codes ${first}/${second}/${third}`);
   process.exit(ok ? 0 : 1);
 })();
