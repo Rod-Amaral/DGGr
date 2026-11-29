@@ -4,6 +4,13 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-11-29
+
+### Summary
+
+- DGGr tells you when a new version is available.
+- On Android, tap a supported chat link to preview it, then tap again to open it.
+
 ### Added
 
 - **New-version notices:** DGGr checks GitHub for a newer release shortly after start and every 6 hours.
