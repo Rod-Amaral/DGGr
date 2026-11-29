@@ -4,6 +4,12 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-11-29
+
+### Summary
+
+- Bug fixes
+
 ### Fixed
 
 - Custom highlights survive quitting right after saving. Profile settings keep the latest edit when several saves overlap.
