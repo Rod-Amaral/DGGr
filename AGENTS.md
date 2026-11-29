@@ -21,6 +21,7 @@ npm run dist:win           # package Windows (on Windows)
 npm run dist:linux:wsl     # test + package Linux from Windows via WSL
 npm run clean              # remove dist-app/ and intermediate files in dist/
 npm run android:apk        # Android prototype: web bundle → cap sync → debug APK (see docs/ANDROID.md)
+npm run android:selftest   # Android end-to-end checks in an emulator (guest; starts one if needed)
 ```
 
 On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Git Bash, prefix commands with `export PATH="/c/Program Files/nodejs:$PATH";`.
@@ -37,7 +38,12 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
 8. **Don't bypass third-party bot or anti-abuse protection.** For example, don't spoof browser fingerprints to get past Twitch's login check. Offer a legitimate alternative, like the system browser.
 9. **Secrets:** never log, print, commit or send cookies (`sid`, `rememberme`), tokens or passwords. Never type credentials into login forms for the user; the user enters those themselves.
 10. **License and attribution.** Code is CC BY-SA 3.0, design is CC BY-NC-ND 3.0 ([LICENSE.md](LICENSE.md)). When porting logic from destinygg/chat-gui, add the attribution header comment to the file and list it in `LICENSE.md`.
-11. **Don't send messages to destiny.gg chat from tests or automation.** Tests run as a guest and inject server frames locally (`source.dispatchRaw`).
+11. **Never send real messages to destiny.gg chat, and never log in to an account.** This applies to tests, automation and manual checks during development, on desktop, Android and the emulator.
+    - Tests run as a **guest**. They inject server frames locally (`chat.source.dispatchRaw`) and simulate a logged-in user in the page (`chat.setUser(...)`), never on the server.
+    - Don't type, submit or reuse the user's credentials: passwords, login keys, `sid`/`rememberme` cookies or QR login codes. That includes ones visible on their screen or phone. Fake values that destiny.gg rejects are fine.
+    - Don't send whispers, chat lines, votes or mod actions to the real chat, not even "just a test".
+    - Logged-in behaviour is checked by the user. Give them a short manual checklist (see Definition of done).
+    - Don't drive the user's own phone or take screenshots of it while they use it (it can show secrets). Automated Android checks run in an emulator (`npm run android:selftest`), or on a phone the user has set aside for testing (`node scripts/android-selftest.mjs --serial <serial> --test-device`). Never on their personal phone.
 12. **User settings and preferences persist.** Every setting or preference the user can change must be saved durably and restored on the next start, with no "reset on restart".
     - **Chat settings:** `core/settings.ts`, kept in the app's localStorage and synced to the dgg profile.
     - **App-only preferences:** a field in `WindowSettings`/`AppPrefs` in `src/main/main.ts`, saved to `window-settings.json`.
@@ -49,6 +55,7 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
 - `npm run check` passes.
 - New pure logic has unit tests in `test/`.
 - Behaviour changes to protocol, rendering, menus, login or IPC: `npm run selftest` passes, with a check added in `scripts/selftest.cjs` for the new behaviour.
+- Android changes (`src/android/`, `android/`): `npm run android:selftest` passes, with a check added in `scripts/android-selftest.mjs`.
 - New settings or preferences survive a restart (rule 12), checked by the restart self-test.
 - `CHANGELOG.md` has an entry under _Unreleased_.
 - Docs are updated when behaviour, architecture or the protocol understanding changes.

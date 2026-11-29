@@ -1,0 +1,46 @@
+// Durable web storage on Android (AGENTS.md rule 12). The WebView writes
+// localStorage to disk lazily, so a setting changed shortly before Android kills
+// the app (or the user swipes it away) can be lost. Every localStorage write is
+// mirrored to native app storage (written at once), and on start the native copy
+// is restored before the chat client reads its settings.
+
+import { DggNative } from './native';
+
+export async function restoreDurableStorage(): Promise<void> {
+  let items: Record<string, string> = {};
+  try {
+    items = (await DggNative.storageGetAll()).items ?? {};
+  } catch {
+    return; // no native copy available: keep what the WebView has
+  }
+  const store = window.localStorage;
+  // Native copy wins (it's the one written synchronously).
+  for (const [key, value] of Object.entries(items)) {
+    if (typeof value === 'string' && store.getItem(key) !== value) store.setItem(key, value);
+  }
+  // First run with mirroring: copy what's only in the WebView.
+  for (let i = 0; i < store.length; i += 1) {
+    const key = store.key(i);
+    if (key !== null && !(key in items)) void DggNative.storageSet({ key, value: store.getItem(key) ?? '' });
+  }
+}
+
+/** Mirrors later localStorage writes to native storage. */
+export function mirrorStorageWrites(): void {
+  const store = window.localStorage;
+  const setItem = store.setItem.bind(store);
+  const removeItem = store.removeItem.bind(store);
+  const clear = store.clear.bind(store);
+  store.setItem = (key: string, value: string) => {
+    setItem(key, value);
+    void DggNative.storageSet({ key: String(key), value: String(value) }).catch(() => {});
+  };
+  store.removeItem = (key: string) => {
+    removeItem(key);
+    void DggNative.storageRemove({ key: String(key) }).catch(() => {});
+  };
+  store.clear = () => {
+    clear();
+    void DggNative.storageClear().catch(() => {});
+  };
+}

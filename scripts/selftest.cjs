@@ -747,6 +747,42 @@ module.exports = function selftest(ctx) {
     );
     await run('/exit');
 
+    // "…only from people I've tagged": untagged senders don't notify, tagged ones do.
+    await R(
+      "window.dggDesktop.prefs.set('notifyMentionsTaggedOnly', true); window.dggDesktop.prefs.set('notifyWhispersTaggedOnly', true); return true",
+    );
+    await waitFor(() => settings().notifyMentionsTaggedOnly && settings().notifyWhispersTaggedOnly, 3000);
+    win.hide();
+    await wait(200);
+    notes.length = 0;
+    await sim(`MSG ${JSON.stringify({ ...user('UntaggedGuy'), timestamp: Date.now(), data: `${me} hello` })}`);
+    await sim(
+      `PRIVMSG ${JSON.stringify({ ...user('UntaggedGuy'), timestamp: Date.now(), data: 'psst', messageid: 457 })}`,
+    );
+    await wait(400);
+    check(
+      'tagged-only: untagged senders do not notify',
+      notes.length === 0,
+      notes.map((n) => n.title),
+    );
+    await R("c.taggedNicks.set('taggedpal', 'green'); return true");
+    await sim(`MSG ${JSON.stringify({ ...user('TaggedPal'), timestamp: Date.now(), data: `${me} hey` })}`);
+    await sim(
+      `PRIVMSG ${JSON.stringify({ ...user('TaggedPal'), timestamp: Date.now(), data: 'psst', messageid: 458 })}`,
+    );
+    await waitFor(() => notes.length >= 2, 3000);
+    check(
+      'tagged-only: tagged senders still notify (mention and whisper)',
+      notes.some((n) => n.title === 'TaggedPal mentioned you') && notes.some((n) => n.title === 'TaggedPal whispered'),
+      notes.map((n) => n.title),
+    );
+    await R(
+      "c.taggedNicks.delete('taggedpal'); window.dggDesktop.prefs.set('notifyMentionsTaggedOnly', false); window.dggDesktop.prefs.set('notifyWhispersTaggedOnly', false); return true",
+    );
+    await waitFor(() => !settings().notifyMentionsTaggedOnly && !settings().notifyWhispersTaggedOnly, 3000);
+    win.show();
+    await wait(200);
+
     await R("window.dggDesktop.prefs.set('notifyMentions', false); return true");
     await waitFor(() => settings().notifyMentions === false, 3000);
     win.hide();
@@ -924,6 +960,43 @@ module.exports = function selftest(ctx) {
     kw.close();
     await waitFor(() => !getCookieWindow(), 3000);
 
+    // "Log in on your phone": no code for a guest; a QR image for a saved login; only its own window may ask.
+    ctx.openPhoneLogin();
+    await waitFor(() => !!ctx.getPhoneLoginWindow(), 5000);
+    const pw = ctx.getPhoneLoginWindow();
+    await waitFor(() => pw.webContents.executeJavaScript('!!window.phoneLogin'), 10000);
+    const guestCode = await pw.webContents.executeJavaScript('window.phoneLogin.code()');
+    check('phone login: no code for a guest', guestCode && guestCode.ok === false, guestCode);
+    const phoneKey = 'q'.repeat(40);
+    await dggSession().cookies.set({
+      url: 'https://www.destiny.gg',
+      domain: '.destiny.gg',
+      path: '/',
+      secure: true,
+      httpOnly: true,
+      name: 'authtoken',
+      value: phoneKey,
+      expirationDate: Date.now() / 1000 + 600,
+    });
+    const keyCode = await pw.webContents.executeJavaScript('window.phoneLogin.code()');
+    check(
+      'phone login: a saved login becomes a QR image (not text)',
+      keyCode && keyCode.ok === true && /^data:image\/gif;base64,/.test(keyCode.dataUrl) && keyCode.kind === 'key',
+      keyCode && { ok: keyCode.ok, kind: keyCode.kind },
+    );
+    check('phone login: the window is protected from screen capture', pw.isContentProtected?.() !== false);
+    const chatSide = await getMainWindow().webContents.executeJavaScript(
+      '({ api: typeof window.phoneLogin, open: typeof window.dggDesktop.auth.loginOnPhone })',
+    );
+    check(
+      'phone login: the chat UI can only open the window, not read the code',
+      chatSide.api === 'undefined' && chatSide.open === 'function',
+      chatSide,
+    );
+    await dggSession().cookies.remove('https://www.destiny.gg', 'authtoken');
+    pw.close();
+    await waitFor(() => !ctx.getPhoneLoginWindow(), 3000);
+
     // --- security --------------------------------------------------------------
     const blocked = await R("return (await window.dggDesktop.http({ url: 'https://example.com/' })).body");
     check('HTTP proxy refuses non-allowlisted hosts', blocked === 'blocked', blocked);
@@ -984,7 +1057,7 @@ function restartPhase(ctx, phase) {
       check('saved a login key', (await R('return await window.dggDesktop.auth.savedLogin()')) === 'key');
       // User preferences: an app pref (upload site), a notification toggle and a chat setting.
       await R(
-        "window.dggDesktop.prefs.setUploadHost('imgur'); window.dggDesktop.prefs.setLitterboxExpiry('72h'); window.dggDesktop.prefs.set('notifyWhispers', false); c.set('showtime', true); return true",
+        "window.dggDesktop.prefs.setUploadHost('imgur'); window.dggDesktop.prefs.setLitterboxExpiry('72h'); window.dggDesktop.prefs.set('notifyWhispers', false); window.dggDesktop.prefs.set('notifyMentionsTaggedOnly', true); c.set('showtime', true); return true",
       );
       await waitFor(
         () =>
@@ -1028,7 +1101,10 @@ function restartPhase(ctx, phase) {
       settings().uploadHost === 'imgur' && prefs.uploadHost === 'imgur',
       prefs.uploadHost,
     );
-    check('notification preference survived the restart', prefs.notifyWhispers === false);
+    check(
+      'notification preferences survived the restart',
+      prefs.notifyWhispers === false && prefs.notifyMentionsTaggedOnly === true,
+    );
     check(
       'Litterbox expiry survived the restart',
       settings().litterboxExpiry === '72h' && prefs.litterboxExpiry === '72h',

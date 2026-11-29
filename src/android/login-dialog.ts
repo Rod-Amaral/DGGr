@@ -2,6 +2,7 @@
 // two website session cookies. Values go straight to the native side; the web
 // view never keeps them.
 
+import { decodePhoneLogin } from '../shared/phone-login';
 import { h } from '../renderer/ui/dom';
 
 const KEY_PAGE = 'https://www.destiny.gg/profile/developer';
@@ -11,6 +12,8 @@ interface Options {
   mode: 'key' | 'cookies';
   submitKey(key: string): Promise<{ ok: boolean; error?: string }>;
   submitCookies(sid: string, rememberme: string): Promise<{ ok: boolean; error?: string }>;
+  /** "Scan from desktop": the QR code DGGr on a computer shows (File › Log In on Your Phone…). */
+  scanQr(): Promise<{ value?: string; cancelled?: boolean }>;
   openUrl(url: string): void;
   onLoggedIn(): void;
 }
@@ -47,6 +50,12 @@ export function showLoginDialog(opts: Options): void {
     placeholder: 'rememberme',
   });
 
+  const scan = h('button', { type: 'button', class: 'btn btn-primary android-scan' }, 'Scan from desktop');
+  const scanHelp = h(
+    'p',
+    { class: 'muted small' },
+    'Logged in on DGGr on your computer? Open File › Log In on Your Phone… there, show the code and scan it. This gives the full login (whisper list included).',
+  );
   const keyTab = h('button', { type: 'button', class: 'android-tab' }, 'Login key');
   const cookieTab = h('button', { type: 'button', class: 'android-tab' }, 'Session cookies');
   const openKeyPage = h('button', { type: 'button', class: 'link-btn' }, 'Open Profile › Developer');
@@ -89,6 +98,9 @@ export function showLoginDialog(opts: Options): void {
     'form',
     { class: 'android-login-sheet' },
     h('h3', null, 'Log in to destiny.gg'),
+    scan,
+    scanHelp,
+    h('p', { class: 'android-or muted small' }, 'or'),
     h('div', { class: 'android-tabs' }, keyTab, cookieTab),
     keyPane,
     cookiePane,
@@ -106,6 +118,38 @@ export function showLoginDialog(opts: Options): void {
     cookieTab.classList.toggle('active', m === 'cookies');
     status.textContent = '';
   };
+  scan.addEventListener('click', async () => {
+    status.className = 'android-login-status';
+    status.textContent = '';
+    scan.disabled = true;
+    try {
+      const res = await opts.scanQr();
+      if (res.cancelled) return;
+      const decoded = decodePhoneLogin(res.value ?? '');
+      if (!decoded.ok) {
+        status.className = 'android-login-status err';
+        status.textContent = decoded.error;
+        return;
+      }
+      const login = decoded.login;
+      const saved =
+        login.kind === 'key'
+          ? await opts.submitKey(login.key)
+          : await opts.submitCookies(login.sid ?? '', login.rememberme ?? '');
+      if (!saved.ok) {
+        status.className = 'android-login-status err';
+        status.textContent = saved.error ?? 'Login failed.';
+        return;
+      }
+      closeLoginDialog();
+      opts.onLoggedIn();
+    } catch (err) {
+      status.className = 'android-login-status err';
+      status.textContent = err instanceof Error ? err.message : 'The scanner isn’t available.';
+    } finally {
+      scan.disabled = false;
+    }
+  });
   keyTab.addEventListener('click', () => setMode('key'));
   cookieTab.addEventListener('click', () => setMode('cookies'));
   cancel.addEventListener('click', () => closeLoginDialog());

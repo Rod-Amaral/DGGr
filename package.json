@@ -39,7 +39,8 @@
     "android:web": "node scripts/build-android.mjs && cap sync android",
     "android:apk": "npm run android:web && node scripts/android-gradle.mjs assembleDebug",
     "android:release": "npm run android:web && node scripts/android-gradle.mjs assembleRelease",
-    "android:icons": "electron scripts/android-icons.js"
+    "android:icons": "electron scripts/android-icons.js",
+    "android:selftest": "npm run android:apk && node scripts/android-selftest.mjs"
   },
   "build": {
     "appId": "dggr.desktop.app",
@@ -104,6 +105,7 @@
     "linkifyjs": "4.4.0",
     "md5": "2.3.0",
     "prettier": "3.10.1",
+    "qrcode-generator": "2.0.4",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
     "ws": "8.23.1"

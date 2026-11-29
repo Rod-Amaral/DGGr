@@ -41,6 +41,7 @@ const bridge: DesktopBridge = {
     logout: () => ipcRenderer.send(IPC.logout),
     cookieLogin: () => ipcRenderer.send(IPC.cookieLogin),
     loginWithKey: () => ipcRenderer.send(IPC.loginKey),
+    loginOnPhone: () => ipcRenderer.send(IPC.phoneLoginOpen),
     savedLogin: () => ipcRenderer.invoke(IPC.savedLogin),
     onChanged: (listener: () => void) => subscribe<void>(IPC.authChanged, () => listener()),
   },
@@ -57,6 +58,7 @@ const bridge: DesktopBridge = {
       title: String(n.title ?? ''),
       body: String(n.body ?? ''),
       nick: n.nick === undefined ? undefined : String(n.nick),
+      tagged: n.tagged === true,
     }),
   onNotificationClick: (listener: (click: { kind: NotificationKind; nick?: string }) => void) =>
     subscribe<{ kind: NotificationKind; nick?: string }>(IPC.notificationClick, listener),

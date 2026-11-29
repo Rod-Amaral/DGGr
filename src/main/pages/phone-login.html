@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"
+    />
+    <title>Log in on your phone</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        padding: 20px 22px;
+        background: #1a1a1a;
+        color: #d6d8dd;
+        font:
+          14px/1.45 'Segoe UI',
+          system-ui,
+          sans-serif;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 18px;
+        color: #f1f2f4;
+      }
+      ol {
+        margin: 8px 0 14px;
+        padding-left: 20px;
+      }
+      .warn {
+        padding: 10px 12px;
+        border-radius: 6px;
+        background: #3a2410;
+        color: #ffd29a;
+        font-size: 13px;
+      }
+      .qr-box {
+        display: grid;
+        place-items: center;
+        min-height: 300px;
+        margin: 14px 0 8px;
+        border-radius: 8px;
+        background: #101114;
+      }
+      .qr-box img {
+        width: 280px;
+        height: 280px;
+        image-rendering: pixelated;
+        border-radius: 6px;
+      }
+      .muted {
+        color: #8b8f98;
+        font-size: 13px;
+      }
+      .err {
+        color: #ff8a80;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+      }
+      button {
+        padding: 8px 16px;
+        border: 1px solid #3a3d44;
+        border-radius: 6px;
+        background: #26282d;
+        color: #f1f2f4;
+        font: inherit;
+        cursor: pointer;
+      }
+      button.primary {
+        border-color: #2563eb;
+        background: #2563eb;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Log in on your phone</h1>
+    <ol>
+      <li>On your phone, open DGGr and tap <b>Log in</b> › <b>Scan from desktop</b>.</li>
+      <li>Click <b>Show code</b> here and scan it. The code disappears after 60 seconds.</li>
+    </ol>
+    <p class="warn">
+      This code is your destiny.gg login. Anyone who scans or photographs it can use your account (a website login stays
+      valid for a month or two, and destiny.gg can't revoke it). Don't show it on stream or in a screenshot.
+    </p>
+    <div class="qr-box" id="box">
+      <button class="primary" id="show" type="button">Show code</button>
+      <img id="qr" alt="Login QR code" hidden />
+      <p class="err" id="error" hidden></p>
+    </div>
+    <div class="row">
+      <span class="muted" id="status"></span>
+      <button id="close" type="button">Close</button>
+    </div>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const VISIBLE_MS = 60000;
+      let timer = 0;
+
+      function hide(message) {
+        clearInterval(timer);
+        $('qr').hidden = true;
+        $('qr').removeAttribute('src');
+        $('show').hidden = false;
+        $('show').textContent = 'Show code again';
+        $('status').textContent = message || '';
+      }
+
+      $('show').addEventListener('click', async () => {
+        $('error').hidden = true;
+        $('show').disabled = true;
+        const res = await window.phoneLogin.code().catch(() => null);
+        $('show').disabled = false;
+        if (!res || !res.ok) {
+          $('error').textContent = (res && res.error) || 'Could not make a code.';
+          $('error').hidden = false;
+          return;
+        }
+        $('show').hidden = true;
+        $('qr').src = res.dataUrl;
+        $('qr').hidden = false;
+        const until = Date.now() + VISIBLE_MS;
+        const tick = () => {
+          const left = Math.ceil((until - Date.now()) / 1000);
+          if (left <= 0) return hide('The code was hidden. Show it again if you need it.');
+          $('status').textContent = `${res.kind === 'key' ? 'Login key' : 'Website login'} · hides in ${left}s`;
+        };
+        tick();
+        timer = setInterval(tick, 500);
+      });
+      $('close').addEventListener('click', () => window.close());
+      // Hide the code when the window loses focus (e.g. a screenshot tool or another window in front).
+      window.addEventListener('blur', () => {
+        if (!$('qr').hidden) hide('The code was hidden when the window lost focus.');
+      });
+    </script>
+  </body>
+</html>

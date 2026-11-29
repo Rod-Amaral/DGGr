@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.database.Cursor;
 import android.content.pm.PackageInfo;
@@ -32,6 +33,10 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.mlkit.vision.barcode.common.Barcode;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanner;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -318,6 +323,36 @@ public class DggNativePlugin extends Plugin {
 
     // -------------------------------------------------------------------- login
 
+    /**
+     * "Scan from desktop": Google's QR scanner (in Play services, so DGGr needs
+     * no camera permission). Returns the raw text; the web side checks it
+     * (src/shared/phone-login.ts) and logs in with setLoginKey/setSessionCookies.
+     */
+    @PluginMethod
+    public void scanLoginQr(PluginCall call) {
+        if (getActivity() == null) {
+            call.reject("No screen to scan from.");
+            return;
+        }
+        GmsBarcodeScannerOptions options = new GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .build();
+        GmsBarcodeScanner scanner = GmsBarcodeScanning.getClient(getActivity(), options);
+        scanner.startScan()
+                .addOnSuccessListener(barcode -> {
+                    JSObject r = new JSObject();
+                    String raw = barcode.getRawValue();
+                    r.put("value", raw == null ? "" : raw);
+                    call.resolve(r);
+                })
+                .addOnCanceledListener(() -> {
+                    JSObject r = new JSObject();
+                    r.put("cancelled", true);
+                    call.resolve(r);
+                })
+                .addOnFailureListener(e -> call.reject("The scanner isn't available (it needs Google Play services)."));
+    }
+
     private static JSObject loginResult(boolean ok, @Nullable String error) {
         JSObject r = new JSObject();
         r.put("ok", ok);
@@ -493,6 +528,51 @@ public class DggNativePlugin extends Plugin {
         });
     }
 
+    // ------------------------------------------------------- durable storage
+
+    /**
+     * A copy of the web view's localStorage that is written to disk at once
+     * (the WebView flushes lazily, so a setting changed just before Android
+     * kills the app could be lost). Holds settings only: no cookies or keys.
+     */
+    private SharedPreferences webStorage() {
+        return getContext().getSharedPreferences("dggr_webstorage", Context.MODE_PRIVATE);
+    }
+
+    @PluginMethod
+    public void storageGetAll(PluginCall call) {
+        JSObject items = new JSObject();
+        for (java.util.Map.Entry<String, ?> e : webStorage().getAll().entrySet()) {
+            if (e.getValue() instanceof String) items.put(e.getKey(), (String) e.getValue());
+        }
+        JSObject r = new JSObject();
+        r.put("items", items);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void storageSet(PluginCall call) {
+        String key = call.getString("key");
+        String value = call.getString("value");
+        if (key != null && value != null && key.length() <= 512 && value.length() <= 1_000_000) {
+            webStorage().edit().putString(key, value).commit();
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void storageRemove(PluginCall call) {
+        String key = call.getString("key");
+        if (key != null) webStorage().edit().remove(key).commit();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void storageClear(PluginCall call) {
+        webStorage().edit().clear().commit();
+        call.resolve();
+    }
+
     // -------------------------------------------------------------------- misc
 
     @PluginMethod
@@ -544,7 +624,7 @@ public class DggNativePlugin extends Plugin {
      * the desktop app's main process).
      */
     @PluginMethod
-    public void notify(PluginCall call) {
+    public void showNotification(PluginCall call) {
         String kind = "whisper".equals(call.getString("kind")) ? "whisper" : "mention";
         String title = call.getString("title", "");
         String body = call.getString("body", "");

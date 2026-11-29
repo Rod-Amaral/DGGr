@@ -1,12 +1,13 @@
 # Testing
 
-| Command                | What it does                                                               | When                                                                                        |
-| ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `npm run typecheck`    | `tsc` strict, no emit                                                      | always                                                                                      |
-| `npm run format:check` | Prettier                                                                   | always (`npm run format` fixes)                                                             |
-| `npm test`             | vitest unit tests (`test/*.test.ts`)                                       | always                                                                                      |
-| `npm run check`        | all of the above + build                                                   | before every commit                                                                         |
-| `npm run selftest`     | launches the real app against **live destiny.gg** as a guest and drives it | before a release, and after any change to protocol handling, rendering, menus, login or IPC |
+| Command                    | What it does                                                                                           | When                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `npm run typecheck`        | `tsc` strict, no emit                                                                                  | always                                                                                      |
+| `npm run format:check`     | Prettier                                                                                               | always (`npm run format` fixes)                                                             |
+| `npm test`                 | vitest unit tests (`test/*.test.ts`)                                                                   | always                                                                                      |
+| `npm run check`            | all of the above + build                                                                               | before every commit                                                                         |
+| `npm run selftest`         | launches the real app against **live destiny.gg** as a guest and drives it                             | before a release, and after any change to protocol handling, rendering, menus, login or IPC |
+| `npm run android:selftest` | installs the debug APK in an **emulator** (starts one if needed) and drives the Android app as a guest | after any change to `src/android/` or `android/`, and before a release                      |
 
 ## Unit tests (`test/`)
 
@@ -15,6 +16,22 @@
 - `transport.test.ts`: `/embed/chat` config scraping (fixture `test/fixtures/embed-chat.html`). Also the websocket transport against a **local** ws server, proving Cookie/Origin/User-Agent are sent, and the renderer source's backoff.
 
 Put pure logic in `src/renderer/core/` so it can be tested here without a DOM.
+
+## Android self-test (`scripts/android-selftest.mjs`)
+
+`npm run android:selftest` builds the debug APK, installs it fresh in an emulator, and drives the app through the WebView's DevTools socket. Only debug builds open that socket.
+
+It checks:
+
+- the guest connection, the phone layout, emotes, and rendering of injected frames (red NSFW links);
+- highlights for a simulated user, and back closing sheets;
+- the login sheet (opened, never submitted);
+- background behaviour: no service by default and reconnecting on return, or the "Stay connected" service;
+- notifications and the tagged-only filter;
+- a screen off/on stress loop: the crash regression from `ForegroundServiceDidNotStartInTimeException`;
+- settings surviving a restart.
+
+It refuses to run on a real phone, because it uninstalls the app. The exception is a phone set aside for testing, named explicitly with `--serial <serial> --test-device`. Like the desktop self-test, it never sends anything to chat and never logs in.
 
 ## End-to-end self-test (`scripts/selftest.cjs`)
 

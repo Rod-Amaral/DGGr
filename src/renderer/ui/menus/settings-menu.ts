@@ -114,7 +114,17 @@ export class SettingsMenu extends Menu {
         'Notify when mentioned',
         'Desktop notification when someone mentions you (or a highlight matches) while the app is in the background',
       ],
+      [
+        'notifyMentionsTaggedOnly',
+        '…only from people I’ve tagged',
+        'Mention notifications only from users you tagged with /tag',
+      ],
       ['notifyWhispers', 'Notify on whispers', 'Desktop notification for whispers while the app is in the background'],
+      [
+        'notifyWhispersTaggedOnly',
+        '…only from people I’ve tagged',
+        'Whisper notifications only from users you tagged with /tag',
+      ],
       [
         'closeToTray',
         'Keep running in the tray when closed',
@@ -143,7 +153,10 @@ export class SettingsMenu extends Menu {
       const input = h('input', { type: 'checkbox', name: `app-${key}` });
       input.addEventListener('change', () => this.chat.bridge.prefs.set(key, input.checked));
       this.prefInputs.set(key, input);
-      box.append(h('label', { class: 'setting check', title }, input, h('span', null, label)));
+      const sub = key.endsWith('TaggedOnly');
+      box.append(
+        h('label', { class: sub ? 'setting check sub' : 'setting check', title }, input, h('span', null, label)),
+      );
     }
     this.prefNote = h(
       'p',
@@ -192,7 +205,14 @@ export class SettingsMenu extends Menu {
   private applyPrefs(prefs: AppPrefs | null): void {
     if (!prefs) return;
     for (const [key, input] of this.prefInputs) input.checked = prefs[key] === true;
-    if (document.documentElement.classList.contains('platform-android')) {
+    // "…only from people I've tagged" only means something when its notification is on.
+    const mentionsOn = prefs.notifyMentions && (!this.android() || prefs.closeToTray);
+    const whispersOn = prefs.notifyWhispers && (!this.android() || prefs.closeToTray);
+    const mentionsTagged = this.prefInputs.get('notifyMentionsTaggedOnly');
+    const whispersTagged = this.prefInputs.get('notifyWhispersTaggedOnly');
+    if (mentionsTagged) mentionsTagged.disabled = !mentionsOn;
+    if (whispersTagged) whispersTagged.disabled = !whispersOn;
+    if (this.android()) {
       // Android only delivers notifications while staying connected in the background.
       for (const key of ['notifyMentions', 'notifyWhispers'] as const) {
         const input = this.prefInputs.get(key);
@@ -211,6 +231,10 @@ export class SettingsMenu extends Menu {
     if (prefs.litterboxExpiry) this.expirySelect.value = prefs.litterboxExpiry;
     // Only relevant when Litterbox is the upload site.
     this.expiryRow.hidden = prefs.uploadHost !== 'litterbox';
+  }
+
+  private android(): boolean {
+    return document.documentElement.classList.contains('platform-android');
   }
 
   private field(field: Field): HTMLElement {
@@ -302,6 +326,9 @@ export class SettingsMenu extends Menu {
     logout.addEventListener('click', () => c.bridge.auth.logout());
     const reconnect = h('button', { class: 'btn', type: 'button' }, 'Reconnect');
     reconnect.addEventListener('click', () => c.reconnect());
+    const phone = h('button', { class: 'btn', type: 'button' }, 'Log in on your phone');
+    phone.title = 'Show this login as a QR code to scan with DGGr for Android';
+    phone.addEventListener('click', () => c.bridge.auth.loginOnPhone());
     this.account.replaceChildren(
       h('p', { class: 'muted' }, c.authenticated ? `Logged in as ${c.user.displayName}.` : 'Not logged in.'),
       h(
@@ -310,6 +337,7 @@ export class SettingsMenu extends Menu {
         c.authenticated ? logout : login,
         c.authenticated ? null : cookie,
         c.authenticated ? null : key,
+        c.authenticated && !this.android() ? phone : null,
         reconnect,
       ),
       h('p', { class: 'muted small' }, 'Settings sync with your destiny.gg profile when you are logged in.'),

@@ -547,7 +547,13 @@ export class Chat implements RenderContext {
     // the app (minimised, in the tray, or another window in front). Whether
     // it's shown is the app preference "Notify when mentioned" (main process).
     if (!this.backlogLoading && message.highlighted && !message.ignored && message.user && this.isAway()) {
-      this.notify('mention', `${message.user.displayName} mentioned you`, message.message);
+      this.notify(
+        'mention',
+        `${message.user.displayName} mentioned you`,
+        message.message,
+        undefined,
+        message.user.username,
+      );
     }
     win.update();
   }
@@ -640,10 +646,12 @@ export class Chat implements RenderContext {
   }
 
   /** Desktop notification, shown by the main process (it applies the app prefs). */
-  notify(kind: 'mention' | 'whisper', title: string, body: string, nick?: string): void {
+  notify(kind: 'mention' | 'whisper', title: string, body: string, nick?: string, from?: string): void {
     this.bridge.attention();
     const text = body.substring(0, 4).toLowerCase() === '/me ' ? body.substring(4) : body;
-    this.bridge.notify({ kind, title, body: text, nick });
+    // Lets the "only from people I've tagged" preferences filter (applied by the platform side).
+    const tagged = !!from && this.taggedNicks.has(from.toLowerCase());
+    this.bridge.notify({ kind, title, body: text, nick, tagged });
   }
 
   /** Links from the upload window: add them to the message being written. */
@@ -1224,7 +1232,7 @@ export class Chat implements RenderContext {
       m.target = this.user.username;
       this.addMessage(m);
     }
-    if (this.isAway()) this.notify('whisper', `${data.nick} whispered`, data.data, data.nick);
+    if (this.isAway()) this.notify('whisper', `${data.nick} whispered`, data.data, data.nick, data.nick);
     const win = this.getWindow(n);
     if (win) {
       const m = new UserMessage(data.data, user, data.timestamp);

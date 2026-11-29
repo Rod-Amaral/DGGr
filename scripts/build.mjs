@@ -35,6 +35,7 @@ await Promise.all([
     entryPoints: {
       preload: join(root, 'src/preload/preload.ts'),
       'cookie-preload': join(root, 'src/preload/cookie-preload.ts'),
+      'phone-login-preload': join(root, 'src/preload/phone-login-preload.ts'),
     },
     outdir: out,
     platform: 'node',

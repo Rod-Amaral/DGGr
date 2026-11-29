@@ -14,6 +14,8 @@ export const DEFAULT_ANDROID_PREFS: AppPrefs = {
   // Off by default on Android, and only possible with "Stay connected in the background".
   notifyMentions: false,
   notifyWhispers: false,
+  notifyMentionsTaggedOnly: false,
+  notifyWhispersTaggedOnly: false,
   canStartAtLogin: false,
   uploadHost: 'femboy',
   litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
@@ -34,6 +36,8 @@ export function loadPrefs(storage: StorageLike): AppPrefs {
       notifyMentions: bool(saved.notifyMentions, DEFAULT_ANDROID_PREFS.notifyMentions),
       notifyWhispers: bool(saved.notifyWhispers, DEFAULT_ANDROID_PREFS.notifyWhispers),
       closeToTray: bool(saved.closeToTray, DEFAULT_ANDROID_PREFS.closeToTray),
+      notifyMentionsTaggedOnly: bool(saved.notifyMentionsTaggedOnly, false),
+      notifyWhispersTaggedOnly: bool(saved.notifyWhispersTaggedOnly, false),
       uploadHost: uploadHost(saved.uploadHost).id,
       litterboxExpiry: litterboxExpiry(saved.litterboxExpiry),
     };

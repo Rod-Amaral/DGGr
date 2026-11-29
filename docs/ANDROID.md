@@ -22,6 +22,11 @@ The Android app reuses the chat client unchanged. Only the platform layer is new
 
   `DggCookieJar.java` is the destiny.gg-only cookie store. Cookies with an expiry are kept in app-private storage; session cookies stay in memory only.
 
+Storage and backup:
+
+- **Settings:** chat settings and app preferences live in the web view's `localStorage`. `src/android/storage.ts` mirrors every write to native storage (`dggr_webstorage`, written at once) and restores it before the chat starts, because the WebView flushes lazily.
+- **Backup:** Android backup and device transfer include settings, but never the destiny.gg login (`dggr_cookies`). See `res/xml/backup_rules.xml` and `data_extraction_rules.xml`.
+
 Security properties carried over from desktop:
 
 - The web view's CSP still has `connect-src 'none'`. Every request goes through the native plugin, and cookies and keys never reach JavaScript.
@@ -34,7 +39,15 @@ Desktop-only behaviour is switched off by the `platform-android` class or `touch
 
 **Settings › Stay connected in the background** (`closeToTray`, off by default) starts `ChatConnectionService`, a `remoteMessaging` foreground service with an ongoing "DGGr is connected to chat" notification, while the app is in the background, and stops it on return. Android 13+ asks for notification permission the first time it's turned on.
 
-**Notifications** for mentions and whispers are off by default. Settings only lets you turn them on while "Stay connected in the background" is on, because without a background connection there's nothing to deliver them; destiny.gg has no push. The chat decides what's notification-worthy, as on desktop (a highlighted line or a whisper while the app isn't in front). `DggNativePlugin.notify` shows it in the "Mentions" or "Whispers" channel, and tapping it opens the app at that whisper or mention (`notificationClick`).
+**Notifications** for mentions and whispers are off by default. Settings only lets you turn them on while "Stay connected in the background" is on, because without a background connection there's nothing to deliver them; destiny.gg has no push. The chat decides what's notification-worthy, as on desktop (a highlighted line or a whisper while the app isn't in front). `DggNativePlugin.notify` shows it in the "Mentions" or "Whispers" channel, and tapping it opens the app at that whisper or mention (`notificationClick`). "…only from people I've tagged" limits each kind to senders you tagged with `/tag`; the chat marks each notification `tagged`, and the bridge filters it.
+
+**Log in from the desktop (QR):** DGGr on a computer shows its login as a QR code (**File › Log In on Your Phone…**). `src/shared/phone-login.ts` encodes it as `dggr-login:1:` + base64url JSON of the session cookies or the login key, plus an expiry. The phone scans it with `scanLoginQr` (Google's code scanner in Play services; no camera permission), checks it with the same module and saves it through `setSessionCookies`/`setLoginKey`.
+
+- **Security:** the code is shown only on request, hides after 60 s or on blur, is excluded from screen captures (`setContentProtection`), and is rejected by the phone after 2 minutes.
+- **The expiry is DGGr's own:** destiny.gg's `rememberme` cookie is a stateless token the site can't revoke.
+- **Desktop code generation:** only the main process makes the code, and only for its own window. The chat UI can only open that window.
+
+**Whispers with a login key:** the whisper list comes from the website API, which needs a website session; a login key only logs in to chat. The list says so. Whispers you receive still open, and `/w` still works. **Scan from desktop**, session cookies or in-app sign-in (next phase) give the full inbox.
 
 **Uploads** work differently from desktop, where the host's page opens in a window. On Android, the upload button:
 

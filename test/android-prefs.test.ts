@@ -25,8 +25,11 @@ describe('Android app preferences', () => {
       notifyWhispers: false,
       uploadHost: 'litterbox',
       litterboxExpiry: '24h',
+      notifyWhispersTaggedOnly: true,
     });
     const again = loadPrefs(storage);
+    expect(again.notifyWhispersTaggedOnly).toBe(true);
+    expect(again.notifyMentionsTaggedOnly).toBe(false);
     expect(again.notifyWhispers).toBe(false);
     expect(again.uploadHost).toBe('litterbox');
     expect(again.litterboxExpiry).toBe('24h');

@@ -32,6 +32,8 @@ import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
 import { chatCookieHeader, KEY_COOKIE, savedLogin, SESSION_COOKIES } from './auth-cookies';
 import { DggSocket } from './dgg-socket';
 import { FEEDBACK_NOTE } from '../shared/feedback';
+import { encodePhoneLogin, PHONE_LOGIN_TTL_MS, type PhoneLogin } from '../shared/phone-login';
+import qrcode from 'qrcode-generator';
 import {
   DEFAULT_LITTERBOX_EXPIRY,
   DEFAULT_UPLOAD_HOST,
@@ -105,6 +107,8 @@ interface WindowSettings {
   startAtLogin: boolean;
   notifyMentions: boolean;
   notifyWhispers: boolean;
+  notifyMentionsTaggedOnly: boolean;
+  notifyWhispersTaggedOnly: boolean;
   /** The "still running in the tray" hint was shown once. */
   trayHintShown: boolean;
   uploadHost: UploadHostId;
@@ -121,6 +125,8 @@ const DEFAULT_SETTINGS: WindowSettings = {
   startAtLogin: false,
   notifyMentions: true,
   notifyWhispers: true,
+  notifyMentionsTaggedOnly: false,
+  notifyWhispersTaggedOnly: false,
   trayHintShown: false,
   uploadHost: DEFAULT_UPLOAD_HOST,
   litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
@@ -634,13 +640,22 @@ function appPrefs(): AppPrefs {
     startAtLogin: settings.startAtLogin,
     notifyMentions: settings.notifyMentions,
     notifyWhispers: settings.notifyWhispers,
+    notifyMentionsTaggedOnly: settings.notifyMentionsTaggedOnly,
+    notifyWhispersTaggedOnly: settings.notifyWhispersTaggedOnly,
     canStartAtLogin: canStartAtLogin(),
     uploadHost: settings.uploadHost,
     litterboxExpiry: settings.litterboxExpiry,
   };
 }
 
-const PREF_KEYS: readonly AppPrefKey[] = ['closeToTray', 'startAtLogin', 'notifyMentions', 'notifyWhispers'];
+const PREF_KEYS: readonly AppPrefKey[] = [
+  'closeToTray',
+  'startAtLogin',
+  'notifyMentions',
+  'notifyWhispers',
+  'notifyMentionsTaggedOnly',
+  'notifyWhispersTaggedOnly',
+];
 
 function setPref(key: AppPrefKey, value: boolean): void {
   if (!PREF_KEYS.includes(key) || typeof value !== 'boolean') return;
@@ -699,7 +714,10 @@ function deliverUploadLinks(urls: string[]): void {
 }
 
 function showNotification(n: DesktopNotification): void {
-  if (n.kind === 'whisper' ? !settings.notifyWhispers : !settings.notifyMentions) return;
+  const whisper = n.kind === 'whisper';
+  if (whisper ? !settings.notifyWhispers : !settings.notifyMentions) return;
+  // "Only from people I've tagged" (/tag).
+  if ((whisper ? settings.notifyWhispersTaggedOnly : settings.notifyMentionsTaggedOnly) && !n.tagged) return;
   background.notify(n);
 }
 
@@ -910,6 +928,78 @@ function openCookieLogin(mode: 'manual' | 'key' = 'manual'): void {
     .catch(() => {});
 }
 
+// ---------------------------------------------------------------------------
+// "Log in on your phone": this computer's login as a QR code for the Android app
+// ---------------------------------------------------------------------------
+
+let phoneLoginWindow: BrowserWindow | null = null;
+
+function openPhoneLogin(): void {
+  if (phoneLoginWindow && !phoneLoginWindow.isDestroyed()) {
+    phoneLoginWindow.focus();
+    return;
+  }
+  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const win = new BrowserWindow({
+    width: 440,
+    height: 700,
+    ...(parent ? { parent } : {}),
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    title: 'Log in on your phone',
+    icon: process.platform === 'darwin' ? undefined : ICON_PATH,
+    backgroundColor: '#1a1a1a',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(ROOT, 'phone-login-preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+  phoneLoginWindow = win;
+  win.setMenuBarVisibility(false);
+  // The code is a credential: keep it out of screen captures where the OS supports that.
+  win.setContentProtection(true);
+  win.on('closed', () => {
+    if (phoneLoginWindow === win) phoneLoginWindow = null;
+  });
+  win.loadFile(path.join(ROOT, 'pages', 'phone-login.html')).catch(() => {});
+}
+
+interface PhoneLoginCode {
+  ok: boolean;
+  error?: string;
+  dataUrl?: string;
+  kind?: PhoneLogin['kind'];
+  expiresAt?: number;
+}
+
+/** The current login as a QR image (only for a logged-in user; never for a guest's temporary sid). */
+async function phoneLoginCode(): Promise<PhoneLoginCode> {
+  const cookies = await dggSession.cookies.get({ url: DGG_ORIGIN });
+  const value = (name: string) => cookies.find((c) => c.name === name && c.value)?.value;
+  const key = value(KEY_COOKIE);
+  let login: PhoneLogin | null = null;
+  if (key) login = { kind: 'key', key };
+  else if ((value('sid') || value('rememberme')) && (await fetchCurrentUser())) {
+    login = { kind: 'session', sid: value('sid'), rememberme: value('rememberme') };
+  }
+  if (!login) return { ok: false, error: 'Log in to destiny.gg on this computer first.' };
+  let text: string;
+  try {
+    text = encodePhoneLogin(login);
+  } catch {
+    return { ok: false, error: 'This login can’t be moved to a phone. Log in again on this computer.' };
+  }
+  const qr = qrcode(0, 'M');
+  qr.addData(text, 'Byte');
+  qr.make();
+  return { ok: true, dataUrl: qr.createDataURL(6, 4), kind: login.kind, expiresAt: Date.now() + PHONE_LOGIN_TTL_MS };
+}
+
 /** Removes destiny.gg cookies with these names (any domain/path variant). */
 async function removeDggCookies(names: readonly string[]): Promise<void> {
   for (const name of names) {
@@ -1057,6 +1147,12 @@ function registerIpc(): void {
   ipcMain.on(IPC.logout, (event) => fromChatUi(event) && void logout());
   ipcMain.on(IPC.cookieLogin, (event) => fromChatUi(event) && openCookieLogin());
   ipcMain.on(IPC.loginKey, (event) => fromChatUi(event) && openCookieLogin('key'));
+  ipcMain.on(IPC.phoneLoginOpen, (event) => fromChatUi(event) && openPhoneLogin());
+  ipcMain.handle(IPC.phoneLoginCode, (event) =>
+    phoneLoginWindow && !phoneLoginWindow.isDestroyed() && event.sender === phoneLoginWindow.webContents
+      ? phoneLoginCode()
+      : { ok: false, error: 'denied' },
+  );
   ipcMain.handle(IPC.savedLogin, async (event) =>
     fromChatUi(event) ? savedLogin(await dggSession.cookies.get({ url: 'https://chat.destiny.gg/ws' })) : null,
   );
@@ -1086,6 +1182,7 @@ function registerIpc(): void {
       title: String(payload.title ?? ''),
       body: String(payload.body ?? ''),
       nick: typeof payload.nick === 'string' ? payload.nick : undefined,
+      tagged: payload.tagged === true,
     });
   });
   ipcMain.handle(IPC.prefsGet, (event) => (fromChatUi(event) ? appPrefs() : null));
@@ -1144,6 +1241,7 @@ function buildMenu(): void {
         { label: 'Log In…', click: () => openLoginWindow() },
         { label: 'Log In with Login Key…', click: () => openCookieLogin('key') },
         { label: 'Log In with Session Cookies… (for Twitch, Google, Kick)', click: () => openCookieLogin() },
+        { label: 'Log In on Your Phone…', click: () => openPhoneLogin() },
         { label: 'Account Status', click: () => void showAccountStatus() },
         { type: 'separator' },
         { label: 'Upload a File…', accelerator: 'CmdOrCtrl+Shift+U', click: () => openUpload() },
@@ -1324,6 +1422,8 @@ app.whenReady().then(() => {
       getUploadWindow: () => uploads.window,
       uploadSession: () => session.fromPartition(UPLOAD_PARTITION),
       deliverUploadLinks,
+      openPhoneLogin,
+      getPhoneLoginWindow: () => phoneLoginWindow,
     });
   }
 

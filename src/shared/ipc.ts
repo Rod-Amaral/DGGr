@@ -39,6 +39,8 @@ export const IPC = {
   prefsSetLitterboxExpiry: 'dgg:prefs-set-litterbox-expiry',
   uploadOpen: 'dgg:upload-open',
   uploadLinks: 'dgg:upload-links',
+  phoneLoginOpen: 'dgg:phone-login-open',
+  phoneLoginCode: 'dgg:phone-login-code',
 } as const;
 
 /** Events the main process forwards from the chat websocket. */
@@ -92,6 +94,8 @@ export interface DesktopNotification {
   body: string;
   /** For whispers: who sent it (clicking opens that conversation). */
   nick?: string;
+  /** The sender is someone the user tagged with /tag (for the "tagged only" prefs). */
+  tagged?: boolean;
 }
 
 /** App-only preferences (kept by the main process, never synced to destiny.gg). */
@@ -104,6 +108,10 @@ export interface AppPrefs {
   notifyMentions: boolean;
   /** Desktop notification for whispers. */
   notifyWhispers: boolean;
+  /** Mention notifications only from people the user tagged (/tag). */
+  notifyMentionsTaggedOnly: boolean;
+  /** Whisper notifications only from people the user tagged (/tag). */
+  notifyWhispersTaggedOnly: boolean;
   /** False for development builds (no stable executable to register). */
   canStartAtLogin: boolean;
   /** Site the upload button opens. */
@@ -112,7 +120,13 @@ export interface AppPrefs {
   litterboxExpiry: LitterboxExpiry;
 }
 
-export type AppPrefKey = 'closeToTray' | 'startAtLogin' | 'notifyMentions' | 'notifyWhispers';
+export type AppPrefKey =
+  | 'closeToTray'
+  | 'startAtLogin'
+  | 'notifyMentions'
+  | 'notifyWhispers'
+  | 'notifyMentionsTaggedOnly'
+  | 'notifyWhispersTaggedOnly';
 
 /** Commands the app menu sends to the renderer. */
 export type MenuCommand = 'reload-chat' | 'reconnect' | 'focus-input' | 'open-settings' | 'toggle-compact' | 'feedback';
@@ -132,6 +146,8 @@ export interface DesktopBridge {
     cookieLogin(): void;
     /** Log in with a destiny.gg login key (Profile › Developer). */
     loginWithKey(): void;
+    /** Desktop: show this login as a QR code for the Android app ("Log in on your phone"). */
+    loginOnPhone(): void;
     /** Which login is saved in the app ('key', 'session'), or null for none. */
     savedLogin(): Promise<'key' | 'session' | null>;
     onChanged(listener: () => void): () => void;

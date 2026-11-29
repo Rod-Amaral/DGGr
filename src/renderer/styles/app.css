@@ -1516,6 +1516,10 @@ a {
   padding: 4px 0;
   cursor: pointer;
 }
+/* "…only from people I've tagged": belongs to the option above it. */
+.setting.sub {
+  padding-left: 22px;
+}
 .setting.select,
 .setting.list {
   flex-direction: column;

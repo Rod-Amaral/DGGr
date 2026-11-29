@@ -150,6 +150,15 @@ html.platform-android .login-card .link-btn {
   margin: 0 0 14px;
   color: var(--text-strong);
 }
+.android-scan {
+  width: 100%;
+  min-height: 48px;
+  font-size: 1.05em;
+}
+.android-or {
+  margin: 10px 0;
+  text-align: center;
+}
 .android-tabs {
   display: flex;
   gap: 8px;

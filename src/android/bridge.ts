@@ -66,7 +66,9 @@ export function createAndroidBridge(): DesktopBridge {
       if (!prefs.closeToTray) chat.source.disconnect(); // stop retry timers too
       return;
     }
-    if (e.wasPaused) chat.reconnect();
+    // Back in front: reconnect if we closed the connection, or if it dropped while
+    // the phone slept (Doze cuts the network even with "Stay connected").
+    if (e.wasPaused || !chat.source.isConnected()) chat.reconnect();
   });
 
   const http = (request: HttpRequest): Promise<HttpResponse> =>
@@ -83,6 +85,7 @@ export function createAndroidBridge(): DesktopBridge {
       mode,
       submitKey: (key) => DggNative.setLoginKey({ key }),
       submitCookies: (sid, rememberme) => DggNative.setSessionCookies({ sid, rememberme }),
+      scanQr: () => DggNative.scanLoginQr(),
       openUrl: (url) => void DggNative.openUrl({ url }),
       onLoggedIn: () => authChanged.emit(),
     });
@@ -125,6 +128,7 @@ export function createAndroidBridge(): DesktopBridge {
       },
       cookieLogin: () => login('cookies'),
       loginWithKey: () => login('key'),
+      loginOnPhone: () => {},
       savedLogin: () =>
         DggNative.savedLogin()
           .then((r) => r.value)
@@ -144,8 +148,10 @@ export function createAndroidBridge(): DesktopBridge {
     // Only while staying connected in the background, and only for what the user turned on (off by default).
     notify: (n) => {
       if (!prefs.closeToTray) return;
-      if (n.kind === 'whisper' ? !prefs.notifyWhispers : !prefs.notifyMentions) return;
-      void DggNative.notify({
+      const whisper = n.kind === 'whisper';
+      if (whisper ? !prefs.notifyWhispers : !prefs.notifyMentions) return;
+      if ((whisper ? prefs.notifyWhispersTaggedOnly : prefs.notifyMentionsTaggedOnly) && n.tagged !== true) return;
+      void DggNative.showNotification({
         kind: n.kind === 'whisper' ? 'whisper' : 'mention',
         title: String(n.title ?? ''),
         body: String(n.body ?? ''),
@@ -160,7 +166,7 @@ export function createAndroidBridge(): DesktopBridge {
       get: async () => ({ ...prefs }),
       set: (key: AppPrefKey, value: boolean) => {
         // closeToTray = "Stay connected in the background" on Android; start-at-login doesn't apply.
-        if (key !== 'notifyMentions' && key !== 'notifyWhispers' && key !== 'closeToTray') return;
+        if (key === 'startAtLogin') return;
         setPrefs({ ...prefs, [key]: value === true });
       },
       setUploadHost: (id: UploadHostId) => setPrefs({ ...prefs, uploadHost: uploadHost(id).id }),

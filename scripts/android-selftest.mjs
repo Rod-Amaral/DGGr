@@ -1,0 +1,395 @@
+// End-to-end checks of the Android app in an emulator (guest only).
+//
+//   npm run android:selftest            (builds the debug APK first)
+//   node scripts/android-selftest.mjs   (uses the APK already built)
+//
+// Needs the Android SDK and an emulator (an AVD). If none is running, the
+// first AVD is started headless and stopped again at the end. It refuses to
+// run on a real phone unless it's named as a test device (--serial <serial>
+// --test-device): it uninstalls the app (wiping its data) and drives it.
+//
+// Like scripts/selftest.cjs: nothing is ever sent to destiny.gg chat and no
+// account is logged in. Server frames are injected locally
+// (chat.source.dispatchRaw) and a logged-in user is simulated in the page.
+// The page is driven through the WebView's DevTools socket, which only debug
+// builds open (MainActivity).
+
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import WebSocket from 'ws';
+
+const ROOT = join(import.meta.dirname, '..');
+const APP = 'dggr.android.app';
+const APK = join(ROOT, 'android/app/build/outputs/apk/debug/app-debug.apk');
+const sdk =
+  process.env.ANDROID_HOME || (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Android', 'Sdk') : '');
+const exe = (p) => (process.platform === 'win32' ? `${p}.exe` : p);
+const ADB = join(sdk, 'platform-tools', exe('adb'));
+const EMULATOR = join(sdk, 'emulator', exe('emulator'));
+const CDP_PORT = 9334;
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let failed = 0;
+let passed = 0;
+function check(name, ok, info) {
+  if (ok) passed += 1;
+  else failed += 1;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${info === undefined ? '' : `  ->  ${JSON.stringify(info)}`}`);
+}
+
+function adbRaw(args, opts = {}) {
+  return execFileSync(ADB, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts }).trim();
+}
+let serial = '';
+const adb = (...args) => adbRaw(['-s', serial, ...args]);
+const shell = (cmd) => adb('shell', cmd);
+
+async function waitFor(fn, timeout = 20000, step = 400) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    try {
+      if (await fn()) return true;
+    } catch {
+      /* retry */
+    }
+    await wait(step);
+  }
+  return false;
+}
+
+// --- device -------------------------------------------------------------------
+let startedEmulator = null;
+async function pickDevice() {
+  const flag = process.argv.indexOf('--serial');
+  if (flag > 0) serial = process.argv[flag + 1];
+  const list = () =>
+    adbRaw(['devices'])
+      .split('\n')
+      .slice(1)
+      .map((l) => l.split('\t'))
+      .filter(([, state]) => state === 'device')
+      .map(([s]) => s);
+  if (!serial) serial = list().find((s) => s.startsWith('emulator-')) ?? '';
+  if (!serial) {
+    const avd = execFileSync(EMULATOR, ['-list-avds'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
+    if (!avd) throw new Error('No emulator running and no AVD to start (create one in Android Studio).');
+    console.log(`starting emulator ${avd} (headless)…`);
+    startedEmulator = spawn(EMULATOR, ['-avd', avd, '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot-save'], {
+      stdio: 'ignore',
+      detached: true,
+    });
+    await waitFor(() => (serial = list().find((s) => s.startsWith('emulator-')) ?? ''), 120000, 2000);
+  }
+  // Real phones only when named explicitly as a test device (never the user's own phone):
+  //   node scripts/android-selftest.mjs --serial <serial> --test-device
+  if (!serial.startsWith('emulator-') && !process.argv.includes('--test-device')) {
+    throw new Error(
+      `Refusing to run on ${serial || 'no device'}: only emulators, or a phone set aside for testing with --serial <serial> --test-device (this uninstalls the app and drives it).`,
+    );
+  }
+  const booted = await waitFor(() => shell('getprop sys.boot_completed') === '1', 180000, 2000);
+  if (!booted) throw new Error('The emulator did not finish booting.');
+}
+
+// --- page access over the DevTools socket ---------------------------------------
+let ws = null;
+let msgId = 0;
+async function connectPage() {
+  ws?.close();
+  const pid = await (async () => {
+    let p = '';
+    await waitFor(() => (p = shell(`pidof ${APP}`)), 20000);
+    return p;
+  })();
+  adb('forward', `tcp:${CDP_PORT}`, `localabstract:webview_devtools_remote_${pid}`);
+  let page;
+  await waitFor(async () => {
+    const list = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json();
+    page = list.find((p) => p.type === 'page');
+    return !!page;
+  }, 30000);
+  ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((res, rej) => {
+    ws.once('open', res);
+    ws.once('error', rej);
+  });
+  return pid;
+}
+
+/** Runs an async function body in the page; `c` is the chat, `b` the bridge. Times out after 15 s. */
+function evaluate(body) {
+  const id = ++msgId;
+  const expression = `(async () => { const c = window.__dggChat; const b = window.dggDesktop; ${body} })()`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      ws.off('message', onMessage);
+      reject(new Error('page did not answer'));
+    }, 15000);
+    const onMessage = (raw) => {
+      const msg = JSON.parse(raw);
+      if (msg.id !== id) return;
+      clearTimeout(timer);
+      ws.off('message', onMessage);
+      if (msg.result?.exceptionDetails) reject(new Error(msg.result.exceptionDetails.text));
+      else resolve(msg.result?.result?.value);
+    };
+    ws.on('message', onMessage);
+    ws.send(
+      JSON.stringify({
+        id,
+        method: 'Runtime.evaluate',
+        params: { expression, awaitPromise: true, returnByValue: true },
+      }),
+    );
+  });
+}
+
+/** evaluate(), reconnecting to the page once if it stopped answering (e.g. after coming back from the background). */
+async function R(body) {
+  try {
+    return await evaluate(body);
+  } catch (err) {
+    if (err.message !== 'page did not answer') throw err;
+    await connectPage();
+    return evaluate(body);
+  }
+}
+
+/** Android back, then wait; the first press may only close the on-screen keyboard. */
+async function pressBack(until) {
+  for (let i = 0; i < 2; i += 1) {
+    shell('input keyevent 4');
+    if (await waitFor(until, 2500)) return true;
+  }
+  return false;
+}
+
+const user = (nick, extra = {}) =>
+  JSON.stringify({
+    nick,
+    roles: ['USER'],
+    features: [],
+    createdDate: '2020-01-01T00:00:00Z',
+    timestamp: Date.now(),
+    ...extra,
+  });
+const inject = (frame) => R(`c.source.dispatchRaw(${JSON.stringify(frame)}); return true;`);
+const resumed = () => /dggr\.android\.app/.test(shell('dumpsys activity activities | grep -m1 topResumedActivity'));
+const serviceRunning = () => /ChatConnectionService/.test(shell(`dumpsys activity services ${APP}`));
+/**
+ * Titles of DGGr's own notifications only. Other apps' notifications (on a test
+ * phone: mail, messengers, …) are personal and never read or printed.
+ */
+function notificationTitles() {
+  const titles = [];
+  let ours = false;
+  for (const line of shell(`dumpsys notification --noredact`).split(/\r?\n/)) {
+    if (line.includes('NotificationRecord(')) ours = line.includes(`pkg=${APP} `);
+    else if (ours && line.includes('android.title=')) {
+      titles.push(line.trim().replace(/.*android\.title=\w+ \((.*)\).*/, '$1'));
+    }
+  }
+  return titles;
+}
+
+async function launch() {
+  shell(`am start -n ${APP}/.MainActivity`);
+  const pid = await connectPage();
+  await waitFor(() => R('return !!window.__dggChat'), 30000);
+  return pid;
+}
+
+// --- the checks -----------------------------------------------------------------
+async function main() {
+  if (!existsSync(ADB)) throw new Error(`adb not found (${ADB}); set ANDROID_HOME`);
+  if (!existsSync(APK)) throw new Error('No debug APK: run npm run android:apk first');
+  await pickDevice();
+  console.log(`device ${serial}`);
+
+  try {
+    adb('uninstall', APP);
+  } catch {
+    /* not installed */
+  }
+  adb('install', APK);
+  // Start from a clean slate: Android's backup may restore an earlier install's settings.
+  shell(`pm clear ${APP}`);
+  shell(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`);
+  shell('logcat -b crash -c');
+
+  let pid = await launch();
+  check('the app starts and the chat client loads', !!pid);
+  check(
+    'phone layout and native bridge are active',
+    await R(
+      "return document.documentElement.classList.contains('platform-android') && typeof b.ws.connect === 'function'",
+    ),
+  );
+  check('connects to destiny.gg chat as a guest', await waitFor(() => R('return c.source.isConnected()'), 45000));
+  check(
+    'emotes and flairs load (through the native HTTP)',
+    await waitFor(() => R('return c.emotes.prefixes.length > 50'), 30000),
+  );
+
+  // Rendering of injected server frames (nothing is sent).
+  await inject(`MSG ${user('LinkPoster', { data: 'look nsfw https://example.com/x' })}`);
+  const nsfw = await R(
+    "const a = [...document.querySelectorAll('.nsfw-link')].pop(); return a ? getComputedStyle(a).borderBottomColor : null",
+  );
+  check('NSFW links are underlined in red', nsfw === 'rgb(255, 32, 32)', nsfw);
+
+  // A simulated login (local only), so mentions are highlighted like for a real user.
+  await R(
+    "c.setUser({ nick: 'AndroidTester', roles: ['USER'], features: [], createdDate: '2020-01-01T00:00:00Z' }); c.applySettings(false); return true",
+  );
+  await inject(`MSG ${user('Mentioner', { data: 'AndroidTester hello there' })}`);
+  check(
+    'mentions of you are highlighted',
+    await R(
+      "const m = c.mainWindow.messages.filter((x) => x.user?.username === 'mentioner').pop(); return !!m?.highlighted",
+    ),
+  );
+
+  // Back gesture: closes the sheet, not the app.
+  await R("c.menus.toggle('emotes'); return true");
+  await waitFor(() => R("return c.menus.get('emotes').visible"), 3000);
+  await wait(1000);
+  check(
+    'back closes the emote sheet and keeps the app open',
+    (await pressBack(() => R("return !c.menus.get('emotes').visible"))) && resumed(),
+  );
+
+  // Login sheet (opened, never submitted).
+  await R('b.auth.login(); return true');
+  check(
+    'login sheet offers Scan from desktop, a login key and cookies',
+    await waitFor(
+      () =>
+        R(
+          "const s = document.querySelector('.android-login-sheet'); return !!s && /Scan from desktop/.test(s.textContent) && /Login key/.test(s.textContent)",
+        ),
+      3000,
+    ),
+  );
+  await wait(1000);
+  check(
+    'back closes the login sheet',
+    await pressBack(() => R("return !document.querySelector('.android-login-sheet')")),
+  );
+
+  // Default: no background connection.
+  await R("b.prefs.set('closeToTray', false); return true");
+  shell('input keyevent 3');
+  await wait(2500);
+  check('default: no background service after leaving the app', !serviceRunning());
+  shell(`am start -n ${APP}/.MainActivity`);
+  check('default: reconnects when you come back', await waitFor(() => R('return c.source.isConnected()'), 30000));
+
+  // Stay connected: background service while away.
+  await R(
+    "b.prefs.set('closeToTray', true); b.prefs.set('notifyMentions', true); b.prefs.set('notifyWhispers', true); return true",
+  );
+  shell('input keyevent 3');
+  check('stay connected: background service runs while away', await waitFor(() => serviceRunning(), 8000));
+
+  // Notifications while away (and the tagged-only filter). The page counts as away once
+  // Android has hidden it, a moment after the service starts.
+  check('the page knows it is in the background', await waitFor(() => R('return c.isAway()'), 10000));
+  // Notifications while away (and the tagged-only filter).
+  // Record what the chat asks the bridge to show (for diagnosing failures).
+  await R(
+    'window.__notifyCalls = []; const show = b.notify; b.notify = (n) => { window.__notifyCalls.push([n.kind, n.title, n.tagged]); return show(n); }; return true',
+  );
+  // Coming back reconnected for real, and the server's `ME null` (guest) reset the simulated
+  // login; simulate it again right before injecting (nothing reconnects while away).
+  await R(
+    "c.setUser({ nick: 'AndroidTester', roles: ['USER'], features: [], createdDate: '2020-01-01T00:00:00Z' }); c.applySettings(false); return true",
+  );
+  await inject(`MSG ${user('PingerA', { data: 'AndroidTester ping' })}`);
+  await inject(`PRIVMSG ${user('WhispererA', { data: 'psst', messageid: 701 })}`);
+  check(
+    'notifications for a mention and a whisper while away',
+    await waitFor(() => {
+      const t = notificationTitles();
+      return t.includes('PingerA mentioned you') && t.includes('WhispererA whispered');
+    }, 8000),
+    notificationTitles(),
+  );
+  await R("b.prefs.set('notifyMentionsTaggedOnly', true); c.taggedNicks.set('friendb', 'green'); return true");
+  await inject(`MSG ${user('StrangerB', { data: 'AndroidTester hi' })}`);
+  await inject(`MSG ${user('FriendB', { data: 'AndroidTester hi' })}`);
+  await waitFor(() => notificationTitles().includes('FriendB mentioned you'), 15000);
+  const titles = notificationTitles();
+  const calls = await R('return window.__notifyCalls');
+  check(
+    'tagged-only: only tagged people notify',
+    titles.includes('FriendB mentioned you') && !titles.includes('StrangerB mentioned you'),
+    { titles, calls, prefs: await R('return await b.prefs.get()') },
+  );
+
+  // Regression: leaving and coming back quickly (screen off/on) used to crash the app
+  // (ForegroundServiceDidNotStartInTimeException).
+  shell(`am start -n ${APP}/.MainActivity`);
+  await wait(1500);
+  const before = shell(`pidof ${APP}`);
+  for (let i = 0; i < 12; i += 1) {
+    shell('input keyevent 223'); // sleep
+    await wait(150 + (i % 3) * 100);
+    shell('input keyevent 224'); // wake
+    shell('wm dismiss-keyguard');
+    await wait(200);
+  }
+  shell(`am start -n ${APP}/.MainActivity`);
+  await wait(12000); // past Android's foreground-service deadline
+  const after = shell(`pidof ${APP}`);
+  const crashes = adb('logcat', '-b', 'crash', '-d')
+    .split('\n')
+    .filter((l) => l.includes(APP));
+  check('no crash when the screen turns off and on quickly', before === after && crashes.length === 0, {
+    before,
+    after,
+    crashes: crashes.slice(0, 3),
+  });
+
+  // Settings survive a restart (AGENTS.md rule 12).
+  pid = await connectPage();
+  await R("b.prefs.setUploadHost('litterbox'); b.prefs.setLitterboxExpiry('24h'); return true");
+  shell(`am force-stop ${APP}`);
+  pid = await launch();
+  const prefs = await R('return await b.prefs.get()');
+  check(
+    'app settings survive a restart',
+    prefs.uploadHost === 'litterbox' &&
+      prefs.litterboxExpiry === '24h' &&
+      prefs.closeToTray === true &&
+      prefs.notifyMentionsTaggedOnly === true,
+    prefs,
+  );
+}
+
+let crashed = false;
+try {
+  await main();
+} catch (err) {
+  crashed = true;
+  console.error('ANDROID SELFTEST CRASHED:', err.message);
+} finally {
+  ws?.close();
+  if (serial) {
+    try {
+      adb('forward', '--remove', `tcp:${CDP_PORT}`);
+    } catch {
+      /* ignore */
+    }
+  }
+  if (startedEmulator && serial) {
+    try {
+      adb('emu', 'kill');
+    } catch {
+      /* ignore */
+    }
+  }
+}
+console.log(`${passed}/${passed + failed} Android checks passed.`);
+process.exit(crashed || failed ? 1 : 0);

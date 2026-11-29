@@ -121,6 +121,16 @@ export class WhisperMenu extends Menu {
     this.more = page.more;
     this.loaded = true;
     this.render();
+    if (!page.results.length && (await this.chat.bridge.auth.savedLogin()) === 'key') {
+      // The inbox comes from the website API, which a login key can't use (it only logs in to chat).
+      this.list.replaceChildren(
+        h(
+          'li',
+          { class: 'empty' },
+          'Your whisper list needs a website login (session cookies). A login key only logs in to chat: whispers you get now still open here, and you can send one with /w nick message.',
+        ),
+      );
+    }
   }
 
   private async loadMore(): Promise<void> {

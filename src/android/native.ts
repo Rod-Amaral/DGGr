@@ -15,6 +15,8 @@ export interface DggNativePlugin {
 
   http(request: HttpRequest): Promise<HttpResponse>;
 
+  /** Google's QR scanner, for "Scan from desktop" (raw text, or cancelled). */
+  scanLoginQr(): Promise<{ value?: string; cancelled?: boolean }>;
   /** Stores a destiny.gg login key (replaces any other saved login). */
   setLoginKey(options: { key: string }): Promise<{ ok: boolean; error?: string }>;
   /** Stores website session cookies (replaces any other saved login). */
@@ -36,7 +38,7 @@ export interface DggNativePlugin {
   addListener(event: 'uploadStarted', listener: (e: { name: string; size: number }) => void): Promise<PluginListenerHandle>;
 
   /** Shows a mention/whisper notification (the web side applies the user's settings). */
-  notify(options: { kind: 'mention' | 'whisper'; title: string; body: string; nick?: string }): Promise<void>;
+  showNotification(options: { kind: 'mention' | 'whisper'; title: string; body: string; nick?: string }): Promise<void>;
   addListener(
     event: 'notificationClick',
     listener: (e: { kind: 'mention' | 'whisper'; nick?: string }) => void,
@@ -49,6 +51,12 @@ export interface DggNativePlugin {
     event: 'appState',
     listener: (e: { active: boolean; wasPaused?: boolean }) => void,
   ): Promise<PluginListenerHandle>;
+
+  /** Durable copy of the web view's localStorage (src/android/storage.ts). */
+  storageGetAll(): Promise<{ items: Record<string, string> }>;
+  storageSet(options: { key: string; value: string }): Promise<void>;
+  storageRemove(options: { key: string }): Promise<void>;
+  storageClear(): Promise<void>;
 
   /** Opens an http(s) link in the user's browser. */
   openUrl(options: { url: string }): Promise<void>;

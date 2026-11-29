@@ -6,7 +6,23 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Added
 
+- `npm run android:selftest`: end-to-end checks of the Android app in an emulator (guest only), including a screen off/on stress test.
+- **Log in on your phone with a QR code.** On the computer, **File › Log In on Your Phone…** (or Settings › Account) shows your login as a QR code. In the Android app, **Log in › Scan from desktop** scans it with Google's scanner (no camera permission needed). It gives the phone the full login, whisper list included.
+  - The code is a credential: it's shown only on request, hides after 60 seconds or when the window loses focus, is kept out of screen captures, and expires after 2 minutes.
+  - destiny.gg can't revoke a website login, so treat it like a password.
+  - New dependencies: `qrcode-generator` (desktop) and Google's `play-services-code-scanner` (Android).
+
+- **Notifications only from people you've tagged:** two new options under the mention and whisper notification settings, "…only from people I've tagged" (see `/tag`), on desktop and Android. Off by default.
+
 - The release workflow also builds the Android APK (`DGGr-X.Y.Z-android.apk`), signed with the DGGr release key so updates install over each other, and attaches it to the draft release. `npm run android:release` builds the same signed APK locally.
+
+### Fixed
+
+- Android: settings changed just before the app was closed or killed could be lost, because the WebView saves them lazily. They're now also written to native storage at once and restored on start.
+- Android: the saved destiny.gg login (cookies, login key) is excluded from Android's cloud backup and device transfer. Settings are still backed up; log in again on a new phone (e.g. Scan from desktop).
+- Android: the app crashed when the screen turned off and back on quickly (or you left and came back right away) with "Stay connected in the background" on. The background service is now stopped safely.
+- Android: coming back to the app reconnects right away if the connection dropped while the phone was asleep.
+- With a login key, the whisper list explains why it's empty: it needs a website login (session cookies). Whispers you receive still open, and `/w` still works.
 
 ## [2.6.0] - 2026-11-29
 

@@ -70,6 +70,8 @@ dependencies {
     implementation project(':capacitor-android')
     // Websocket + HTTP for the native bridge (DggNativePlugin): the web view has no network access of its own.
     implementation "com.squareup.okhttp3:okhttp:4.12.0"
+    // "Scan from desktop" login: Google's QR scanner UI (runs in Play services; no camera permission for DGGr).
+    implementation "com.google.android.gms:play-services-code-scanner:16.1.0"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
