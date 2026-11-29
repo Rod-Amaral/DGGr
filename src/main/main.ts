@@ -1230,9 +1230,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.skinsSave, (event, id: unknown, json: unknown) =>
     fromChatUi(event) ? skinStore().save(id, json) : false,
   );
-  ipcMain.handle(IPC.skinsRemove, (event, id: unknown) => {
-    if (fromChatUi(event)) skinStore().remove(id);
-  });
+  ipcMain.handle(IPC.skinsRemove, (event, id: unknown) => fromChatUi(event) && skinStore().remove(id));
   ipcMain.handle(IPC.skinsExport, (event, fileName: unknown, json: unknown) =>
     fromChatUi(event) && mainWindow ? exportSkinFile(mainWindow, fileName, json) : false,
   );

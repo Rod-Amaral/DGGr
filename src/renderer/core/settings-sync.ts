@@ -13,6 +13,8 @@ export class SettingsSync {
   private readyFor: number | null = null;
   private queued: { token: string; entries: SettingsEntries } | null = null;
   private inFlight: Promise<void> | null = null;
+  private loadId = 0;
+  private retryLoad: { userId: number; run: () => Promise<void> } | null = null;
 
   constructor(
     private readonly store: SettingsStorage,
@@ -27,7 +29,10 @@ export class SettingsSync {
 
   save(settings: SettingsMap, userId: number | null): void {
     this.cache(settings);
-    if (userId !== null) this.queue(settings, userId);
+    if (userId === null) return;
+    this.queue(settings, userId);
+    // DGGr retries a failed profile read on the next edit, without writing an unread profile.
+    if (this.retryLoad?.userId === userId) void this.retryLoad.run();
   }
 
   queue(settings: SettingsMap, userId: number): void {
@@ -40,9 +45,31 @@ export class SettingsSync {
 
   /** Stop unsent writes before a login change or profile reload. Their pending marker stays on disk. */
   pause(): Promise<void> | null {
+    this.loadId += 1;
+    this.retryLoad = null;
     this.readyFor = null;
     this.queued = null;
     return this.inFlight;
+  }
+
+  async load<T>(userId: number, read: () => Promise<T | null>, apply: (data: T) => void): Promise<void> {
+    const lastWrite = this.pause();
+    const loadId = this.loadId;
+    // A read could otherwise see an older profile while a write is still landing.
+    if (lastWrite) await lastWrite;
+    if (loadId !== this.loadId) return;
+    let data: T | null;
+    try {
+      data = await read();
+    } catch {
+      data = null;
+    }
+    if (loadId !== this.loadId) return;
+    if (data === null) {
+      this.retryLoad = { userId, run: () => this.load(userId, read, apply) };
+      return;
+    }
+    apply(data);
   }
 
   resume(userId: number): void {

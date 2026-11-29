@@ -72,13 +72,16 @@ export class LinkPreview {
 
   private build(target: LinkPreviewTarget): Promise<HTMLElement | null> {
     const key = `${target.kind}:${target.value}`;
-    let p = this.cache.get(key);
-    if (!p) {
-      p = this.make(target).catch(() => null);
-      this.cache.set(key, p);
-      if (this.cache.size > 200) this.cache.delete(this.cache.keys().next().value!);
-    }
-    return p;
+    const cached = this.cache.get(key);
+    if (cached) return cached;
+    const pending = this.make(target).catch(() => {
+      // A temporary failure should be retried. The entry may already have been replaced after eviction.
+      if (this.cache.get(key) === pending) this.cache.delete(key);
+      return null;
+    });
+    this.cache.set(key, pending);
+    if (this.cache.size > 200) this.cache.delete(this.cache.keys().next().value!);
+    return pending;
   }
 
   private async make({ kind, value }: LinkPreviewTarget): Promise<HTMLElement> {

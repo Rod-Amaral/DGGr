@@ -29,13 +29,12 @@ function bucketId(id: string): string {
 }
 
 export function buildSearchCriteria(str: string, offset: number): Criteria {
-  let pre = str.substring(0, offset);
-  let post = str.substring(offset);
-  let startCaret = pre.lastIndexOf(' ') + 1;
-  const endCaret = post.indexOf(' ');
+  // DGGr accepts multiline drafts, so a line break or tab also bounds a word.
+  const before = str.substring(0, offset);
+  let pre = before.split(/\s/).at(-1)!;
+  const post = str.substring(offset).split(/\s/, 1)[0]!;
+  let startCaret = before.length - pre.length;
   let useronly = false;
-  if (startCaret > 0) pre = pre.substring(startCaret);
-  if (endCaret > -1) post = post.substring(0, endCaret);
   if (pre.lastIndexOf('@') === 0 || pre.lastIndexOf('>') === 0) {
     startCaret += 1;
     pre = pre.substring(1);
@@ -142,10 +141,10 @@ export class Autocomplete {
     const { orig, startCaret, word } = this.criteria;
     const pre = orig.substring(0, startCaret);
     let post = orig.substring(startCaret + word.length);
-    if (post[0] !== ' ' || post.length === 0) post = ` ${post}`;
+    if (!/^\s/.test(post)) post = ` ${post}`;
     const input = this.chat.layout.input;
     input.value = pre + result.data + post;
-    const caret = pre.length + result.data.length + 1;
+    const caret = pre.length + result.data.length + (post.startsWith(' ') ? 1 : 0);
     input.focus();
     input.setSelectionRange(caret, caret);
     this.chat.input.resize();

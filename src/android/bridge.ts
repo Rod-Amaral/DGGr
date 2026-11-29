@@ -238,9 +238,8 @@ export function createAndroidBridge(): DesktopBridge {
       list: async () => (await DggNative.skinsList().catch(() => ({ items: [] }))).items ?? [],
       save: async (id: string, json: string) =>
         (await DggNative.skinsSave({ id: String(id), json: String(json) }).catch(() => ({ ok: false }))).ok === true,
-      remove: async (id: string) => {
-        await DggNative.skinsRemove({ id: String(id) }).catch(() => {});
-      },
+      remove: async (id: string) =>
+        (await DggNative.skinsRemove({ id: String(id) }).catch(() => ({ ok: false }))).ok === true,
       exportFile: async (fileName: string, json: string) =>
         (await DggNative.skinsExport({ fileName: skinFileName(fileName), json: String(json) }).catch(() => ({
           saved: false,

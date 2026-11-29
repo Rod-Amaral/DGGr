@@ -707,6 +707,27 @@ async function main() {
       return saved(native.items['chat.settings']);
     `),
   );
+  // Reproduce a force-stop after native storage recorded a deletion but before
+  // the WebView flushed that same deletion. Reload with the stale WebView value.
+  await R(`
+    const key = 'chat.settings.pending';
+    const native = window.Capacitor.Plugins.DggNative;
+    localStorage.setItem(key, JSON.stringify({ user: -1, token: 'already-acknowledged' }));
+    await native.storageRemove({ key });
+    window.__storageRestartMarker = true;
+    setTimeout(() => location.reload(), 100);
+  `);
+  check(
+    'an acknowledged settings upload stays cleared when the WebView has an old copy',
+    await waitFor(
+      () =>
+        R(`const key = 'chat.settings.pending';
+          if (!c || window.__storageRestartMarker) return false;
+          const native = await window.Capacitor.Plugins.DggNative.storageGetAll();
+          return localStorage.getItem(key) === null && native.removed.includes(key) && !(key in native.items);`),
+      15000,
+    ),
+  );
   shell(`am force-stop ${APP}`);
   pid = await launch();
   const prefs = await R('return await b.prefs.get()');
@@ -744,12 +765,27 @@ async function main() {
     await R(`return c.skins.active.background.kind === 'image' &&
     c.skins.active.background.image === ${JSON.stringify(animations.png)}`),
   );
-  await R(`await c.skins.remove(${JSON.stringify(mySkin)}); return true`);
+  check(
+    'skins: a failed delete keeps the selected skin on the phone',
+    await R(`
+      const id = ${JSON.stringify(mySkin)};
+      const remove = b.skins.remove;
+      b.skins.remove = async () => false;
+      try {
+        return !(await c.skins.remove(id)) && c.skins.active.id === id && (await b.prefs.get()).skin === id &&
+          (await b.skins.list()).some((text) => JSON.parse(text).id === id);
+      } finally {
+        b.skins.remove = remove;
+      }
+    `),
+  );
+  const removed = await R(`return await c.skins.remove(${JSON.stringify(mySkin)})`);
   check(
     'skins: deleting a skin removes it from the phone',
-    await R(
-      `return c.skins.active.id === 'default' && !(await b.skins.list()).some((t) => t.includes(${JSON.stringify(mySkin)}))`,
-    ),
+    removed &&
+      (await R(
+        `return c.skins.active.id === 'default' && !(await b.skins.list()).some((t) => t.includes(${JSON.stringify(mySkin)}))`,
+      )),
   );
 
   const restartSkin = 'sea-glass';

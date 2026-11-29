@@ -7,22 +7,26 @@
 import { DggNative } from './native';
 
 export async function restoreDurableStorage(): Promise<void> {
-  let items: Record<string, string> = {};
+  let snapshot: Awaited<ReturnType<typeof DggNative.storageGetAll>>;
   try {
-    items = (await DggNative.storageGetAll()).items ?? {};
+    snapshot = await DggNative.storageGetAll();
   } catch {
     return; // no native copy available: keep what the WebView has
   }
+  const { items, removed } = snapshot;
   const store = window.localStorage;
-  // Native copy wins (it's the one written synchronously).
+  // A native deletion can be newer than the WebView's copy of the value.
+  for (const key of removed) store.removeItem(key);
   for (const [key, value] of Object.entries(items)) {
     if (typeof value === 'string' && store.getItem(key) !== value) store.setItem(key, value);
   }
   // First run with mirroring: copy what's only in the WebView.
-  for (let i = 0; i < store.length; i += 1) {
-    const key = store.key(i);
-    if (key !== null && !(key in items)) void DggNative.storageSet({ key, value: store.getItem(key) ?? '' });
-  }
+  const existing = storageKeys(store).filter((key) => !Object.hasOwn(items, key));
+  await Promise.allSettled(existing.map((key) => DggNative.storageSet({ key, value: store.getItem(key) ?? '' })));
+}
+
+function storageKeys(store: Storage): string[] {
+  return Array.from({ length: store.length }, (_, index) => store.key(index)).filter((key) => key !== null);
 }
 
 /** Mirrors later localStorage writes to native storage. */
@@ -40,7 +44,8 @@ export function mirrorStorageWrites(): void {
     void DggNative.storageRemove({ key: String(key) }).catch(() => {});
   };
   store.clear = () => {
+    const keys = storageKeys(store);
     clear();
-    void DggNative.storageClear().catch(() => {});
+    void DggNative.storageClear({ keys }).catch(() => {});
   };
 }

@@ -84,7 +84,7 @@ const bridge: DesktopBridge = {
   skins: {
     list: () => ipcRenderer.invoke(IPC.skinsList),
     save: (id: string, json: string) => ipcRenderer.invoke(IPC.skinsSave, String(id), String(json)),
-    remove: (id: string) => ipcRenderer.invoke(IPC.skinsRemove, String(id)),
+    remove: async (id: string) => (await ipcRenderer.invoke(IPC.skinsRemove, String(id))) === true,
     exportFile: (fileName: string, json: string) => ipcRenderer.invoke(IPC.skinsExport, String(fileName), String(json)),
     importFile: () => ipcRenderer.invoke(IPC.skinsImport),
     pickImage: (kind: SkinImageKind) => ipcRenderer.invoke(IPC.skinsPickImage, String(kind)),

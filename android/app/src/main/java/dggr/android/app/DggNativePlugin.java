@@ -560,14 +560,21 @@ public class DggNativePlugin extends Plugin {
         return getContext().getSharedPreferences("dggr_webstorage", Context.MODE_PRIVATE);
     }
 
+    private static boolean isStorageKey(@Nullable String key) {
+        return key != null && key.length() <= 512;
+    }
+
     @PluginMethod
     public void storageGetAll(PluginCall call) {
         JSObject items = new JSObject();
+        JSArray removed = new JSArray();
         for (java.util.Map.Entry<String, ?> e : webStorage().getAll().entrySet()) {
             if (e.getValue() instanceof String) items.put(e.getKey(), (String) e.getValue());
+            else if (Boolean.FALSE.equals(e.getValue())) removed.put(e.getKey());
         }
         JSObject r = new JSObject();
         r.put("items", items);
+        r.put("removed", removed);
         call.resolve(r);
     }
 
@@ -575,7 +582,7 @@ public class DggNativePlugin extends Plugin {
     public void storageSet(PluginCall call) {
         String key = call.getString("key");
         String value = call.getString("value");
-        if (key != null && value != null && key.length() <= 512 && value.length() <= 1_000_000) {
+        if (isStorageKey(key) && value != null && value.length() <= 1_000_000) {
             webStorage().edit().putString(key, value).commit();
         }
         call.resolve();
@@ -584,13 +591,22 @@ public class DggNativePlugin extends Plugin {
     @PluginMethod
     public void storageRemove(PluginCall call) {
         String key = call.getString("key");
-        if (key != null) webStorage().edit().remove(key).commit();
+        // The WebView may still have the removed value on disk when the app restarts.
+        if (isStorageKey(key)) webStorage().edit().putBoolean(key, false).commit();
         call.resolve();
     }
 
     @PluginMethod
     public void storageClear(PluginCall call) {
-        webStorage().edit().clear().commit();
+        SharedPreferences storage = webStorage();
+        SharedPreferences.Editor edit = storage.edit();
+        for (String key : storage.getAll().keySet()) edit.putBoolean(key, false);
+        JSArray keys = call.getArray("keys", new JSArray());
+        for (int i = 0; i < keys.length(); i++) {
+            Object key = keys.opt(i);
+            if (key instanceof String && isStorageKey((String) key)) edit.putBoolean((String) key, false);
+        }
+        edit.commit();
         call.resolve();
     }
 
@@ -693,11 +709,14 @@ public class DggNativePlugin extends Plugin {
     @PluginMethod
     public void skinsRemove(PluginCall call) {
         String id = call.getString("id", "");
+        boolean removed = false;
         if (id != null && SKIN_ID.matcher(id).matches()) {
-            //noinspection ResultOfMethodCallIgnored
-            new File(skinsDir(), id + ".json").delete();
+            File file = new File(skinsDir(), id + ".json");
+            removed = file.delete() || !file.exists();
         }
-        call.resolve();
+        JSObject r = new JSObject();
+        r.put("ok", removed);
+        call.resolve(r);
     }
 
     @PluginMethod

@@ -25,7 +25,7 @@ The Android app reuses the chat client unchanged. Only the platform layer is new
 
 Storage and backup:
 
-- **Settings:** chat settings and app preferences live in the web view's `localStorage`. `src/android/storage.ts` mirrors every write to native storage (`dggr_webstorage`, written at once) and restores it before the chat starts, because the WebView flushes lazily.
+- **Settings:** chat settings and app preferences live in the WebView's `localStorage`. `src/android/storage.ts` mirrors writes and deletions to native storage (`dggr_webstorage`, written at once) and restores them before the chat starts. This preserves the latest choices and keeps deleted values from reappearing if the WebView was stopped before it flushed its storage.
 - **Backup:** Android backup and device transfer include settings, but never the destiny.gg login (`dggr_cookies`). See `res/xml/backup_rules.xml` and `data_extraction_rules.xml`.
 
 Security properties carried over from desktop:

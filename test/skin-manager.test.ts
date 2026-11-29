@@ -22,19 +22,21 @@ function setup(stored: { id: string; json: string } | null = null) {
     },
   );
   const save = vi.fn<(id: string, json: string) => Promise<boolean>>().mockResolvedValue(true);
+  const remove = vi.fn<(id: string) => Promise<boolean>>().mockResolvedValue(true);
   const exportFile = vi.fn<(name: string, json: string) => Promise<boolean>>().mockResolvedValue(true);
   const setSkin = vi.fn();
   const error = vi.fn();
   const chat = {
     layout: { output: {} },
     bridge: {
-      skins: { save, exportFile, list: async () => (stored ? [stored.json] : []) },
+      skins: { save, remove, exportFile, list: async () => (stored ? [stored.json] : []) },
       prefs: { setSkin, set: vi.fn(), get: async () => ({ skin: stored?.id }), onChanged: vi.fn() },
     },
     onSkinEmotesChanged: vi.fn(),
     error,
   } as unknown as Chat;
-  return { skins: new SkinManager(chat, new SkinEmoteProvider()), save, exportFile, setSkin, error };
+  const emotes = new SkinEmoteProvider();
+  return { skins: new SkinManager(chat, emotes), emotes, save, remove, exportFile, setSkin, error };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -114,6 +116,89 @@ describe('selecting newly saved skins', () => {
     expect(skins.get(saved!.id)).toBe(saved);
     expect(skins.active.id).toBe('teto');
     expect(setSkin).toHaveBeenCalledExactlyOnceWith('teto');
+  });
+});
+
+describe('deleting installed skins', () => {
+  it.each([false, new Error('The skin file is locked')])(
+    'keeps a skin after a failed delete (%s) and retries',
+    async (failure) => {
+      const { skins, remove, setSkin } = setup({ id: v2Export.id, json: JSON.stringify(v2Export) });
+      if (failure instanceof Error) remove.mockRejectedValueOnce(failure);
+      else remove.mockResolvedValueOnce(failure);
+      await skins.load();
+
+      expect(await skins.remove(v2Export.id)).toBe(false);
+      expect(skins.active.id).toBe(v2Export.id);
+      expect(skins.get(v2Export.id)).toBe(skins.active);
+      expect(setSkin).not.toHaveBeenCalled();
+
+      expect(await skins.remove(v2Export.id)).toBe(true);
+      expect(skins.active.id).toBe('default');
+      expect(skins.get(v2Export.id)).toBeUndefined();
+      expect(setSkin).toHaveBeenCalledExactlyOnceWith('default');
+      expect(remove.mock.calls).toEqual([[v2Export.id], [v2Export.id]]);
+    },
+  );
+
+  it('keeps a newer selection and prevents a pending delete from racing with edits', async () => {
+    const { skins, remove, save, setSkin } = setup({ id: v2Export.id, json: JSON.stringify(v2Export) });
+    await skins.load();
+    let finish!: (removed: boolean) => void;
+    remove.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+
+    const pending = skins.remove(v2Export.id);
+    expect(skins.active.id).toBe(v2Export.id);
+    expect(await skins.update((skin) => (skin.colors.accent = '#123456'))).toEqual({ ok: false });
+    skins.rename(v2Export.id, 'Renamed');
+    expect(save).not.toHaveBeenCalled();
+    skins.activate('teto');
+    finish(true);
+
+    expect(await pending).toBe(true);
+    expect(skins.get(v2Export.id)).toBeUndefined();
+    expect(skins.active.id).toBe('teto');
+    expect(setSkin).toHaveBeenCalledExactlyOnceWith('teto');
+  });
+});
+
+describe('switching between installed skin emotes', () => {
+  it('switches artwork and dimensions for two imports of the same emote code at the same file size', async () => {
+    const { skins, emotes } = setup();
+    const lantern = firstExport.emotes[0];
+    const prefix = 'data:image/gif;base64,';
+    const recolored = Buffer.from(lantern.image.slice(prefix.length), 'base64');
+    recolored[22] = 0; // Turn off transparency so the single pixel uses its palette colour.
+    const originalImage = prefix + recolored.toString('base64');
+    recolored[13] = 127; // Change a palette entry without changing the size of the GIF.
+    const image = prefix + recolored.toString('base64');
+    expect(image).toHaveLength(originalImage.length);
+
+    const original = await skins.importText(
+      JSON.stringify({ ...firstExport, emotes: [{ ...lantern, image: originalImage }] }),
+    );
+    if ('error' in original) throw new Error(original.error);
+    const alternate = await skins.importText(
+      JSON.stringify({ ...firstExport, name: 'Edited lantern', emotes: [{ ...lantern, image, height: 25 }] }),
+    );
+    if ('error' in alternate) throw new Error(alternate.error);
+
+    for (const skin of [alternate.skin, original.skin, alternate.skin]) {
+      if (skins.active.id !== skin.id) skins.activate(skin.id);
+      const [emote] = skin.emotes;
+      expect(emotes.emotes).toMatchObject([
+        {
+          prefix: emote.prefix,
+          creator: `${skin.name} skin`,
+          image: { url: emote.image, width: emote.width, height: emote.height },
+        },
+      ]);
+    }
   });
 });
 

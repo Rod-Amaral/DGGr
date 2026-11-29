@@ -99,10 +99,13 @@ Message hash (spotlight key, dedup): `md5("" + timestampMs + (userId ?? "") + te
 - **Rejected messages:** after `ERR` with one of `MESSAGE_REJECTED_ERRORS`, the newest pending own message is the rejected one. This app marks it as failed.
 - **Notifications (deviation):** the website shows browser notifications based on the synced settings `notificationhighlight`/`notificationwhisper`. This app instead uses its own app-only preferences (on by default) and native notifications, and leaves those synced values untouched.
 - **Link previews (Android deviation):** the website shows previews on hover. On Android, tap a link with an available preview to show it, then tap the same link again to open it in the browser. Links that don't qualify for a preview open on the first tap.
+- **Link preview retries (deviation):** DGGr keeps successful previews for reuse across messages. A failed preview can be retried by dismissing and reopening it.
+- **Scrollback (deviation):** reconnect history follows the latest lines only if the chat was already following them. Switching chat tabs keeps the reader's position, and resuming live chat trims any excess lines that accumulated while reading.
+- **Autocomplete (deviation):** spaces, line breaks and tabs separate words in a draft. Completing a word keeps adjacent line breaks and tabs in place.
 - **`/help` (deviation):** after the command list, the app adds a line saying feature requests and bug reports go to `rod_rod` by whisper (`src/shared/feedback.ts`).
 - **Votes:** while a poll runs, a message that is just a number in `1..options` is sent as `CASTVOTE`.
 
-DGGr saves committed changes to the device immediately (the website debounces list edits). Profile uploads use the same settings payload and run one at a time so an earlier request cannot replace the latest edit.
+DGGr saves committed changes to the device immediately (the website debounces list edits). Profile uploads use the same settings payload and run one at a time so an earlier request cannot replace the latest edit. If the profile read fails, DGGr retries the read on the next settings edit before attempting an upload.
 
 ## HTTP endpoints
 

@@ -56,15 +56,15 @@ export interface DggNativePlugin {
   ): Promise<PluginListenerHandle>;
 
   /** Durable copy of the web view's localStorage (src/android/storage.ts). */
-  storageGetAll(): Promise<{ items: Record<string, string> }>;
+  storageGetAll(): Promise<{ items: Record<string, string>; removed: string[] }>;
   storageSet(options: { key: string; value: string }): Promise<void>;
   storageRemove(options: { key: string }): Promise<void>;
-  storageClear(): Promise<void>;
+  storageClear(options: { keys: string[] }): Promise<void>;
 
   /** The user's skins: files in the app's private storage (ids and sizes checked natively). */
   skinsList(): Promise<{ items: string[] }>;
   skinsSave(options: { id: string; json: string }): Promise<{ ok: boolean }>;
-  skinsRemove(options: { id: string }): Promise<void>;
+  skinsRemove(options: { id: string }): Promise<{ ok: boolean }>;
   /** System "save as" for a skin file. */
   skinsExport(options: { fileName: string; json: string }): Promise<{ saved: boolean }>;
   /** System file picker for a skin file: its text. */

@@ -224,7 +224,8 @@ export interface DesktopBridge {
     /** The saved skin files' text. */
     list(): Promise<string[]>;
     save(id: string, json: string): Promise<boolean>;
-    remove(id: string): Promise<void>;
+    /** True once the skin file is gone, including an already absent file. */
+    remove(id: string): Promise<boolean>;
     /** Save dialog for a skin file; false if cancelled or failed. */
     exportFile(fileName: string, json: string): Promise<boolean>;
     /** Open dialog for a skin file. */

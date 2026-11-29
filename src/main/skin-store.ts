@@ -76,12 +76,14 @@ export class SkinStore {
     }
   }
 
-  remove(id: unknown): void {
-    if (typeof id !== 'string' || !SKIN_ID_RE.test(id)) return;
+  remove(id: unknown): boolean {
+    if (typeof id !== 'string' || !SKIN_ID_RE.test(id)) return false;
     try {
       fs.rmSync(this.file(id), { force: true });
+      return true;
     } catch (err) {
       console.error('Failed to delete skin:', err);
+      return false;
     }
   }
 }

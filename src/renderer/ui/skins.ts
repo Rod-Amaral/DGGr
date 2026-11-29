@@ -48,6 +48,7 @@ interface BuiltinEdit {
 export class SkinManager {
   private userSkins: Skin[] = [];
   private pendingSkins = new Set<Skin>();
+  private deletingSkins = new Set<string>();
   private current: Skin = cloneSkin(BUILTIN_SKINS[0]!);
   private builtinEdit: BuiltinEdit | null = null;
   private selectionId = 0;
@@ -198,19 +199,33 @@ export class SkinManager {
   }
 
   private applyEmotes(skin: Skin): void {
-    const emotes: Emote[] = skin.emotes.map((e) => ({
+    const previous = this.emoteProvider.emotes;
+    const creator = `${skin.name} skin`;
+    if (
+      skin.emotes.length === previous.length &&
+      skin.emotes.every((emote, i) => {
+        const old = previous[i]!;
+        return (
+          old.prefix === emote.prefix &&
+          old.creator === creator &&
+          old.image?.width === emote.width &&
+          old.image.height === emote.height &&
+          old.image.url === emote.image
+        );
+      })
+    ) {
+      return;
+    }
+    this.emoteProvider.emotes = skin.emotes.map((e) => ({
       prefix: e.prefix,
       provider: 'skin',
       render: 'image',
       image: { url: e.image, width: e.width, height: e.height },
       minimumSubTier: 0,
       patreonOnly: false,
-      creator: `${skin.name} skin`,
+      creator,
       twitch: false,
     }));
-    const key = (list: Emote[]) => list.map((e) => `${e.prefix}:${e.image?.url.length}:${e.image?.width}`).join(' ');
-    if (key(emotes) === key(this.emoteProvider.emotes)) return;
-    this.emoteProvider.emotes = emotes;
     this.chat.onSkinEmotesChanged();
   }
 
@@ -252,6 +267,7 @@ export class SkinManager {
    */
   async update(change: (skin: Skin) => void, save = true): Promise<SkinEditResult> {
     const current = this.current;
+    if (this.deletingSkins.has(current.id)) return { ok: false };
     if (!this.isBuiltin(current.id)) {
       change(current);
       this.apply();
@@ -342,19 +358,26 @@ export class SkinManager {
 
   rename(id: string, name: string): void {
     const skin = this.userSkins.find((s) => s.id === id);
-    if (!skin) return;
+    if (!skin || this.deletingSkins.has(id)) return;
     const others = this.all.filter((s) => s.id !== id).map((s) => s.name);
     skin.name = uniqueName(name, others);
     void this.persist(skin);
+    if (skin === this.current) this.applyEmotes(skin);
     this.emit();
   }
 
-  async remove(id: string): Promise<void> {
-    if (this.isBuiltin(id)) return;
+  async remove(id: string): Promise<boolean> {
+    if (this.isBuiltin(id) || this.deletingSkins.has(id)) return false;
+    if (!this.userSkins.some((skin) => skin.id === id)) return true;
+    this.deletingSkins.add(id);
+    // An edit made while the file is being removed could recreate the file.
+    const removed = await this.chat.bridge.skins.remove(id).catch(() => false);
+    this.deletingSkins.delete(id);
+    if (!removed) return false;
     this.userSkins = this.userSkins.filter((s) => s.id !== id);
-    await this.chat.bridge.skins.remove(id).catch(() => {});
     if (this.current.id === id) this.activate(DEFAULT_SKIN_ID);
     else this.emit();
+    return true;
   }
 
   /** Adds a skin from file text. It always gets a new id, so it never replaces one. */
