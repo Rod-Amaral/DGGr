@@ -20,6 +20,7 @@ npm start                  # build and run the app
 npm run dist:win           # package Windows (on Windows)
 npm run dist:linux:wsl     # test + package Linux from Windows via WSL
 npm run clean              # remove dist-app/ and intermediate files in dist/
+npm run android:apk        # Android prototype: web bundle → cap sync → debug APK (see docs/ANDROID.md)
 ```
 
 On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Git Bash, prefix commands with `export PATH="/c/Program Files/nodejs:$PATH";`.
@@ -28,7 +29,7 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
 
 1. **No UI frameworks.** Vanilla TypeScript and DOM via `src/renderer/ui/dom.ts › h()`. No React/Vue/Svelte/jQuery.
 2. **Never turn untrusted text into HTML.** No `innerHTML`, `insertAdjacentHTML` or `outerHTML` with chat, user, API or URL data. Format via tokens (`core/text/tokenize.ts`) and render with `h()`/text nodes. Links must pass `safeHref()`.
-3. **Network only through the main process.** The renderer has `connect-src 'none'`. New hosts go into `ALLOWED_HOSTS` in `src/main/http-proxy.ts`, with a reason. Only `*.destiny.gg` gets cookies.
+3. **Network only through the main process** (on Android, the native `DggNativePlugin`). The renderer has `connect-src 'none'`. New hosts go into `ALLOWED_HOSTS` in `src/main/http-proxy.ts`, with a reason, and into the same list in `DggNativePlugin.java`. Only `*.destiny.gg` gets cookies.
 4. **IPC changes touch all three layers together:** `src/shared/ipc.ts` (contract), `src/preload/*.ts` (bridge) and `src/main/main.ts` (handler, which must check the sender with `fromChatUi` or the window it belongs to).
 5. **Settings compatibility.** Chat settings keys, types and defaults in `core/settings.ts` must match the official client: they sync to the user's destiny.gg profile. Don't rename keys; store select values as strings. App-only options use separate storage and are never uploaded.
 6. **Don't copy destiny.gg's CSS, design or assets into the repo.** Their design/CSS is CC BY-NC-ND. Load `emotes.css`/`flairs.css` from their CDN at runtime, after the app stylesheet, and keep the DOM contract in [docs/PROTOCOL.md](docs/PROTOCOL.md#the-emoteflair-stylesheet-contract). App styles are original.

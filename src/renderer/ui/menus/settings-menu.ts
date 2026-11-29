@@ -1,7 +1,7 @@
 import type { Chat } from '../../chat';
 import type { AppPrefKey, AppPrefs } from '../../../shared/ipc';
 import type { SettingValue } from '../../core/settings';
-import { UPLOAD_HOSTS } from '../../../shared/uploads';
+import { LITTERBOX_EXPIRIES, UPLOAD_HOSTS } from '../../../shared/uploads';
 import { h } from '../dom';
 import { Menu } from './base';
 
@@ -89,6 +89,8 @@ export class SettingsMenu extends Menu {
   private prefInputs = new Map<AppPrefKey, HTMLInputElement>();
   private prefNote!: HTMLElement;
   private uploadSelect!: HTMLSelectElement;
+  private expirySelect!: HTMLSelectElement;
+  private expiryRow!: HTMLElement;
 
   constructor(chat: Chat, button: HTMLElement) {
     super(chat, 'settings', 'Settings', { button, className: 'settings-menu' });
@@ -120,6 +122,23 @@ export class SettingsMenu extends Menu {
       ],
       ['startAtLogin', 'Start when I log in to my computer', 'Starts quietly in the tray'],
     ];
+    // On Android, closeToTray means staying connected in the background, and there is no start at login.
+    const android = document.documentElement.classList.contains('platform-android');
+    if (android) {
+      fields.splice(
+        fields.findIndex(([k]) => k === 'closeToTray'),
+        1,
+        [
+          'closeToTray',
+          'Stay connected in the background',
+          'Keeps chat connected after you leave the app (shows a notification, uses some battery). Off: DGGr disconnects when you leave and reconnects when you come back.',
+        ],
+      );
+      fields.splice(
+        fields.findIndex(([k]) => k === 'startAtLogin'),
+        1,
+      );
+    }
     for (const [key, label, title] of fields) {
       const input = h('input', { type: 'checkbox', name: `app-${key}` });
       input.addEventListener('change', () => this.chat.bridge.prefs.set(key, input.checked));
@@ -150,16 +169,48 @@ export class SettingsMenu extends Menu {
         this.uploadSelect,
       ),
     );
+
+    this.expirySelect = h(
+      'select',
+      { name: 'app-litterboxExpiry', class: 'form-control' },
+      LITTERBOX_EXPIRIES.map((e) => h('option', { value: e.id }, e.label)),
+    );
+    this.expirySelect.addEventListener('change', () => {
+      const expiry = LITTERBOX_EXPIRIES.find((e) => e.id === this.expirySelect.value);
+      if (expiry) this.chat.bridge.prefs.setLitterboxExpiry(expiry.id);
+    });
+    this.expiryRow = h(
+      'label',
+      { class: 'setting select', title: 'Litterbox deletes uploads after this time; the link stops working then.' },
+      h('span', null, 'Litterbox keeps files for'),
+      this.expirySelect,
+    );
+    box.append(this.expiryRow);
     return box;
   }
 
   private applyPrefs(prefs: AppPrefs | null): void {
     if (!prefs) return;
     for (const [key, input] of this.prefInputs) input.checked = prefs[key] === true;
+    if (document.documentElement.classList.contains('platform-android')) {
+      // Android only delivers notifications while staying connected in the background.
+      for (const key of ['notifyMentions', 'notifyWhispers'] as const) {
+        const input = this.prefInputs.get(key);
+        if (!input) continue;
+        input.disabled = !prefs.closeToTray;
+        const row = input.closest<HTMLElement>('label');
+        if (row) row.title = prefs.closeToTray ? '' : 'Turn on “Stay connected in the background” first';
+      }
+      this.prefNote.textContent = 'Notifications need “Stay connected in the background”.';
+      this.prefNote.hidden = prefs.closeToTray;
+    }
     const login = this.prefInputs.get('startAtLogin');
     if (login) login.disabled = !prefs.canStartAtLogin;
-    this.prefNote.hidden = prefs.canStartAtLogin;
+    if (!document.documentElement.classList.contains('platform-android')) this.prefNote.hidden = prefs.canStartAtLogin;
     if (prefs.uploadHost) this.uploadSelect.value = prefs.uploadHost;
+    if (prefs.litterboxExpiry) this.expirySelect.value = prefs.litterboxExpiry;
+    // Only relevant when Litterbox is the upload site.
+    this.expiryRow.hidden = prefs.uploadHost !== 'litterbox';
   }
 
   private field(field: Field): HTMLElement {

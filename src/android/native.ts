@@ -1,0 +1,58 @@
+// The Android app's native side (android/app/src/main/java/.../DggNativePlugin.java).
+// It does what the desktop main process does: the chat websocket (with the
+// destiny.gg Origin and the user's cookies), allowlisted HTTP, and the saved
+// login. Cookies and keys never reach the web view.
+
+import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import type { HttpRequest, HttpResponse, WsEvent } from '../shared/ipc';
+import type { LitterboxExpiry } from '../shared/uploads';
+
+export interface DggNativePlugin {
+  wsConnect(options: { url: string }): Promise<void>;
+  wsSend(options: { frame: string }): Promise<void>;
+  wsDisconnect(): Promise<void>;
+  addListener(event: 'ws', listener: (event: WsEvent) => void): Promise<PluginListenerHandle>;
+
+  http(request: HttpRequest): Promise<HttpResponse>;
+
+  /** Stores a destiny.gg login key (replaces any other saved login). */
+  setLoginKey(options: { key: string }): Promise<{ ok: boolean; error?: string }>;
+  /** Stores website session cookies (replaces any other saved login). */
+  setSessionCookies(options: { sid: string; rememberme: string }): Promise<{ ok: boolean; error?: string }>;
+  logout(): Promise<void>;
+  savedLogin(): Promise<{ value: 'key' | 'session' | null }>;
+
+  /**
+   * System file picker, then a direct upload to the file host's upload API.
+   * Resolves with the host's raw response (the link is taken out of it with
+   * src/main/upload-links.ts), or `cancelled` if nothing was picked.
+   */
+  uploadFile(options: { host: 'femboy' | 'litterbox'; time?: LitterboxExpiry }): Promise<{
+    cancelled: boolean;
+    url?: string;
+    status?: number;
+    body?: string;
+  }>;
+  addListener(event: 'uploadStarted', listener: (e: { name: string; size: number }) => void): Promise<PluginListenerHandle>;
+
+  /** Shows a mention/whisper notification (the web side applies the user's settings). */
+  notify(options: { kind: 'mention' | 'whisper'; title: string; body: string; nick?: string }): Promise<void>;
+  addListener(
+    event: 'notificationClick',
+    listener: (e: { kind: 'mention' | 'whisper'; nick?: string }) => void,
+  ): Promise<PluginListenerHandle>;
+
+  /** The user's "Stay connected in the background" choice. */
+  setBackgroundMode(options: { stayConnected: boolean }): Promise<void>;
+  /** The app went to the background (`active: false`) or came back. */
+  addListener(
+    event: 'appState',
+    listener: (e: { active: boolean; wasPaused?: boolean }) => void,
+  ): Promise<PluginListenerHandle>;
+
+  /** Opens an http(s) link in the user's browser. */
+  openUrl(options: { url: string }): Promise<void>;
+  appInfo(): Promise<{ version: string; webView: string }>;
+}
+
+export const DggNative = registerPlugin<DggNativePlugin>('DggNative');

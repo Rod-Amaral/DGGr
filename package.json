@@ -35,7 +35,10 @@
     "dist:win": "npm run check && electron-builder --win --x64",
     "dist:mac": "npm run check && electron-builder --mac",
     "dist:linux": "npm run check && electron-builder --linux --x64",
-    "dist:linux:wsl": "wsl -e bash scripts/linux-in-wsl.sh"
+    "dist:linux:wsl": "wsl -e bash scripts/linux-in-wsl.sh",
+    "android:web": "node scripts/build-android.mjs && cap sync android",
+    "android:apk": "npm run android:web && node scripts/android-gradle.mjs assembleDebug",
+    "android:icons": "electron scripts/android-icons.js"
   },
   "build": {
     "appId": "dggr.desktop.app",
@@ -88,6 +91,9 @@
     }
   },
   "devDependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/cli": "8.6.3",
+    "@capacitor/core": "8.6.3",
     "@types/md5": "2.3.6",
     "@types/ws": "8.18.2",
     "dayjs": "1.11.23",

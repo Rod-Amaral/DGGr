@@ -1,0 +1,205 @@
+// window.dggDesktop for the Android app: the same contract the Electron
+// preload provides (src/shared/ipc.ts), backed by the native DggNative plugin.
+// The chat client (src/renderer) runs unchanged on top of it.
+
+import type {
+  AppInfo,
+  AppPrefKey,
+  AppPrefs,
+  DesktopBridge,
+  HttpRequest,
+  HttpResponse,
+  MenuCommand,
+  NotificationKind,
+  WsEvent,
+} from '../shared/ipc';
+import { DEFAULT_CONFIG, parseClientConfig } from '../main/client-config';
+import { extractUploadLinks } from '../main/upload-links';
+import { litterboxExpiry, uploadHost, type LitterboxExpiry, type UploadHostId } from '../shared/uploads';
+import { DggNative } from './native';
+import { showLoginDialog } from './login-dialog';
+import { loadPrefs, savePrefs } from './prefs';
+
+const DGG_ORIGIN = 'https://www.destiny.gg';
+
+type Listener<T> = (value: T) => void;
+
+function emitter<T>() {
+  const listeners = new Set<Listener<T>>();
+  return {
+    on(listener: Listener<T>): () => void {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    emit(value: T): void {
+      for (const l of [...listeners]) l(value);
+    },
+  };
+}
+
+export function createAndroidBridge(): DesktopBridge {
+  const authChanged = emitter<void>();
+  const prefsChanged = emitter<AppPrefs>();
+  const menuCommands = emitter<MenuCommand>();
+  const uploadLinks = emitter<string[]>();
+  let uploading = false;
+  // Status lines in the chat (the upload has no window of its own on Android).
+  const note = (text: string) => window.__dggChat?.info(text);
+  let prefs = loadPrefs(localStorage);
+
+  const setPrefs = (next: AppPrefs) => {
+    const backgroundChanged = next.closeToTray !== prefs.closeToTray;
+    prefs = next;
+    savePrefs(localStorage, prefs);
+    if (backgroundChanged) void DggNative.setBackgroundMode({ stayConnected: prefs.closeToTray });
+    prefsChanged.emit({ ...prefs });
+  };
+
+  // Background: by default the connection closes when the app is left and opens
+  // again when it's back (no reconnects or logins in the background). With
+  // "Stay connected in the background" (closeToTray) it stays open.
+  void DggNative.setBackgroundMode({ stayConnected: prefs.closeToTray });
+  void DggNative.addListener('appState', (e) => {
+    const chat = window.__dggChat;
+    if (!chat) return;
+    if (!e.active) {
+      if (!prefs.closeToTray) chat.source.disconnect(); // stop retry timers too
+      return;
+    }
+    if (e.wasPaused) chat.reconnect();
+  });
+
+  const http = (request: HttpRequest): Promise<HttpResponse> =>
+    DggNative.http({
+      url: String(request.url),
+      method: request.method ?? 'GET',
+      headers: request.headers ? { ...request.headers } : {},
+      body: request.body,
+      credentials: request.credentials === true,
+    }).catch(() => ({ ok: false, status: 0, body: 'failed', contentType: '' }));
+
+  const login = (mode: 'key' | 'cookies') =>
+    showLoginDialog({
+      mode,
+      submitKey: (key) => DggNative.setLoginKey({ key }),
+      submitCookies: (sid, rememberme) => DggNative.setSessionCookies({ sid, rememberme }),
+      openUrl: (url) => void DggNative.openUrl({ url }),
+      onLoggedIn: () => authChanged.emit(),
+    });
+
+  void DggNative.addListener('uploadStarted', (e) => {
+    const mb = e.size > 0 ? ` (${(e.size / 1048576).toFixed(1)} MB)` : '';
+    note(`Uploading ${e.name}${mb} to ${uploadHost(prefs.uploadHost).label}…`);
+  });
+
+  return {
+    ws: {
+      connect: (url: string) => void DggNative.wsConnect({ url: String(url) }),
+      disconnect: () => void DggNative.wsDisconnect(),
+      send: (frame: string) => void DggNative.wsSend({ frame: String(frame) }),
+      onEvent: (listener: (event: WsEvent) => void) => {
+        const handle = DggNative.addListener('ws', listener);
+        return () => void handle.then((h) => h.remove());
+      },
+    },
+    http,
+    clientConfig: async () => {
+      // Like the desktop app: loading the chat page also lets the site turn a
+      // `rememberme` cookie into a fresh session before the websocket connects.
+      const res = await http({
+        url: `${DGG_ORIGIN}/embed/chat`,
+        credentials: true,
+        headers: { Accept: 'text/html,application/xhtml+xml' },
+      });
+      if (!res.ok) return { ...DEFAULT_CONFIG, cacheKey: String(Date.now()) };
+      const config = parseClientConfig(res.body);
+      if (!config.cacheKey) config.cacheKey = String(Date.now());
+      return config;
+    },
+    auth: {
+      // Signing in on destiny.gg's own page comes later; a login key is the simplest way on a phone.
+      login: () => login('key'),
+      logout: () => {
+        if (!window.confirm('Log out of destiny.gg in DGGr?')) return;
+        void DggNative.logout().then(() => authChanged.emit());
+      },
+      cookieLogin: () => login('cookies'),
+      loginWithKey: () => login('key'),
+      savedLogin: () =>
+        DggNative.savedLogin()
+          .then((r) => r.value)
+          .catch(() => null),
+      onChanged: (listener: () => void) => authChanged.on(listener),
+    },
+    openExternal: (url: string) => void DggNative.openUrl({ url: String(url) }),
+    openDggPage: (url: string) => void DggNative.openUrl({ url: String(url) }),
+    attention: () => {},
+    focusWindow: () => {},
+    setUnread: () => {},
+    appInfo: async (): Promise<AppInfo> => {
+      const info = await DggNative.appInfo().catch(() => ({ version: '', webView: '' }));
+      return { version: info.version, platform: 'android', electron: '', chrome: info.webView };
+    },
+    onMenuCommand: (listener: (command: MenuCommand) => void) => menuCommands.on(listener),
+    // Only while staying connected in the background, and only for what the user turned on (off by default).
+    notify: (n) => {
+      if (!prefs.closeToTray) return;
+      if (n.kind === 'whisper' ? !prefs.notifyWhispers : !prefs.notifyMentions) return;
+      void DggNative.notify({
+        kind: n.kind === 'whisper' ? 'whisper' : 'mention',
+        title: String(n.title ?? ''),
+        body: String(n.body ?? ''),
+        nick: n.nick === undefined ? undefined : String(n.nick),
+      });
+    },
+    onNotificationClick: (listener: (click: { kind: NotificationKind; nick?: string }) => void) => {
+      const handle = DggNative.addListener('notificationClick', (e) => listener(e));
+      return () => void handle.then((h) => h.remove());
+    },
+    prefs: {
+      get: async () => ({ ...prefs }),
+      set: (key: AppPrefKey, value: boolean) => {
+        // closeToTray = "Stay connected in the background" on Android; start-at-login doesn't apply.
+        if (key !== 'notifyMentions' && key !== 'notifyWhispers' && key !== 'closeToTray') return;
+        setPrefs({ ...prefs, [key]: value === true });
+      },
+      setUploadHost: (id: UploadHostId) => setPrefs({ ...prefs, uploadHost: uploadHost(id).id }),
+      setLitterboxExpiry: (id: LitterboxExpiry) => setPrefs({ ...prefs, litterboxExpiry: litterboxExpiry(id) }),
+      onChanged: (listener: (p: AppPrefs) => void) => prefsChanged.on(listener),
+    },
+    upload: {
+      open: () => {
+        const host = uploadHost(prefs.uploadHost);
+        if (host.id === 'imgur') {
+          // Imgur's upload API needs a registered app key, so on Android its page
+          // opens in the browser and the link is copied by hand.
+          void DggNative.openUrl({ url: host.url });
+          note('Imgur opened in your browser: copy the link from there. Automatic pasting works with femboy.beauty and Litterbox (Settings).');
+          return;
+        }
+        if (uploading) {
+          note('An upload is still in progress.');
+          return;
+        }
+        uploading = true;
+        DggNative.uploadFile({ host: host.id, time: prefs.litterboxExpiry })
+          .then((res) => {
+            if (res.cancelled) return;
+            const links = extractUploadLinks({
+              host: host.id,
+              url: res.url ?? '',
+              status: res.status ?? 0,
+              body: res.body ?? '',
+            });
+            if (links.length) uploadLinks.emit(links);
+            else note(`The upload to ${host.label} failed${res.status ? ` (HTTP ${res.status})` : ''}. Try again or pick another site in Settings.`);
+          })
+          .catch((err: unknown) => note(`Upload failed: ${err instanceof Error ? err.message : String(err)}`))
+          .finally(() => {
+            uploading = false;
+          });
+      },
+      onLinks: (listener: (urls: string[]) => void) => uploadLinks.on(listener),
+    },
+  };
+}

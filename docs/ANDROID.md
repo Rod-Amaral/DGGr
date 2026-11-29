@@ -1,0 +1,99 @@
+# DGGr for Android (prototype)
+
+Status: **prototype**. Reading chat and chatting with a login key work on a phone. Several desktop features are not ported yet (see [What's missing](#whats-missing)).
+
+## How it works
+
+The Android app reuses the chat client unchanged. Only the platform layer is new:
+
+- **`src/renderer/`**, the same chat client as desktop (vanilla TypeScript and DOM), runs in an Android WebView through [Capacitor](https://capacitorjs.com) 8. Capacitor is a native shell, not a UI framework.
+- **`src/android/`** is the web side of the Android platform layer:
+  - `bridge.ts` implements `window.dggDesktop` (the `DesktopBridge` contract from `src/shared/ipc.ts`), so the chat client doesn't know it's on a phone.
+  - `native.ts` is the typed handle to the native plugin.
+  - `login-dialog.ts` is the login sheet (login key or session cookies).
+  - `back.ts` makes the Android back gesture close the innermost sheet, menu or whisper before leaving the app.
+  - `prefs.ts` holds app-only preferences (rule 12: written on every change, validated on load).
+  - `android.css` is the phone layout: 44px touch targets, bottom-sheet menus, safe-area insets and 16px inputs.
+- **`android/`** is the native project (Gradle). `DggNativePlugin.java` does what the desktop main process does:
+  - the chat websocket, sending `Origin: https://www.destiny.gg` and only the right cookies (the login key wins over `sid`, as in `auth-cookies.ts`);
+  - HTTP limited to the same `ALLOWED_HOSTS` as `src/main/http-proxy.ts`;
+  - the login (`setLoginKey`, `setSessionCookies`, `logout`, `savedLogin`);
+  - opening links in the browser.
+
+  `DggCookieJar.java` is the destiny.gg-only cookie store. Cookies with an expiry are kept in app-private storage; session cookies stay in memory only.
+
+Security properties carried over from desktop:
+
+- The web view's CSP still has `connect-src 'none'`. Every request goes through the native plugin, and cookies and keys never reach JavaScript.
+- Capacitor's plugin-call logging is off (`loggingBehavior: "none"`), because debug builds would otherwise write call arguments, a pasted key included, to logcat. Remote WebView debugging is off too.
+- Links open in the system browser, http(s) only.
+
+Desktop-only behaviour is switched off by the `platform-android` class or `touchFirst()` (coarse pointer). For example, fields aren't auto-focused, so the keyboard only opens when you tap a field.
+
+**Background:** by default DGGr has no background connection. When the app is left, `DggNativePlugin.handleOnPause` closes the websocket, and `wsConnect` is refused until the app is opened again, so there are no reconnect loops and no logins in the background. On return, the web side reconnects once. The upload file picker doesn't count as leaving.
+
+**Settings › Stay connected in the background** (`closeToTray`, off by default) starts `ChatConnectionService`, a `remoteMessaging` foreground service with an ongoing "DGGr is connected to chat" notification, while the app is in the background, and stops it on return. Android 13+ asks for notification permission the first time it's turned on.
+
+**Notifications** for mentions and whispers are off by default. Settings only lets you turn them on while "Stay connected in the background" is on, because without a background connection there's nothing to deliver them; destiny.gg has no push. The chat decides what's notification-worthy, as on desktop (a highlighted line or a whisper while the app isn't in front). `DggNativePlugin.notify` shows it in the "Mentions" or "Whispers" channel, and tapping it opens the app at that whisper or mention (`notificationClick`).
+
+**Uploads** work differently from desktop, where the host's page opens in a window. On Android, the upload button:
+
+1. opens the system file picker (`uploadFile` in `DggNativePlugin`);
+2. streams the file to the host's own upload API:
+   - femboy.beauty: `POST /api/upload`, field `file`;
+   - Litterbox: `POST resources/internals/api.php`, `reqtype=fileupload`, and `time` from the user's "Litterbox keeps files for" setting (1h by default, the site's default);
+3. passes the response through the same `extractUploadLinks()` as desktop, so only links in that host's format reach the message.
+
+Imgur's API needs a registered app key, so on Android Imgur opens in the browser and the link is copied by hand.
+
+## Building
+
+Requirements:
+
+- Node 22+.
+- The Android SDK (platform 36 and build tools; Gradle downloads what's missing).
+- JDK 17–25. Android Studio's bundled `jbr` is used automatically; set `JAVA_HOME` to override.
+- Gradle 9.5.1 and AGP 9.2.1. The wrapper downloads Gradle if it isn't cached.
+
+```sh
+npm run android:icons   # launcher icons + splash from build/icon.png (after changing the icon)
+npm run android:apk     # web bundle (dist-android/) → cap sync → Gradle assembleDebug
+# APK: android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+`npm run android:web` only rebuilds the web bundle and syncs it into the Android project. Open `android/` in Android Studio to run it on a device or emulator from there.
+
+`android/local.properties` holds your SDK path (`sdk.dir=C\:/Users/<you>/AppData/Local/Android/Sdk`). It's local and not committed; Android Studio writes it for you.
+
+### Testing in the emulator
+
+```sh
+emulator -avd <name> -no-window -no-audio      # or start it from Android Studio
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n dggr.android.app/.MainActivity
+adb shell screencap -p /sdcard/s.png && adb pull /sdcard/s.png
+```
+
+In Git Bash, set `MSYS_NO_PATHCONV=1` so `/sdcard/...` isn't rewritten. Pass Windows paths (`C:/...`) for local files.
+
+Checked so far, in the emulator (Android 17, 1080×2400):
+
+- guest chat: history, live messages, emotes, flairs, polls, pinned message;
+- status bar and gesture-bar insets;
+- input above the keyboard;
+- emote picker and settings as bottom sheets;
+- login sheet;
+- back closing sheets without leaving the app.
+
+**Not checked, because it needs an account:** logging in with a key or cookies, sending messages and whispers.
+
+## What's missing
+
+Next phases, in [ROADMAP.md](ROADMAP.md):
+
+- Sign-in on destiny.gg's own page (X, Reddit, Discord) inside the app. Google, Twitch and Kick refuse in-app sign-in on Android too.
+- Checking a login key with the chat server before saving it. Desktop does this; Android saves the key and reports it if chat rejects it.
+- "Share to DGGr" from other apps (the upload button and file picker already work), and Imgur with its own app key.
+- Long-press on a message for its actions, and tap-to-show emote names.
+- A release build: signing, an APK in GitHub Releases, and maybe Google Play later.
+- Encrypted cookie storage (EncryptedSharedPreferences / Keystore).

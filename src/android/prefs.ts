@@ -1,0 +1,51 @@
+// App-only preferences in the Android app (AGENTS.md rule 12): kept in the web
+// view's storage, written on every change, validated when read. `closeToTray`
+// means "Stay connected in the background" here (off by default); start at
+// login doesn't exist on Android, so it's always off.
+
+import type { AppPrefs } from '../shared/ipc';
+import { DEFAULT_LITTERBOX_EXPIRY, litterboxExpiry, uploadHost } from '../shared/uploads';
+
+export const PREFS_KEY = 'dggr.android.prefs';
+
+export const DEFAULT_ANDROID_PREFS: AppPrefs = {
+  closeToTray: false,
+  startAtLogin: false,
+  // Off by default on Android, and only possible with "Stay connected in the background".
+  notifyMentions: false,
+  notifyWhispers: false,
+  canStartAtLogin: false,
+  uploadHost: 'femboy',
+  litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
+};
+
+interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export function loadPrefs(storage: StorageLike): AppPrefs {
+  try {
+    const raw: unknown = JSON.parse(storage.getItem(PREFS_KEY) ?? '{}');
+    const saved = raw && typeof raw === 'object' ? (raw as Partial<AppPrefs>) : {};
+    const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+    return {
+      ...DEFAULT_ANDROID_PREFS,
+      notifyMentions: bool(saved.notifyMentions, DEFAULT_ANDROID_PREFS.notifyMentions),
+      notifyWhispers: bool(saved.notifyWhispers, DEFAULT_ANDROID_PREFS.notifyWhispers),
+      closeToTray: bool(saved.closeToTray, DEFAULT_ANDROID_PREFS.closeToTray),
+      uploadHost: uploadHost(saved.uploadHost).id,
+      litterboxExpiry: litterboxExpiry(saved.litterboxExpiry),
+    };
+  } catch {
+    return { ...DEFAULT_ANDROID_PREFS };
+  }
+}
+
+export function savePrefs(storage: StorageLike, prefs: AppPrefs): void {
+  try {
+    storage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    /* storage unavailable: keep the in-memory value */
+  }
+}

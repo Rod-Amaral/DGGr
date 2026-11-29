@@ -1,0 +1,19 @@
+{
+  "appId": "dggr.android.app",
+  "appName": "DGGr",
+  "webDir": "dist-android",
+  "android": {
+    "path": "android",
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native",
+      "style": "DARK",
+      "initialViewportFitValueHint": "cover"
+    }
+  },
+  "loggingBehavior": "none"
+}

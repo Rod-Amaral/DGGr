@@ -320,13 +320,14 @@ a {
 .msg-chat .externallink:hover {
   text-decoration: underline;
 }
+/* Same meaning as the official client: NSFW is red, NSFL is yellow. */
 .msg-chat .nsfw-link {
   border-style: dashed;
-  border-color: transparent transparent #e0a028 transparent;
+  border-color: transparent transparent #ff2020 transparent;
 }
 .msg-chat .nsfl-link {
   border-style: dashed;
-  border-color: transparent transparent #e53935 transparent;
+  border-color: transparent transparent #f2e600 transparent;
 }
 .msg-chat .spoilers-link {
   border-style: dashed;

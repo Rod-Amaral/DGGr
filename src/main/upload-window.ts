@@ -4,7 +4,7 @@
 // capture) and hands it to the chat input, then closes the window.
 
 import { BrowserWindow, session, type Session, type WebContents } from 'electron';
-import type { UploadHost } from '../shared/uploads';
+import { litterboxExpiry, type LitterboxExpiry, type UploadHost } from '../shared/uploads';
 import { extractUploadLinks, isUploadRequest } from './upload-links';
 
 export const UPLOAD_PARTITION = 'persist:uploads';
@@ -34,6 +34,11 @@ interface Deps {
   onLinks(urls: string[]): void;
 }
 
+export interface UploadOptions {
+  /** Litterbox: the expiry button to select on its page. */
+  litterboxExpiry?: LitterboxExpiry;
+}
+
 interface PendingRequest {
   url: string;
   status: number;
@@ -49,7 +54,7 @@ export class UploadWindow {
     return this.win && !this.win.isDestroyed() ? this.win : null;
   }
 
-  open(host: UploadHost): void {
+  open(host: UploadHost, options: UploadOptions = {}): void {
     const current = this.window;
     if (current && this.host?.id === host.id) {
       if (current.isMinimized()) current.restore();
@@ -90,6 +95,19 @@ export class UploadWindow {
       }
     });
     this.capture(win, host);
+    if (host.id === 'litterbox') {
+      // Select the user's expiry the way a click on the page does (its 1h/12h/24h/72h buttons).
+      const expiry = litterboxExpiry(options.litterboxExpiry);
+      win.webContents.on('did-finish-load', () => {
+        const u = win.webContents.getURL();
+        if (!u.startsWith('https://litterbox.catbox.moe/')) return;
+        win.webContents
+          .executeJavaScriptInIsolatedWorld(ISOLATED_WORLD, [
+            { code: `(() => { const b = document.getElementById(${JSON.stringify(expiry)}); if (b) b.click(); })()` },
+          ])
+          .catch(() => {});
+      });
+    }
     win.webContents.loadURL(host.url).catch(() => {});
   }
 

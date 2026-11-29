@@ -1,7 +1,7 @@
 import type { Chat } from '../../chat';
 import type { ConversationPage } from '../../core/api';
 import { dayjs, toTime } from '../../core/time';
-import { h, icon } from '../dom';
+import { autoFocus, h, icon } from '../dom';
 import { Menu } from './base';
 
 /** Whisper conversations (from the destiny.gg inbox API) with unread counts. */
@@ -62,7 +62,7 @@ export class WhisperMenu extends Menu {
     }
     if (!this.loaded) void this.loadFirst();
     else this.render();
-    this.search.focus();
+    autoFocus(this.search);
   }
 
   invalidate(): void {

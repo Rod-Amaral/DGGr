@@ -4,7 +4,7 @@
 import type { Chat } from '../../chat';
 import type { UserData } from '../../core/protocol';
 import { ChatUser } from '../../core/user';
-import { h, icon } from '../dom';
+import { autoFocus, h, icon } from '../dom';
 import { flairIcons } from '../messages';
 import { Menu } from './base';
 
@@ -114,7 +114,7 @@ export class UserListMenu extends Menu {
 
   protected override onShow(): void {
     if (this.dirty) this.render();
-    this.search.focus();
+    autoFocus(this.search);
   }
 
   private render(): void {

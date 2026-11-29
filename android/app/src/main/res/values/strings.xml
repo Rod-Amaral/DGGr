@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">DGGr</string>
+    <string name="title_activity_main">DGGr</string>
+    <string name="package_name">dggr.android.app</string>
+    <string name="custom_url_scheme">dggr.android.app</string>
+</resources>

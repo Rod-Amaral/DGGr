@@ -1,5 +1,6 @@
 import type { DesktopBridge } from '../shared/ipc';
 import { Chat } from './chat';
+import { autoFocus } from './ui/dom';
 import { bindInteractions } from './ui/interactions';
 import { LinkPreview } from './ui/link-preview';
 
@@ -21,7 +22,7 @@ function boot(): void {
   new LinkPreview(chat);
   window.__dggChat = chat;
   void chat.start();
-  chat.input.focus();
+  autoFocus(chat.input.el);
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

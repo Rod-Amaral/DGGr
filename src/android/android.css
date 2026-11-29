@@ -1,0 +1,196 @@
+/* DGGr for Android: phone layout on top of app.css. Only loaded by the Android
+   build (html.platform-android). Original styles, like app.css. */
+
+html.platform-android {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* Fill the visible area (the keyboard shrinks it: interactive-widget=resizes-content)
+   and keep clear of the status bar, notch and gesture bar (viewport-fit=cover). */
+html.platform-android #app.chat {
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+html.platform-android body:not(.pref-fontscale) {
+  font-size: 15px;
+}
+
+/* --- input bar: 16px text (no zoom on focus), 44px+ touch targets ----------- */
+html.platform-android #chat-input-frame {
+  padding: 6px 8px calc(4px + env(safe-area-inset-bottom));
+}
+html.platform-android #chat-input-control {
+  min-height: 44px;
+  padding: 11px 12px;
+  font-size: 16px;
+  border-radius: 10px;
+}
+html.platform-android #chat-tools-wrap {
+  margin-top: 4px;
+}
+html.platform-android .tools-left,
+html.platform-android .tools-right {
+  gap: 4px;
+}
+html.platform-android .tool-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+html.platform-android .tool-btn .icon {
+  width: 22px;
+  height: 22px;
+}
+/* Touch has no hover: don't leave buttons looking pressed after a tap. */
+html.platform-android .tool-btn:hover {
+  background: transparent;
+  color: var(--text-muted);
+}
+html.platform-android .tool-btn:active,
+html.platform-android .tool-btn.active {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+html.platform-android .login-btn {
+  min-height: 36px;
+  padding: 0 16px;
+}
+
+/* --- messages: a little more room per line for thumbs ------------------------ */
+html.platform-android .msg-chat {
+  padding-top: 3px;
+  padding-bottom: 3px;
+  line-height: 1.45;
+}
+
+/* --- menus become bottom sheets --------------------------------------------- */
+html.platform-android #chat-menus {
+  z-index: 60;
+}
+html.platform-android .chat-menu.docked {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 78%;
+  border-width: 1px 0 0;
+  border-radius: 18px 18px 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+html.platform-android .chat-menu.docked::before {
+  content: '';
+  flex: none;
+  align-self: center;
+  width: 40px;
+  height: 4px;
+  margin: 8px 0 2px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+html.platform-android .chat-menu.floating {
+  max-width: calc(100% - 16px);
+}
+html.platform-android .menu-header {
+  min-height: 48px;
+  padding: 4px 6px 4px 16px;
+}
+html.platform-android .menu-header h5 {
+  font-size: 1.05em;
+}
+html.platform-android .menu-close {
+  padding: 12px;
+}
+html.platform-android .menu-close .icon {
+  width: 20px;
+  height: 20px;
+}
+html.platform-android .chat-menu-inner {
+  padding: 8px 14px;
+}
+html.platform-android .form-control {
+  min-height: 42px;
+  font-size: 16px;
+}
+html.platform-android .btn {
+  min-height: 42px;
+  padding: 0 16px;
+}
+html.platform-android .setting.check {
+  min-height: 40px;
+}
+
+/* --- login prompt ------------------------------------------------------------ */
+html.platform-android .login-card {
+  max-width: 420px;
+  padding: 22px 18px;
+}
+html.platform-android .login-card .link-btn {
+  padding: 8px 6px;
+}
+
+/* --- Android login sheet (src/android/login-dialog.ts) ------------------------ */
+.android-login-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(8, 8, 10, 0.72);
+}
+.android-login-sheet {
+  width: 100%;
+  max-height: 92%;
+  overflow-y: auto;
+  padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border-strong);
+  border-radius: 18px 18px 0 0;
+  background: var(--bg-panel);
+}
+.android-login-sheet h3 {
+  margin: 0 0 14px;
+  color: var(--text-strong);
+}
+.android-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.android-tab {
+  flex: 1;
+  min-height: 44px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+}
+.android-tab.active {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+.android-login-pane p {
+  margin: 0 0 10px;
+  line-height: 1.45;
+}
+.android-login-pane .form-control {
+  display: block;
+  margin-top: 10px;
+}
+.android-login-pane .link-btn {
+  padding: 6px 0;
+}
+.android-login-status {
+  min-height: 1.3em;
+  margin: 10px 0 0;
+  color: var(--text-muted);
+}
+.android-login-status.err {
+  color: var(--danger);
+}
+.android-login-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+}

@@ -1,4 +1,5 @@
 import type { Chat } from '../chat';
+import { autoFocus } from './dom';
 import { closeMenus } from './menus/menu';
 
 /** Wires clicks, right-clicks and keys on the chat output and chrome. */
@@ -71,7 +72,7 @@ export function bindInteractions(chat: Chat): void {
     if (window.getSelection()?.isCollapsed !== false) {
       chat.focus.toggleElement(target);
       closeMenus(chat);
-      if (!target.closest('.user, .chat-user, .flair')) chat.input.focus();
+      if (!target.closest('.user, .chat-user, .flair')) autoFocus(chat.input.el);
     }
   });
 
@@ -106,7 +107,7 @@ export function bindInteractions(chat: Chat): void {
     if (close) {
       closeMenus(chat);
       chat.removeWindow(close.dataset.close!);
-      chat.input.focus();
+      autoFocus(chat.input.el);
       return;
     }
     const tab = target.closest<HTMLElement>('[data-name]');
@@ -114,7 +115,7 @@ export function bindInteractions(chat: Chat): void {
       closeMenus(chat);
       chat.windowToFront(tab.dataset.name!);
       chat.menus.get('whispers')?.redraw();
-      chat.input.focus();
+      autoFocus(chat.input.el);
     }
   });
 
@@ -156,6 +157,6 @@ export function bindInteractions(chat: Chat): void {
   });
 
   window.addEventListener('focus', () => {
-    if (window.getSelection()?.isCollapsed !== false && !chat.menus.anyVisible()) chat.input.focus();
+    if (window.getSelection()?.isCollapsed !== false && !chat.menus.anyVisible()) autoFocus(chat.input.el);
   });
 }

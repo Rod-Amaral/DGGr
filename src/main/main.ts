@@ -32,7 +32,16 @@ import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
 import { chatCookieHeader, KEY_COOKIE, savedLogin, SESSION_COOKIES } from './auth-cookies';
 import { DggSocket } from './dgg-socket';
 import { FEEDBACK_NOTE } from '../shared/feedback';
-import { DEFAULT_UPLOAD_HOST, UPLOAD_HOSTS, uploadHost, type UploadHostId } from '../shared/uploads';
+import {
+  DEFAULT_LITTERBOX_EXPIRY,
+  DEFAULT_UPLOAD_HOST,
+  litterboxExpiry,
+  LITTERBOX_EXPIRIES,
+  UPLOAD_HOSTS,
+  uploadHost,
+  type LitterboxExpiry,
+  type UploadHostId,
+} from '../shared/uploads';
 import { setupUploadSession, UPLOAD_PARTITION, uploadContents, UploadWindow } from './upload-window';
 import { isPlausibleLoginKey, LOGIN_KEY_COOKIE, LOGIN_KEY_PAGE, verifyLoginKey } from './login-key';
 import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
@@ -99,6 +108,7 @@ interface WindowSettings {
   /** The "still running in the tray" hint was shown once. */
   trayHintShown: boolean;
   uploadHost: UploadHostId;
+  litterboxExpiry: LitterboxExpiry;
 }
 
 const DEFAULT_SETTINGS: WindowSettings = {
@@ -113,6 +123,7 @@ const DEFAULT_SETTINGS: WindowSettings = {
   notifyWhispers: true,
   trayHintShown: false,
   uploadHost: DEFAULT_UPLOAD_HOST,
+  litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
 };
 
 let settings: WindowSettings = { ...DEFAULT_SETTINGS };
@@ -125,6 +136,7 @@ function loadSettings(): void {
     const raw: unknown = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
     if (raw && typeof raw === 'object') settings = { ...DEFAULT_SETTINGS, ...(raw as Partial<WindowSettings>) };
     settings.uploadHost = uploadHost(settings.uploadHost).id;
+    settings.litterboxExpiry = litterboxExpiry(settings.litterboxExpiry);
   } catch {
     settings = { ...DEFAULT_SETTINGS };
   }
@@ -624,6 +636,7 @@ function appPrefs(): AppPrefs {
     notifyWhispers: settings.notifyWhispers,
     canStartAtLogin: canStartAtLogin(),
     uploadHost: settings.uploadHost,
+    litterboxExpiry: settings.litterboxExpiry,
   };
 }
 
@@ -656,6 +669,15 @@ function setUploadHost(id: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
 }
 
+function setLitterboxExpiry(id: unknown): void {
+  const expiry = LITTERBOX_EXPIRIES.find((e) => e.id === id)?.id;
+  if (!expiry || expiry === settings.litterboxExpiry) return;
+  settings.litterboxExpiry = expiry;
+  saveSettingsNow(); // a user preference: on disk right away, so it survives any kind of exit
+  buildMenu();
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
+}
+
 // ---------------------------------------------------------------------------
 // Uploads: the chosen file host in its own window; its link goes into the input
 // ---------------------------------------------------------------------------
@@ -666,7 +688,7 @@ const uploads = new UploadWindow({
 });
 
 function openUpload(): void {
-  uploads.open(uploadHost(settings.uploadHost));
+  uploads.open(uploadHost(settings.uploadHost), { litterboxExpiry: settings.litterboxExpiry });
 }
 
 function deliverUploadLinks(urls: string[]): void {
@@ -1048,6 +1070,7 @@ function registerIpc(): void {
   ipcMain.on(IPC.focusWindow, (event) => fromChatUi(event) && focusMainWindow());
   ipcMain.on(IPC.uploadOpen, (event) => fromChatUi(event) && openUpload());
   ipcMain.on(IPC.prefsSetUploadHost, (event, id: unknown) => fromChatUi(event) && setUploadHost(id));
+  ipcMain.on(IPC.prefsSetLitterboxExpiry, (event, id: unknown) => fromChatUi(event) && setLitterboxExpiry(id));
   ipcMain.on(IPC.setUnread, (event, count: unknown) => {
     if (!fromChatUi(event) || typeof count !== 'number' || !Number.isFinite(count)) return;
     const n = Math.max(0, Math.floor(count));
@@ -1131,6 +1154,15 @@ function buildMenu(): void {
             type: 'radio' as const,
             checked: settings.uploadHost === h.id,
             click: () => setUploadHost(h.id),
+          })),
+        },
+        {
+          label: 'Litterbox Keeps Files For',
+          submenu: LITTERBOX_EXPIRIES.map((e) => ({
+            label: e.label,
+            type: 'radio' as const,
+            checked: settings.litterboxExpiry === e.id,
+            click: () => setLitterboxExpiry(e.id),
           })),
         },
         { label: 'Log Out', click: () => void logout() },

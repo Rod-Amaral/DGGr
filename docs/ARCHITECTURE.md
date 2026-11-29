@@ -76,6 +76,14 @@ interface EmoteProvider {
 
 Chat settings (`core/settings.ts`) **must keep the website's keys and value types**, because they sync to the destiny.gg profile. For example, select values are stored as strings, and `showremoved` falls back to `1` when unset. Put app-only preferences under different localStorage keys and never upload them.
 
+## Android
+
+The Android app ([ANDROID.md](ANDROID.md)) runs the same `src/renderer` in a Capacitor WebView:
+
+- `src/android/bridge.ts` implements `DesktopBridge` on top of a native plugin (`android/app/src/main/java/dggr/android/app/DggNativePlugin.java`).
+- That plugin takes the main process's role: the websocket with the dgg Origin and cookies, allowlisted HTTP, and the login cookie store.
+- The renderer doesn't know which platform it's on. Phone-specific behaviour is kept to `html.platform-android` styles and `touchFirst()` (no auto-focus on touch devices).
+
 ## Build
 
 `scripts/build.mjs` uses esbuild to produce `dist-app/`: `main.js` (CJS, node), `preload.js` and `cookie-preload.js`, and `renderer/app.js` (IIFE, browser). It also copies `index.html`, `styles/`, `pages/` and the icon. `electron-builder` packages `dist-app/**` + `package.json`.

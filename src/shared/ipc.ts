@@ -3,7 +3,7 @@
 // process goes through `DesktopBridge`, exposed by the preload as
 // `window.dggDesktop`.
 
-import type { UploadHostId } from './uploads';
+import type { LitterboxExpiry, UploadHostId } from './uploads';
 
 export const IPC = {
   wsConnect: 'dgg:ws-connect',
@@ -36,6 +36,7 @@ export const IPC = {
   prefsSet: 'dgg:prefs-set',
   prefsChanged: 'dgg:prefs-changed',
   prefsSetUploadHost: 'dgg:prefs-set-upload-host',
+  prefsSetLitterboxExpiry: 'dgg:prefs-set-litterbox-expiry',
   uploadOpen: 'dgg:upload-open',
   uploadLinks: 'dgg:upload-links',
 } as const;
@@ -107,6 +108,8 @@ export interface AppPrefs {
   canStartAtLogin: boolean;
   /** Site the upload button opens. */
   uploadHost: UploadHostId;
+  /** How long Litterbox keeps uploads. */
+  litterboxExpiry: LitterboxExpiry;
 }
 
 export type AppPrefKey = 'closeToTray' | 'startAtLogin' | 'notifyMentions' | 'notifyWhispers';
@@ -147,6 +150,7 @@ export interface DesktopBridge {
     get(): Promise<AppPrefs>;
     set(key: AppPrefKey, value: boolean): void;
     setUploadHost(id: UploadHostId): void;
+    setLitterboxExpiry(id: LitterboxExpiry): void;
     onChanged(listener: (prefs: AppPrefs) => void): () => void;
   };
   upload: {

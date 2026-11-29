@@ -10,7 +10,7 @@ import {
   type NotificationKind,
   type WsEvent,
 } from '../shared/ipc';
-import type { UploadHostId } from '../shared/uploads';
+import type { LitterboxExpiry, UploadHostId } from '../shared/uploads';
 
 function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, payload: T) => listener(payload);
@@ -64,6 +64,7 @@ const bridge: DesktopBridge = {
     get: () => ipcRenderer.invoke(IPC.prefsGet),
     set: (key: AppPrefKey, value: boolean) => ipcRenderer.send(IPC.prefsSet, String(key), value === true),
     setUploadHost: (id: UploadHostId) => ipcRenderer.send(IPC.prefsSetUploadHost, String(id)),
+    setLitterboxExpiry: (id: LitterboxExpiry) => ipcRenderer.send(IPC.prefsSetLitterboxExpiry, String(id)),
     onChanged: (listener: (prefs: AppPrefs) => void) => subscribe<AppPrefs>(IPC.prefsChanged, listener),
   },
   upload: {

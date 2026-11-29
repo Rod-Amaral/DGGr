@@ -1,0 +1,667 @@
+package dggr.android.app;
+
+import android.app.Activity;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.database.Cursor;
+import android.content.pm.PackageInfo;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.OpenableColumns;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+
+import android.Manifest;
+import android.content.pm.PackageManager;
+
+import androidx.activity.result.ActivityResult;
+import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.MediaType;
+import okhttp3.MultipartBody;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+import okio.BufferedSink;
+import okio.Okio;
+import okio.Source;
+
+/**
+ * Native side of DGGr for Android: what the desktop main process does
+ * (src/main/main.ts, http-proxy.ts, dgg-socket.ts). The web view has no
+ * network access of its own (CSP connect-src 'none') and never sees cookies.
+ */
+@CapacitorPlugin(name = "DggNative")
+public class DggNativePlugin extends Plugin {
+    private static final String ORIGIN = "https://www.destiny.gg";
+
+    /** Same list as ALLOWED_HOSTS in src/main/http-proxy.ts. */
+    private static final Set<String> ALLOWED_HOSTS = new HashSet<>(Arrays.asList(
+            "www.destiny.gg", "destiny.gg", "cdn.destiny.gg", "r2cdn.destiny.gg",
+            "api-v2.rustlesearch.dev", "youtube.com", "www.youtube.com", "api.fxtwitter.com"));
+    private static final Set<String> FORBIDDEN_HEADERS = new HashSet<>(Arrays.asList(
+            "cookie", "host", "content-length", "origin", "referer", "connection", "user-agent"));
+    private static final Pattern LOGIN_KEY = Pattern.compile("^[A-Za-z0-9]{10,64}$");
+    private static final Pattern COOKIE_VALUE = Pattern.compile("^[^;\\r\\n\\s]{1,4096}$");
+    private static final int MAX_BODY_BYTES = 10 * 1024 * 1024;
+
+    private DggCookieJar jar;
+    private OkHttpClient plain;
+    private OkHttpClient withCookies;
+    private OkHttpClient uploads;
+    private String userAgent = "";
+
+    /** The user's "Stay connected in the background" choice (off by default). */
+    private volatile boolean stayConnected = false;
+    /** In the background with the connection closed: no reconnects (or logins) until the app is opened. */
+    private volatile boolean paused = false;
+    /** Our own file picker is open: leaving for it isn't "going to the background". */
+    private volatile boolean pickerOpen = false;
+
+    private final Object wsLock = new Object();
+    private WebSocket socket;
+    private int generation = 0;
+
+    @Override
+    public void load() {
+        jar = new DggCookieJar(getContext());
+        try {
+            // The system WebView's own user agent, without the "wv" marker (like the desktop app drops "Electron").
+            userAgent = WebSettings.getDefaultUserAgent(getContext()).replace("; wv)", ")");
+        } catch (Exception ignored) {
+            userAgent = "";
+        }
+        plain = new OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .callTimeout(20, TimeUnit.SECONDS)
+                .pingInterval(30, TimeUnit.SECONDS)
+                .build();
+        withCookies = plain.newBuilder().cookieJar(jar).build();
+        // Uploads can be large and slow on mobile data: no overall time limit.
+        uploads = plain.newBuilder()
+                .callTimeout(0, TimeUnit.SECONDS)
+                .writeTimeout(120, TimeUnit.SECONDS)
+                .readTimeout(120, TimeUnit.SECONDS)
+                .build();
+    }
+
+    // ---------------------------------------------------------------- websocket
+
+    private void emit(int gen, JSObject event) {
+        synchronized (wsLock) {
+            if (gen != generation) return;
+        }
+        notifyListeners("ws", event);
+    }
+
+    private static JSObject event(String type) {
+        JSObject e = new JSObject();
+        e.put("type", type);
+        return e;
+    }
+
+    @PluginMethod
+    public void wsConnect(PluginCall call) {
+        if (paused && !stayConnected) {
+            // In the background without "stay connected": never connect (or log in) until the app is opened.
+            call.resolve();
+            return;
+        }
+        String url = call.getString("url", "");
+        final int gen;
+        synchronized (wsLock) {
+            gen = ++generation;
+            if (socket != null) socket.cancel();
+            socket = null;
+        }
+        Uri u = Uri.parse(url);
+        if (!"wss".equals(u.getScheme()) || !"chat.destiny.gg".equals(u.getHost())) {
+            JSObject err = event("error");
+            err.put("message", "blocked websocket url");
+            emit(gen, err);
+            JSObject close = event("close");
+            close.put("code", 1008);
+            close.put("reason", "blocked");
+            emit(gen, close);
+            call.resolve();
+            return;
+        }
+        JSObject connecting = event("connecting");
+        connecting.put("url", url);
+        emit(gen, connecting);
+
+        Request.Builder rb = new Request.Builder().url(url).header("Origin", ORIGIN);
+        if (!userAgent.isEmpty()) rb.header("User-Agent", userAgent);
+        String cookie = jar.chatCookieHeader();
+        if (!cookie.isEmpty()) rb.header("Cookie", cookie);
+
+        WebSocket ws = plain.newWebSocket(rb.build(), new WebSocketListener() {
+            @Override
+            public void onOpen(@NonNull WebSocket webSocket, @NonNull Response response) {
+                emit(gen, event("open"));
+            }
+
+            @Override
+            public void onMessage(@NonNull WebSocket webSocket, @NonNull String text) {
+                JSObject e = event("message");
+                e.put("data", text);
+                emit(gen, e);
+            }
+
+            @Override
+            public void onClosing(@NonNull WebSocket webSocket, int code, @NonNull String reason) {
+                webSocket.close(code, null);
+            }
+
+            @Override
+            public void onClosed(@NonNull WebSocket webSocket, int code, @NonNull String reason) {
+                JSObject e = event("close");
+                e.put("code", code);
+                e.put("reason", reason);
+                emit(gen, e);
+            }
+
+            @Override
+            public void onFailure(@NonNull WebSocket webSocket, @NonNull Throwable t, @Nullable Response response) {
+                JSObject err = event("error");
+                err.put("message", t.getMessage() == null ? "connection failed" : t.getMessage());
+                emit(gen, err);
+                JSObject close = event("close");
+                close.put("code", 1006);
+                close.put("reason", "");
+                emit(gen, close);
+            }
+        });
+        synchronized (wsLock) {
+            if (gen == generation) socket = ws;
+            else ws.cancel();
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void wsSend(PluginCall call) {
+        String frame = call.getString("frame", "");
+        synchronized (wsLock) {
+            if (socket != null && frame.length() <= 65536) socket.send(frame);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void wsDisconnect(PluginCall call) {
+        synchronized (wsLock) {
+            generation++;
+            if (socket != null) socket.close(1000, null);
+            socket = null;
+        }
+        call.resolve();
+    }
+
+    // --------------------------------------------------------------------- http
+
+    @PluginMethod
+    public void http(PluginCall call) {
+        Uri u = Uri.parse(call.getString("url", ""));
+        String method = call.getString("method", "GET").toUpperCase(Locale.ROOT);
+        if (!"https".equals(u.getScheme()) || u.getHost() == null || !ALLOWED_HOSTS.contains(u.getHost())
+                || u.getUserInfo() != null) {
+            call.resolve(result(false, 0, "blocked", ""));
+            return;
+        }
+        if (!Arrays.asList("GET", "POST", "DELETE", "PUT").contains(method)) {
+            call.resolve(result(false, 0, "bad method", ""));
+            return;
+        }
+        boolean dgg = DggCookieJar.isDggHost(u.getHost());
+        boolean credentials = dgg && Boolean.TRUE.equals(call.getBoolean("credentials", false));
+
+        Request.Builder rb = new Request.Builder().url(u.toString());
+        JSObject headers = call.getObject("headers", new JSObject());
+        String contentType = null;
+        boolean hasAccept = false;
+        for (Iterator<String> it = headers.keys(); it.hasNext(); ) {
+            String key = it.next();
+            String value = headers.optString(key, null);
+            if (value == null || FORBIDDEN_HEADERS.contains(key.toLowerCase(Locale.ROOT))) continue;
+            if (key.equalsIgnoreCase("content-type")) contentType = value;
+            if (key.equalsIgnoreCase("accept")) hasAccept = true;
+            rb.header(key, value);
+        }
+        if (!hasAccept) rb.header("Accept", "application/json, text/plain, */*");
+        if (!userAgent.isEmpty()) rb.header("User-Agent", userAgent);
+        if (dgg && !method.equals("GET")) {
+            // The website checks where state-changing requests come from.
+            rb.header("Origin", ORIGIN);
+            rb.header("Referer", ORIGIN + "/embed/chat");
+        }
+        String body = call.getString("body");
+        RequestBody requestBody = null;
+        if (!method.equals("GET")) {
+            MediaType type = MediaType.parse(contentType != null ? contentType : "text/plain; charset=utf-8");
+            requestBody = RequestBody.create(body == null ? "" : body, type);
+        }
+        rb.method(method, method.equals("GET") ? null : requestBody);
+
+        OkHttpClient client = credentials ? withCookies : plain;
+        client.newCall(rb.build()).enqueue(new Callback() {
+            @Override
+            public void onFailure(@NonNull Call c, @NonNull IOException e) {
+                call.resolve(result(false, 0, String.valueOf(e.getMessage()), ""));
+            }
+
+            @Override
+            public void onResponse(@NonNull Call c, @NonNull Response response) {
+                try (ResponseBody rbody = response.body()) {
+                    String text = "";
+                    String type = "";
+                    if (rbody != null) {
+                        MediaType mt = rbody.contentType();
+                        type = mt == null ? "" : mt.toString();
+                        long len = rbody.contentLength();
+                        if (len > MAX_BODY_BYTES) {
+                            call.resolve(result(false, response.code(), "too large", type));
+                            return;
+                        }
+                        text = rbody.string();
+                        if (text.length() > MAX_BODY_BYTES) text = text.substring(0, MAX_BODY_BYTES);
+                    }
+                    call.resolve(result(response.isSuccessful(), response.code(), text, type));
+                } catch (Exception e) {
+                    call.resolve(result(false, 0, String.valueOf(e.getMessage()), ""));
+                }
+            }
+        });
+    }
+
+    private static JSObject result(boolean ok, int status, String body, String contentType) {
+        JSObject r = new JSObject();
+        r.put("ok", ok);
+        r.put("status", status);
+        r.put("body", body);
+        r.put("contentType", contentType);
+        return r;
+    }
+
+    // -------------------------------------------------------------------- login
+
+    private static JSObject loginResult(boolean ok, @Nullable String error) {
+        JSObject r = new JSObject();
+        r.put("ok", ok);
+        if (error != null) r.put("error", error);
+        return r;
+    }
+
+    @PluginMethod
+    public void setLoginKey(PluginCall call) {
+        String key = call.getString("key", "").trim();
+        if (!LOGIN_KEY.matcher(key).matches()) {
+            call.resolve(loginResult(false, "That doesn’t look like a login key (10–64 letters and digits)."));
+            return;
+        }
+        // One login method at a time: an old `sid` would hide the key from chat.
+        jar.remove("sid", "rememberme", DggCookieJar.KEY_COOKIE);
+        jar.set(DggCookieJar.KEY_COOKIE, key, 365);
+        call.resolve(loginResult(true, null));
+    }
+
+    @PluginMethod
+    public void setSessionCookies(PluginCall call) {
+        String sid = call.getString("sid", "").trim();
+        String remember = call.getString("rememberme", "").trim();
+        if ((sid.isEmpty() && remember.isEmpty())
+                || (!sid.isEmpty() && !COOKIE_VALUE.matcher(sid).matches())
+                || (!remember.isEmpty() && !COOKIE_VALUE.matcher(remember).matches())) {
+            call.resolve(loginResult(false, "Those values don’t look like destiny.gg cookies."));
+            return;
+        }
+        jar.remove("sid", "rememberme", DggCookieJar.KEY_COOKIE);
+        if (!sid.isEmpty()) jar.set("sid", sid, 30);
+        if (!remember.isEmpty()) jar.set("rememberme", remember, 365);
+        call.resolve(loginResult(true, null));
+    }
+
+    @PluginMethod
+    public void logout(PluginCall call) {
+        jar.remove("sid", "rememberme", DggCookieJar.KEY_COOKIE);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void savedLogin(PluginCall call) {
+        JSObject r = new JSObject();
+        String value = jar.savedLogin();
+        r.put("value", value == null ? JSObject.NULL : value);
+        call.resolve(r);
+    }
+
+    // ------------------------------------------------------------------ uploads
+
+    private static final String FEMBOY_UPLOAD = "https://femboy.beauty/api/upload";
+    private static final String LITTERBOX_UPLOAD = "https://litterbox.catbox.moe/resources/internals/api.php";
+    private static final int MAX_RESPONSE_CHARS = 64 * 1024;
+
+    /**
+     * Lets the user pick a file with the system picker and uploads it to the
+     * file host's own upload API (the same request the host's web page makes).
+     * Resolves with the raw response; the web side takes the link out of it
+     * with src/main/upload-links.ts, like the desktop app.
+     */
+    @PluginMethod
+    public void uploadFile(PluginCall call) {
+        String host = call.getString("host", "");
+        if (!host.equals("femboy") && !host.equals("litterbox")) {
+            call.reject("This upload site isn't supported in the Android app yet.");
+            return;
+        }
+        Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+        pick.setType("*/*");
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*", "audio/*", "*/*"});
+        pickerOpen = true;
+        startActivityForResult(call, Intent.createChooser(pick, "Upload a file"), "uploadPicked");
+    }
+
+    @ActivityCallback
+    private void uploadPicked(PluginCall call, ActivityResult result) {
+        pickerOpen = false;
+        if (call == null) return;
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null || data.getData() == null) {
+            JSObject r = new JSObject();
+            r.put("cancelled", true);
+            call.resolve(r);
+            return;
+        }
+        final Uri uri = data.getData();
+        final ContentResolver resolver = getContext().getContentResolver();
+        String name = "upload";
+        long size = -1;
+        try (Cursor c = resolver.query(uri, new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                if (!c.isNull(0)) name = c.getString(0);
+                if (!c.isNull(1)) size = c.getLong(1);
+            }
+        } catch (Exception ignored) {
+        }
+        name = name.replaceAll("[\\r\\n\"/\\\\]", "_");
+        String type = resolver.getType(uri);
+        final MediaType mediaType = MediaType.parse(type != null ? type : "application/octet-stream");
+        final long length = size;
+        RequestBody file = new RequestBody() {
+            @Override
+            public MediaType contentType() {
+                return mediaType;
+            }
+
+            @Override
+            public long contentLength() {
+                return length;
+            }
+
+            @Override
+            public void writeTo(@NonNull BufferedSink sink) throws IOException {
+                InputStream in = resolver.openInputStream(uri);
+                if (in == null) throw new IOException("Could not open the file");
+                try (Source source = Okio.source(in)) {
+                    sink.writeAll(source);
+                }
+            }
+        };
+
+        String host = call.getString("host", "");
+        MultipartBody.Builder form = new MultipartBody.Builder().setType(MultipartBody.FORM);
+        final String url;
+        if (host.equals("femboy")) {
+            url = FEMBOY_UPLOAD;
+            form.addFormDataPart("file", name, file);
+        } else {
+            // Litterbox deletes files after `time` (the user's choice; the site's own choices only).
+            String time = call.getString("time", "1h");
+            if (!Arrays.asList("1h", "12h", "24h", "72h").contains(time)) time = "1h";
+            url = LITTERBOX_UPLOAD;
+            form.addFormDataPart("reqtype", "fileupload");
+            form.addFormDataPart("time", time);
+            form.addFormDataPart("fileToUpload", name, file);
+        }
+
+        JSObject started = new JSObject();
+        started.put("name", name);
+        started.put("size", size);
+        notifyListeners("uploadStarted", started);
+
+        Request.Builder rb = new Request.Builder().url(url).post(form.build());
+        if (!userAgent.isEmpty()) rb.header("User-Agent", userAgent);
+        uploads.newCall(rb.build()).enqueue(new Callback() {
+            @Override
+            public void onFailure(@NonNull Call c, @NonNull IOException e) {
+                JSObject r = new JSObject();
+                r.put("cancelled", false);
+                r.put("url", url);
+                r.put("status", 0);
+                r.put("body", String.valueOf(e.getMessage()));
+                call.resolve(r);
+            }
+
+            @Override
+            public void onResponse(@NonNull Call c, @NonNull Response response) {
+                JSObject r = new JSObject();
+                r.put("cancelled", false);
+                r.put("url", url);
+                r.put("status", response.code());
+                try (ResponseBody body = response.body()) {
+                    String text = body == null ? "" : body.string();
+                    r.put("body", text.length() > MAX_RESPONSE_CHARS ? text.substring(0, MAX_RESPONSE_CHARS) : text);
+                } catch (Exception e) {
+                    r.put("body", "");
+                }
+                call.resolve(r);
+            }
+        });
+    }
+
+    // -------------------------------------------------------------------- misc
+
+    @PluginMethod
+    public void openUrl(PluginCall call) {
+        Uri u = Uri.parse(call.getString("url", ""));
+        String scheme = u.getScheme();
+        if (!"https".equals(scheme) && !"http".equals(scheme)) {
+            call.resolve();
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, u);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+        } catch (Exception ignored) {
+            // no browser installed
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void appInfo(PluginCall call) {
+        JSObject r = new JSObject();
+        String version = "";
+        try {
+            PackageInfo pi = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+            version = pi.versionName;
+        } catch (Exception ignored) {
+        }
+        String webView = "";
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PackageInfo wv = WebView.getCurrentWebViewPackage();
+            if (wv != null) webView = wv.versionName;
+        }
+        r.put("version", version);
+        r.put("webView", webView);
+        call.resolve(r);
+    }
+
+    // ----------------------------------------------------------- notifications
+
+    private static final String EXTRA_KIND = "dggr.notification.kind";
+    private static final String EXTRA_NICK = "dggr.notification.nick";
+    private int notificationId = 100;
+
+    /**
+     * A mention or whisper while DGGr is in the background (the web side
+     * decides what's notification-worthy and applies the user's settings, like
+     * the desktop app's main process).
+     */
+    @PluginMethod
+    public void notify(PluginCall call) {
+        String kind = "whisper".equals(call.getString("kind")) ? "whisper" : "mention";
+        String title = call.getString("title", "");
+        String body = call.getString("body", "");
+        String nick = call.getString("nick", "");
+        if (title.isEmpty()) {
+            call.resolve();
+            return;
+        }
+        if (title.length() > 120) title = title.substring(0, 120);
+        if (body.length() > 500) body = body.substring(0, 500);
+        if (nick == null || !nick.matches("^\\w{1,32}$")) nick = "";
+        Context ctx = getContext();
+        if (Build.VERSION.SDK_INT >= 33
+                && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            call.resolve();
+            return;
+        }
+        String channel = kind.equals("whisper") ? "whispers" : "mentions";
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
+            NotificationChannel ch = new NotificationChannel(channel,
+                    kind.equals("whisper") ? "Whispers" : "Mentions",
+                    NotificationManager.IMPORTANCE_HIGH);
+            nm.createNotificationChannel(ch);
+        }
+        Intent open = new Intent(ctx, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(EXTRA_KIND, kind)
+                .putExtra(EXTRA_NICK, nick);
+        int id = notificationId++;
+        PendingIntent pending = PendingIntent.getActivity(ctx, id, open,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, channel)
+                .setSmallIcon(R.drawable.ic_stat_dggr)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE);
+        try {
+            NotificationManagerCompat.from(ctx).notify(id, b.build());
+        } catch (SecurityException ignored) {
+            // permission revoked meanwhile
+        }
+        call.resolve();
+    }
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        if (intent == null || !intent.hasExtra(EXTRA_KIND)) return;
+        JSObject e = new JSObject();
+        e.put("kind", intent.getStringExtra(EXTRA_KIND));
+        String nick = intent.getStringExtra(EXTRA_NICK);
+        if (nick != null && !nick.isEmpty()) e.put("nick", nick);
+        notifyListeners("notificationClick", e);
+    }
+
+    // ------------------------------------------------------------- background
+
+    /** Called by the web side with the user's choice (on start and when it changes). */
+    @PluginMethod
+    public void setBackgroundMode(PluginCall call) {
+        stayConnected = Boolean.TRUE.equals(call.getBoolean("stayConnected", false));
+        if (stayConnected && Build.VERSION.SDK_INT >= 33 && getActivity() != null
+                && ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            // The required "connected" notification; the service runs even if the user says no.
+            ActivityCompat.requestPermissions(getActivity(), new String[] {Manifest.permission.POST_NOTIFICATIONS}, 7310);
+        }
+        if (!stayConnected) ChatConnectionService.stop(getContext());
+        call.resolve();
+    }
+
+    @Override
+    protected void handleOnPause() {
+        super.handleOnPause();
+        if (pickerOpen) return;
+        if (stayConnected) {
+            ChatConnectionService.start(getContext());
+            return;
+        }
+        // Default: no background connection. Close it now; the web side reconnects on return.
+        paused = true;
+        synchronized (wsLock) {
+            generation++;
+            if (socket != null) socket.close(1000, null);
+            socket = null;
+        }
+        JSObject e = new JSObject();
+        e.put("active", false);
+        notifyListeners("appState", e);
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        ChatConnectionService.stop(getContext());
+        boolean wasPaused = paused;
+        paused = false;
+        JSObject e = new JSObject();
+        e.put("active", true);
+        e.put("wasPaused", wasPaused);
+        notifyListeners("appState", e);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        ChatConnectionService.stop(getContext());
+        synchronized (wsLock) {
+            generation++;
+            if (socket != null) socket.cancel();
+            socket = null;
+        }
+        super.handleOnDestroy();
+    }
+}

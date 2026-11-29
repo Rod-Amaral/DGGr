@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { extractUploadLinks, isUploadRequest } from '../src/main/upload-links';
-import { DEFAULT_UPLOAD_HOST, UPLOAD_HOSTS, uploadHost } from '../src/shared/uploads';
+import {
+  DEFAULT_LITTERBOX_EXPIRY,
+  DEFAULT_UPLOAD_HOST,
+  litterboxExpiry,
+  LITTERBOX_EXPIRIES,
+  UPLOAD_HOSTS,
+  uploadHost,
+} from '../src/shared/uploads';
 
 describe('upload hosts', () => {
   it('defaults to femboy.beauty and falls back to it for unknown ids', () => {
@@ -10,6 +17,17 @@ describe('upload hosts', () => {
     expect(uploadHost('nope').id).toBe('femboy');
     expect(uploadHost(undefined).url).toBe('https://femboy.beauty/');
     expect(UPLOAD_HOSTS.every((h) => h.url.startsWith('https://'))).toBe(true);
+  });
+});
+
+describe('Litterbox expiry', () => {
+  it('offers the site’s own choices, 1 hour by default', () => {
+    expect(LITTERBOX_EXPIRIES.map((e) => e.id)).toEqual(['1h', '12h', '24h', '72h']);
+    expect(DEFAULT_LITTERBOX_EXPIRY).toBe('1h');
+    expect(litterboxExpiry('72h')).toBe('72h');
+    expect(litterboxExpiry('1w')).toBe('1h');
+    expect(litterboxExpiry(undefined)).toBe('1h');
+    expect(litterboxExpiry('<script>')).toBe('1h');
   });
 });
 

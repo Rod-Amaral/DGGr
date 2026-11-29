@@ -32,6 +32,10 @@ Download the build for your OS: Windows installer or portable, Linux AppImage/de
 
 Your login stays in the app's own storage, and **File › Log Out** removes it.
 
+## Android (prototype)
+
+There's an early Android version that reuses the same chat client. Reading chat, chatting with a login key and uploads (femboy.beauty, Litterbox) work; notifications and in-app sign-in are still to come. Build it with `npm run android:apk`; see [docs/ANDROID.md](docs/ANDROID.md).
+
 ## Feature requests and bug reports
 
 DM **rod_rod** in destiny.gg chat: `/w rod_rod <message>`, or **Help › Feature Requests & Bug Reports** in the app, which opens that whisper for you. Please include the app version (**Help › About DGGr**).

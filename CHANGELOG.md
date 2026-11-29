@@ -4,6 +4,17 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- **Litterbox expiry setting:** choose how long Litterbox keeps uploads (1 hour, 12 hours, 1 day or 3 days; 1 hour by default, the site's own default). It's in Settings (shown when Litterbox is the upload site) and **File › Litterbox Keeps Files For**. The desktop upload window selects it on Litterbox's page, and the Android app sends it with the upload.
+
+- **Android prototype** (`npm run android:apk`, [docs/ANDROID.md](docs/ANDROID.md)). The same chat client runs in a Capacitor WebView with a native plugin for the websocket, HTTP and login. It has a phone layout (bottom-sheet menus, 44px touch targets, edge-to-edge insets, the input staying above the keyboard), a login sheet for a login key or session cookies, and the back gesture closes sheets first. The upload button opens the system file picker, uploads to femboy.beauty or Litterbox and pastes the link; Imgur opens in the browser. When you leave the app it disconnects and doesn't reconnect or log in until you come back, unless you turn on **Settings › Stay connected in the background**, which keeps it connected through a foreground service with a notification. Mention and whisper notifications are off by default and can only be turned on together with "Stay connected in the background"; tapping one opens the app there. In-app sign-in comes later.
+
+### Changed
+
+- NSFW links are underlined in red and NSFL links in yellow, the same colours the official client uses. They were the other way round.
+- On touch devices the app no longer focuses text fields by itself (menu search boxes, the chat input after a tap), so the on-screen keyboard only opens when you tap a field. Desktop is unchanged.
+
 ## [2.5.0] - 2026-11-29
 
 ### Added

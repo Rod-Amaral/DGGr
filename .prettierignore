@@ -3,3 +3,5 @@ dist/
 dist-app/
 package-lock.json
 test/fixtures/
+android/
+dist-android/

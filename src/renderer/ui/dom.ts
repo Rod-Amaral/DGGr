@@ -125,6 +125,20 @@ export function icon(name: keyof typeof ICON_PATHS | string, cls = 'icon'): SVGS
   return svg;
 }
 
+/**
+ * Phones and tablets (coarse pointer): focusing a text field opens the on-screen
+ * keyboard and covers half the screen, so the app only focuses fields itself
+ * on devices with a mouse. On touch devices the user taps the field.
+ */
+export function touchFirst(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+}
+
+/** Focus for convenience (desktop only, see touchFirst). */
+export function autoFocus(el: HTMLElement): void {
+  if (!touchFirst()) el.focus();
+}
+
 export function safeHref(url: string): string | null {
   try {
     const u = new URL(url);

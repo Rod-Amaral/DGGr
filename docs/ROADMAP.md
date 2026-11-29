@@ -6,6 +6,9 @@ Planned work, roughly in priority order. Move items to `CHANGELOG.md` when they 
 
 - **Custom emotes.** A local emote provider (e.g. an `emotes/` folder in the user-data directory, or URLs listed in settings). Users can add their own emotes, override dgg ones, or hide them. Builds on `EmoteProvider` (`render: 'image'`, or CSS for animated effects). Needs a small management UI in Settings.
 - **Emote behaviour changes.** Per-emote options: disable an animation, change size, alias, show as text. Stored as app-only settings, never synced to the dgg profile.
+- **Android app** (prototype in [ANDROID.md](ANDROID.md)):
+  - phase 2: in-app sign-in, notifications with an optional "stay connected" mode, uploads (file picker, "share to DGGr"), long-press message actions, checking a login key before saving it;
+  - phase 3: tablet layout, battery options, a signed APK in GitHub Releases, maybe Google Play.
 - **Other chats in the same window (Twitch, Kick, …).** New sources that feed normalized messages into `Chat`, plus an origin label/colour per message and per-source connection status. Read-only first; sending later.
 
 ## Later

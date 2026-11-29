@@ -1,5 +1,5 @@
 import type { Chat } from '../../chat';
-import { h, icon } from '../dom';
+import { autoFocus, h, icon, touchFirst } from '../dom';
 import { emoteElement } from '../messages';
 import { Menu } from './base';
 
@@ -45,15 +45,17 @@ export class EmoteMenu extends Menu {
 
   protected override onShow(): void {
     if (this.dirty || this.builtVersion !== this.chat.emotes.version) this.build();
-    this.search.focus();
-    this.search.select();
+    if (!touchFirst()) {
+      this.search.focus();
+      this.search.select();
+    }
   }
 
   private select(prefix: string): void {
     const value = this.chat.input.el.value.trim();
     this.chat.input.setValue(`${value + (value === '' ? '' : ' ') + prefix} `);
     this.hide();
-    this.chat.input.focus();
+    autoFocus(this.chat.input.el);
   }
 
   private build(): void {

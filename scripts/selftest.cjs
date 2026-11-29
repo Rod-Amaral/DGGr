@@ -634,10 +634,57 @@ module.exports = function selftest(ctx) {
       'upload site can be changed (app-only pref)',
       settings().uploadHost === 'litterbox' && hostNow === 'litterbox',
     );
-    await R("window.dggDesktop.prefs.setUploadHost('femboy'); return true");
-    await waitFor(() => settings().uploadHost === 'femboy', 3000);
     if (uw && !uw.isDestroyed()) uw.close();
     await waitFor(() => !getUploadWindow(), 3000);
+
+    // Litterbox expiry: shown in Settings only for Litterbox, and preselected on its page.
+    await R("window.dggDesktop.prefs.setLitterboxExpiry('24h'); return true");
+    await waitFor(() => settings().litterboxExpiry === '24h', 3000);
+    await R("document.querySelector('[data-tool=settings]').click(); return true");
+    await waitFor(
+      () => R("return document.querySelector('[data-menu=settings] select[name=app-litterboxExpiry]').value === '24h'"),
+      3000,
+    );
+    const expiryUi = await R(
+      "const s = document.querySelector('[data-menu=settings] select[name=app-litterboxExpiry]'); return { value: s.value, shown: !s.closest('label').hidden, options: [...s.options].map((o) => o.value).join(',') }",
+    );
+    check(
+      'Litterbox expiry setting shows for Litterbox (saved value, site choices)',
+      expiryUi.shown && expiryUi.value === '24h' && expiryUi.options === '1h,12h,24h,72h',
+      expiryUi,
+    );
+    await R("document.querySelector('[data-tool=upload]').click(); return true");
+    await waitFor(() => !!getUploadWindow(), 5000);
+    const lw2 = getUploadWindow();
+    const picked = await waitFor(
+      () =>
+        lw2 &&
+        lw2.webContents.executeJavaScript(
+          "(() => { const t = document.querySelector('[name=time]'); return !!t && t.value === '24h'; })()",
+        ),
+      25000,
+    );
+    check('Litterbox page opens with the chosen expiry selected', picked);
+    if (lw2 && !lw2.isDestroyed()) lw2.close();
+    await waitFor(() => !getUploadWindow(), 3000);
+    await R(
+      "window.dggDesktop.prefs.setUploadHost('femboy'); window.dggDesktop.prefs.setLitterboxExpiry('1h'); return true",
+    );
+    await waitFor(() => settings().uploadHost === 'femboy' && settings().litterboxExpiry === '1h', 3000);
+    await waitFor(
+      () =>
+        R(
+          "return document.querySelector('[data-menu=settings] select[name=app-litterboxExpiry]').closest('label').hidden",
+        ),
+      3000,
+    );
+    check(
+      'Litterbox expiry setting is hidden for other upload sites',
+      (await R(
+        "return document.querySelector('[data-menu=settings] select[name=app-litterboxExpiry]').closest('label').hidden",
+      )) === true,
+    );
+    await R("document.querySelector('[data-menu=settings] .menu-close')?.click(); return true");
     await R("c.input.setValue('look at this'); return true");
     deliverUploadLinks(['https://litter.catbox.moe/abc123.png', 'javascript:alert(1)']);
     await waitFor(() => R("return c.input.el.value.includes('litter.catbox.moe')"), 3000);
@@ -937,14 +984,24 @@ function restartPhase(ctx, phase) {
       check('saved a login key', (await R('return await window.dggDesktop.auth.savedLogin()')) === 'key');
       // User preferences: an app pref (upload site), a notification toggle and a chat setting.
       await R(
-        "window.dggDesktop.prefs.setUploadHost('imgur'); window.dggDesktop.prefs.set('notifyWhispers', false); c.set('showtime', true); return true",
+        "window.dggDesktop.prefs.setUploadHost('imgur'); window.dggDesktop.prefs.setLitterboxExpiry('72h'); window.dggDesktop.prefs.set('notifyWhispers', false); c.set('showtime', true); return true",
       );
-      await waitFor(() => settings().uploadHost === 'imgur' && settings().notifyWhispers === false, 5000);
+      await waitFor(
+        () =>
+          settings().uploadHost === 'imgur' &&
+          settings().litterboxExpiry === '72h' &&
+          settings().notifyWhispers === false,
+        5000,
+      );
       const onDisk = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'window-settings.json'), 'utf8'));
       check(
         'changed preferences are written to disk at once',
-        onDisk.uploadHost === 'imgur' && onDisk.notifyWhispers === false,
-        { uploadHost: onDisk.uploadHost, notifyWhispers: onDisk.notifyWhispers },
+        onDisk.uploadHost === 'imgur' && onDisk.litterboxExpiry === '72h' && onDisk.notifyWhispers === false,
+        {
+          uploadHost: onDisk.uploadHost,
+          litterboxExpiry: onDisk.litterboxExpiry,
+          notifyWhispers: onDisk.notifyWhispers,
+        },
       );
       // Quit like the user would (File/tray "Quit"): must exit, not hide to the tray.
       app.quit();
@@ -972,6 +1029,11 @@ function restartPhase(ctx, phase) {
       prefs.uploadHost,
     );
     check('notification preference survived the restart', prefs.notifyWhispers === false);
+    check(
+      'Litterbox expiry survived the restart',
+      settings().litterboxExpiry === '72h' && prefs.litterboxExpiry === '72h',
+      prefs.litterboxExpiry,
+    );
     check('chat setting survived the restart', (await R("return c.settings.get('showtime')")) === true);
     await R("document.querySelector('[data-tool=settings]').click(); return true");
     await waitFor(
