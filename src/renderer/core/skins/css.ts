@@ -254,6 +254,18 @@ export function skinCss(skin: Skin, opts: SkinCssOptions = {}): string {
 
   // Background layer (#skin-bg, made by ui/skins.ts) behind the chat.
   const bg = skin.background;
+
+  // Emote tint: emotes and flair icons in shades of one colour, through the SVG
+  // filter ui/skins.ts keeps in the page (EMOTE_TINT_FILTER, matrix from emoteTintMatrix()).
+  // !important: destiny.gg's emote modifiers set filters of their own, which a
+  // monochrome screen couldn't show either. On a CRT screen they glow, like the text.
+  if (skin.text.emoteTint) {
+    const glow =
+      bg.kind === 'crt'
+        ? ` drop-shadow(0 0 ${n2(1 + 2 * (bg.opacity / 100))}px color-mix(in srgb, ${skin.text.emoteTint} ${Math.round(50 * (bg.opacity / 100))}%, transparent))`
+        : '';
+    css += block('#app .emote, #app .flair', [`filter: url(#${EMOTE_TINT_FILTER})${glow} !important`]);
+  }
   const opacity = `opacity: ${bg.opacity / 100}`;
   if (bg.kind === 'image' && bg.image && images) {
     const fit =
@@ -275,6 +287,9 @@ export function skinCss(skin: Skin, opts: SkinCssOptions = {}): string {
     css += block('#skin-bg .skin-bg-art', [`background-image: ${t.image}`, `background-size: ${t.size}`, opacity]);
   } else if (bg.kind === 'rain') {
     css += block('#skin-bg .skin-rain', [opacity]);
+  } else if (bg.kind === 'crt') {
+    css += crtCss(bg.opacity / 100);
+    usedKeyframes.add('crt');
   }
 
   // Animations.
@@ -292,13 +307,70 @@ export function skinCss(skin: Skin, opts: SkinCssOptions = {}): string {
   }
   css += motion.join('');
   for (const name of usedKeyframes) css += KEYFRAMES[name] ?? '';
-  if (skin.motion.respectReducedMotion && (usedKeyframes.size > 0 || bg.kind === 'rain')) {
+  if (skin.motion.respectReducedMotion && (usedKeyframes.size > 0 || bg.kind === 'rain' || bg.kind === 'crt')) {
     css +=
       '@media (prefers-reduced-motion: reduce) {\n' +
-      '  .msg-chat > .user, .skin-name-preview, .chat-lines > .msg-chat, .chat-menu { animation: none !important; }\n' +
+      '  .msg-chat > .user, .skin-name-preview, .chat-lines > .msg-chat, .chat-menu, #skin-fx, #skin-fx::before { animation: none !important; }\n' +
       '}\n';
   }
   return css;
+}
+
+/** Two decimals, so the CSS stays short and stable. */
+const n2 = (n: number) => String(Math.round(n * 100) / 100);
+
+/** Id of the SVG filter that tints emotes (made by ui/skins.ts). */
+export const EMOTE_TINT_FILTER = 'dggr-emote-tint';
+
+/**
+ * `<feColorMatrix type="matrix">` values that turn a pixel into its brightness in
+ * `tint`: black stays black, white becomes the tint. Brightness is lifted a little
+ * (×1.3), so mid-tone emotes don't come out dim. Alpha is kept.
+ */
+export function emoteTintMatrix(tint: string): string {
+  const rgb = toRgbHex(tint);
+  const rows = [1, 3, 5].map((i) => {
+    const c = (parseInt(rgb.slice(i, i + 2), 16) / 255) * 1.3;
+    return [0.2126, 0.7152, 0.0722].map((w) => String(Math.round(w * c * 10000) / 10000)).join(' ') + ' 0 0';
+  });
+  return [...rows, '0 0 0 1 0'].join('  ');
+}
+
+/**
+ * The CRT screen, at `k` strength (0–1). DGGr's own effect, all CSS:
+ * - behind the chat, the tube's glow in the accent colour, brightest in the middle;
+ * - every text glowing in its own colour (phosphor bloom). Names get it as a
+ *   drop-shadow, which also works on gradient-filled names; a name style's own glow (halo) wins;
+ * - over the whole app (#skin-fx): scanlines that flicker faintly, a refresh band
+ *   that rolls down the screen, and a dark, rounded tube edge.
+ */
+function crtCss(k: number): string {
+  const glow = `color-mix(in srgb, currentColor ${Math.round(70 * k)}%, transparent)`;
+  const blur = n2(1 + 3 * k);
+  return (
+    block('#skin-bg .skin-bg-art', [
+      `background: radial-gradient(ellipse 80% 70% at 50% 45%, color-mix(in srgb, var(--accent) ${Math.round(14 * k)}%, transparent), transparent 100%)`,
+    ]) +
+    block('#app', [`text-shadow: 0 0 ${blur}px ${glow}`]) +
+    block(':is(.msg-chat, .user-entry) > .user, .skin-name-preview', [
+      'text-shadow: none',
+      `filter: drop-shadow(0 0 ${blur}px ${glow})`,
+    ]) +
+    block('#skin-fx', [
+      'display: block',
+      `background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--accent) ${Math.round(7 * k)}%, transparent), transparent) 0 -20vh / 100% 20vh no-repeat`,
+      'animation: dggr-crt-roll 9s linear infinite',
+    ]) +
+    block('#skin-fx::before', [
+      `background: repeating-linear-gradient(180deg, rgba(0, 0, 0, ${n2(0.45 * k)}) 0 1px, transparent 1px 3px)`,
+      'animation: dggr-crt-flicker 0.12s steps(2, jump-none) infinite',
+    ]) +
+    block('#skin-fx::after', [
+      `background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 55%, rgba(0, 0, 0, ${n2(0.7 * k)}) 100%)`,
+      `box-shadow: inset 0 0 ${Math.round(18 + 40 * k)}px rgba(0, 0, 0, ${n2(0.8 * k)}), 0 0 0 40px #000`,
+      `border-radius: ${Math.round(6 + 16 * k)}px`,
+    ])
+  );
 }
 
 const KEYFRAMES: Record<string, string> = {
@@ -316,6 +388,9 @@ const KEYFRAMES: Record<string, string> = {
   'msg-slide': '@keyframes dggr-msg-slide {\n  from { opacity: 0; transform: translateX(-10px); }\n}\n',
   'msg-typein':
     '@keyframes dggr-msg-typein {\n  from { clip-path: inset(0 100% 0 0); }\n  to { clip-path: inset(0 0 0 0); }\n}\n',
+  crt:
+    '@keyframes dggr-crt-roll {\n  from { background-position: 0 -20vh; }\n  to { background-position: 0 120vh; }\n}\n' +
+    '@keyframes dggr-crt-flicker {\n  from { opacity: 1; }\n  to { opacity: 0.82; }\n}\n',
   'menu-fade': '@keyframes dggr-menu-fade {\n  from { opacity: 0; }\n}\n',
   'menu-scale': '@keyframes dggr-menu-scale {\n  from { opacity: 0; transform: scale(0.96); }\n}\n',
   'menu-slide': '@keyframes dggr-menu-slide {\n  from { opacity: 0; transform: translateY(12px); }\n}\n',

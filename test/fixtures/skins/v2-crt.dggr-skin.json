@@ -1,0 +1,51 @@
+{
+ "format": "dggr-skin",
+ "version": 2,
+ "id": "skin-phosphor",
+ "name": "Phosphor",
+ "author": "",
+ "base": "crt",
+ "colors": {
+  "bg": "#030a04",
+  "text": "#45f06a",
+  "accent": "#39ff5a"
+ },
+ "background": {
+  "kind": "crt",
+  "image": null,
+  "fit": "cover",
+  "opacity": 45,
+  "blur": 0,
+  "texture": "dots",
+  "textureColor": "#ffffff",
+  "textureSize": 16,
+  "rainColor": "#00ff41",
+  "rainSpeed": "normal"
+ },
+ "names": {
+  "everyone": null,
+  "groups": {},
+  "tagged": {
+   "color": "#9d2711",
+   "color2": null,
+   "effect": "none",
+   "halo": null
+  },
+  "self": null,
+  "users": {}
+ },
+ "icons": {},
+ "text": {
+  "font": "mono",
+  "size": null,
+  "radius": 0,
+  "emotesAsText": null,
+  "emoteTint": "#39ff5a"
+ },
+ "motion": {
+  "message": "typein",
+  "menu": "fade",
+  "respectReducedMotion": true
+ },
+ "emotes": []
+}

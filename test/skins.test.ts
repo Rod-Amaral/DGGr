@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_SKINS, builtinSkin } from '../src/renderer/core/skins/builtins';
-import { skinCss } from '../src/renderer/core/skins/css';
+import { emoteTintMatrix, skinCss } from '../src/renderer/core/skins/css';
 import chatGptSkins from './fixtures/chatgpt-skins.json';
 import {
   bytesToDataUrl,
@@ -125,7 +125,7 @@ describe('parseSkin', () => {
     expect(Object.keys(s.names.users)).toEqual(['good_nick']);
     expect(s.names.groups).toEqual({ tier5: { color: null, color2: null, effect: 'rainbow', halo: '#ffffffb3' } });
     expect(s.icons).toEqual({ smile: { image: pngUrl(), tint: false } });
-    expect(s.text).toEqual({ font: 'mono', size: 11, radius: 6, emotesAsText: null });
+    expect(s.text).toEqual({ font: 'mono', size: 11, radius: 6, emotesAsText: null, emoteTint: null });
     expect(s.motion).toEqual({ message: 'none', menu: 'scale', respectReducedMotion: true });
     expect(s.emotes).toEqual([{ prefix: 'Good', image: pngUrl(), width: 112, height: 8 }]);
     expect(r.dropped.length).toBeGreaterThanOrEqual(7);
@@ -170,6 +170,41 @@ describe('skinCss', () => {
     expect(css).toContain('@keyframes dggr-name-breathe');
   });
 
+  it('draws the CRT screen: tube glow, text glow, scanlines, tube edge, and stops moving on reduced motion', () => {
+    const css = skinCss(builtinSkin('crt')!);
+    expect(css).toContain('#skin-fx {\n  display: block');
+    expect(css).toMatch(/#skin-fx::before \{\n  background: repeating-linear-gradient\(180deg, rgba\(0, 0, 0, 0.27\)/);
+    expect(css).toContain('#skin-fx::after');
+    expect(css).toMatch(/#app \{\n  text-shadow: 0 0 2.8px color-mix\(in srgb, currentColor 42%, transparent\)/);
+    expect(css).toContain('@keyframes dggr-crt-roll');
+    expect(css).toContain('@keyframes dggr-crt-flicker');
+    expect(css).toMatch(/prefers-reduced-motion[\s\S]*#skin-fx::before \{ animation: none/);
+    // Strength 0 leaves no visible effect; other kinds never show the overlay.
+    const off = structuredClone(builtinSkin('crt')!);
+    off.background.opacity = 0;
+    expect(skinCss(off)).toContain('rgba(0, 0, 0, 0)');
+    expect(skinCss(builtinSkin('matrix')!)).not.toContain('#skin-fx {');
+    expect(css.split('{').length).toBe(css.split('}').length);
+  });
+
+  it('tints emotes and flairs through the SVG filter, glowing on a CRT screen', () => {
+    const real = skinCss(builtinSkin('crt-real')!);
+    expect(real).toMatch(/#app \.emote, #app \.flair \{\n  filter: url\(#dggr-emote-tint\) drop-shadow\(/);
+    const plain = emptySkin('x', 'x');
+    plain.text.emoteTint = '#ffb000';
+    expect(skinCss(plain)).toContain('filter: url(#dggr-emote-tint) !important');
+    expect(skinCss(builtinSkin('crt')!)).not.toContain('dggr-emote-tint');
+    // Black stays black, white becomes the tint (×1.3 lift), alpha kept.
+    expect(emoteTintMatrix('#ffffff')).toBe(
+      '0.2764 0.9298 0.0939 0 0  0.2764 0.9298 0.0939 0 0  0.2764 0.9298 0.0939 0 0  0 0 0 1 0',
+    );
+    expect(emoteTintMatrix('#ff0000').split('  ').slice(1, 3)).toEqual(['0 0 0 0 0', '0 0 0 0 0']);
+    // Only a checked colour reaches the skin.
+    const parsed = parseSkin({ format: 'dggr-skin', text: { emoteTint: 'red; } *{' } });
+    expect(parsed.ok && parsed.skin.text.emoteTint).toBeNull();
+    expect(parsed.ok && parsed.dropped).toContain('emote tint');
+  });
+
   it('only ever writes checked values', () => {
     const skin = emptySkin('x', 'Evil } * { display: none');
     skin.names.users['good_nick'] = { color: '#ff00ff', color2: '#00ff00', effect: 'gradient', halo: null };
@@ -189,7 +224,7 @@ describe('skinCss', () => {
 describe('built-in skins', () => {
   const ids = BUILTIN_SKINS.map((s) => s.id);
 
-  it('has Default, the Matrix variants, Kasane Teto and the accent skins', () => {
+  it('has Default, the Matrix variants, the CRT screens, Kasane Teto and the accent skins', () => {
     expect(ids).toEqual([
       'default',
       'matrix',
@@ -197,6 +232,10 @@ describe('built-in skins', () => {
       'matrix-blue',
       'matrix-red',
       'matrix-pink',
+      'crt',
+      'crt-orange',
+      'crt-real',
+      'crt-orange-real',
       'teto',
       'paper-mint',
       'blue-hour',
@@ -223,6 +262,42 @@ describe('built-in skins', () => {
       expect(s.names.groups.tier5!.effect, id).toBe('rainbow');
       expect(s.names.groups.mods!.effect, id).toBe('breathe');
     }
+  });
+
+  it('makes the CRT skins green or amber screens; the Real ones with one-colour names and tinted emotes', () => {
+    const hue = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+      return r! > g! ? 'amber' : g! > r! && g! > b! ? 'green' : 'other';
+    };
+    for (const [id, name, want] of [
+      ['crt', 'CRT Screen', 'green'],
+      ['crt-orange', 'Orange CRT', 'amber'],
+      ['crt-real', 'CRT Monitor - Real', 'green'],
+      ['crt-orange-real', 'Orange CRT - Real', 'amber'],
+    ] as const) {
+      const s = builtinSkin(id)!;
+      expect(s.name).toBe(name);
+      expect(s.background.kind).toBe('crt');
+      expect(s.text.font).toBe('mono');
+      for (const key of ['bg', 'text', 'accent', 'link', 'border'])
+        expect(hue(s.colors[key]!), `${id} ${key}`).toBe(want);
+      if (!id.endsWith('-real')) {
+        // Name colours as on Matrix / Orange Matrix, emotes in colour.
+        const matrix = builtinSkin(id === 'crt' ? 'matrix' : 'matrix-orange')!;
+        expect(s.names).toEqual(matrix.names);
+        expect(s.names).not.toBe(matrix.names);
+        expect(s.text.emoteTint).toBeNull();
+        continue;
+      }
+      expect(s.text.emoteTint).toBe(s.colors.accent);
+      // Monochrome names: every tier, moderators and Destiny in the screen's own hue.
+      const styles = [s.names.everyone!, ...Object.values(s.names.groups), ...Object.values(s.names.users)];
+      for (const st of styles) expect(hue(st.color!), `${id} ${st.color}`).toBe(want);
+      // Each tier still looks different from the others.
+      const groups = Object.values(s.names.groups).map((g) => `${g.color}${g.effect}`);
+      expect(new Set(groups).size).toBe(groups.length);
+    }
+    expect(builtinSkin('crt-orange-real')!.names.groups.tier5!.halo).toMatch(/^#[0-9a-f]{6}99$/);
   });
 
   it('shows the official Teto illustration from kasaneteto.jp, by name only', () => {

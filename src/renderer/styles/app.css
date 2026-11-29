@@ -2091,6 +2091,21 @@ a {
   position: relative;
   z-index: 1;
 }
+/* Effects over the whole app (CRT skins), shown and drawn by the skin's CSS. */
+#skin-fx {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+}
+#skin-fx::before,
+#skin-fx::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
 
 .skin-menu .chat-menu-inner {
   padding-bottom: 12px;

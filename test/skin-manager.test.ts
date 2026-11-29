@@ -6,12 +6,14 @@ import { MAX_IMAGE_BYTES, MAX_SKIN_FILE_BYTES, skinFileName } from '../src/share
 import firstExport from './fixtures/skins/v1-3.1.0.dggr-skin.json';
 import laterExport from './fixtures/skins/v1-3.1.2.dggr-skin.json';
 import v2Export from './fixtures/skins/v2.dggr-skin.json';
+import v2CrtExport from './fixtures/skins/v2-crt.dggr-skin.json';
 
 function setup(stored: { id: string; json: string } | null = null) {
   vi.stubGlobal('document', {
     createElement: () => ({ appendChild() {}, setAttribute() {} }),
+    createElementNS: () => ({ appendChild() {}, setAttribute() {} }),
     head: { append() {} },
-    body: { prepend() {} },
+    body: { prepend() {}, append() {} },
     documentElement: { dataset: {} },
   });
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
@@ -118,7 +120,8 @@ describe('selecting newly saved skins', () => {
 });
 
 // The v1 files came from the serializers in the two release tags. Keep the originals when adding new fixtures.
-const skinExports = [firstExport, laterExport, v2Export];
+// v2-crt: the CRT screen background and the emote tint, added under file version 2.
+const skinExports = [firstExport, laterExport, v2Export, v2CrtExport];
 
 describe('skin file compatibility', () => {
   it('keeps a test export for every file format', () => {
@@ -170,7 +173,12 @@ describe('skin file compatibility', () => {
 
   describe.each(skinExports)('$name', (legacy) => {
     // v3.1.0 didn't store an emote preference. v3.1.2 could explicitly request images even in file format 1.
-    const expected = { ...legacy, version: SKIN_VERSION, text: { emotesAsText: null, ...legacy.text } };
+    // Files before the emote tint keep their emotes in colour.
+    const expected = {
+      ...legacy,
+      version: SKIN_VERSION,
+      text: { emotesAsText: null, emoteTint: null, ...legacy.text },
+    };
 
     it('keeps the current format through import, export, restart and a second import', async () => {
       const { skins, save, exportFile } = setup();

@@ -136,7 +136,7 @@ function matrixLike(v: MatrixVariant): Skin {
     opacity: 28,
   };
   skin.names = names(v.names);
-  skin.text = { font: 'mono', size: null, radius: 0, emotesAsText: null };
+  skin.text = { ...skin.text, font: 'mono', radius: 0 };
   skin.motion = { message: 'typein', menu: 'fade', respectReducedMotion: true };
   return skin;
 }
@@ -258,6 +258,100 @@ const MATRIX_VARIANTS: MatrixVariant[] = [
 ];
 
 // ---------------------------------------------------------------------------
+// CRT screens: green and amber monochrome monitors
+// ---------------------------------------------------------------------------
+
+/** A green phosphor monitor: everything one hue, on a tube that is never quite black. */
+const CRT_COLORS: Record<string, string> = {
+  bg: '#030a04',
+  text: '#45f06a',
+  name: '#7dff96',
+  'text-muted': '#2a9e45',
+  'text-faint': '#1d7533',
+  green: '#b5ff8a',
+  'historical-bg': '#051007',
+  'bg-raised': '#061308',
+  'bg-panel': '#08190b',
+  'bg-hover': '#0f2f17',
+  'bg-input': '#020703',
+  'text-strong': '#b6ffc6',
+  border: '#11371a',
+  'border-strong': '#1d5c2b',
+  scrollbar: '#164a22',
+  accent: '#39ff5a',
+  'accent-strong': '#22c443',
+  'on-accent': '#021003',
+  link: '#8affa6',
+  'link-visited': '#5fd67f',
+  'highlight-bg': '#0f3a19',
+  'highlight-bar': '#6dff8a',
+  'whisper-bg': '#0a2410',
+  'info-text': '#73e08f',
+  'command-text': '#a8ffbc',
+};
+
+/**
+ * Names on a monochrome screen can't change hue, so groups differ by brightness
+ * and effect instead: dim for everyone, brighter by tier, moving effects for the
+ * top tiers, moderators and Destiny. Turned to the variant's hue with the rest.
+ */
+const CRT_NAMES: Skin['names'] = {
+  everyone: style('#2fbf52'),
+  groups: {
+    tier1: style('#5dff80'),
+    tier2: style('#b0ffc0'),
+    tier3: style('#1f8f3d', 'breathe', '#8dffa6'),
+    tier4: style('#45f06a', 'shimmer', '#f0fff3'),
+    tier5: style('#e6ffeb', 'pulse', null, '#7dff9699'),
+    mods: style('#3dbf5c', 'breathe', '#f0fff3'),
+  },
+  self: style('#f0fff3', 'glow'),
+  tagged: style('#d0ffd9'),
+  users: {
+    destiny: style('#14602a', 'breathe', '#e6ffeb', '#7dff9666'),
+    mrmouton: style('#f0fff3', 'shimmer', '#45f06a'),
+  },
+};
+
+function retintStyle(s: NameStyle, hue: number | null): NameStyle {
+  const t = (c: string | null) => (c === null || hue === null ? c : retint(c, hue, 0));
+  // Halos carry alpha: retint the colour part and keep it.
+  const halo = s.halo && hue !== null ? retint(s.halo.slice(0, 7), hue, 0) + s.halo.slice(7) : s.halo;
+  return { color: t(s.color), color2: t(s.color2), effect: s.effect, halo };
+}
+
+/**
+ * CRT layout: monospace, square corners, the CRT screen effects, messages that
+ * type in like a terminal. `names`: the Matrix skin's colours for the same hue.
+ * The "Real" versions are what such a screen could really show: one-colour
+ * names (CRT_NAMES) and emotes tinted in the screen's colour.
+ */
+function crtSkin(id: string, name: string, hue: number | null, real: boolean, colourNames: Skin['names']): Skin {
+  const skin = emptySkin(id, name);
+  skin.author = 'DGGr';
+  const colors: Record<string, string> = {};
+  for (const [key, value] of Object.entries(CRT_COLORS)) colors[key] = hue === null ? value : retint(value, hue, 0);
+  skin.colors = { ...colors, ...FIXED_COLORS };
+  skin.background = { ...defaultBackground(), kind: 'crt', opacity: 60 };
+  skin.text = { ...skin.text, font: 'mono', radius: 0, emoteTint: real ? colors.accent! : null };
+  skin.motion = { message: 'typein', menu: 'fade', respectReducedMotion: true };
+  if (!real) {
+    skin.names = names(JSON.parse(JSON.stringify(colourNames)) as Skin['names']);
+    return skin;
+  }
+  const n = CRT_NAMES;
+  const r = (s: NameStyle | null) => (s ? retintStyle(s, hue) : null);
+  skin.names = names({
+    everyone: r(n.everyone),
+    groups: Object.fromEntries(Object.entries(n.groups).map(([k, s]) => [k, r(s)!])),
+    tagged: r(n.tagged),
+    self: r(n.self),
+    users: Object.fromEntries(Object.entries(n.users).map(([k, s]) => [k, r(s)!])),
+  });
+  return skin;
+}
+
+// ---------------------------------------------------------------------------
 // Kasane Teto
 // ---------------------------------------------------------------------------
 
@@ -313,7 +407,7 @@ function tetoSkin(): Skin {
   // Emote button: a smiley with her drills; users button: Teto in front, Miku behind
   // (scripts/make-skin-icons.js).
   skin.icons = { smile: { image: TETO_EMOTES, tint: false }, users: { image: TETO_USERS, tint: false } };
-  skin.text = { font: 'rounded', size: null, radius: 10, emotesAsText: null };
+  skin.text = { ...skin.text, font: 'rounded', radius: 10 };
   skin.motion = { message: 'slide', menu: 'scale', respectReducedMotion: true };
   return skin;
 }
@@ -321,6 +415,11 @@ function tetoSkin(): Skin {
 export const BUILTIN_SKINS: readonly Skin[] = [
   defaultSkin(),
   ...MATRIX_VARIANTS.map(matrixLike),
+  // Amber phosphor (hue 34), a little towards orange. Names as on Matrix and Orange Matrix.
+  crtSkin('crt', 'CRT Screen', null, false, MATRIX_VARIANTS[0]!.names),
+  crtSkin('crt-orange', 'Orange CRT', 34, false, MATRIX_VARIANTS[1]!.names),
+  crtSkin('crt-real', 'CRT Monitor - Real', null, true, MATRIX_VARIANTS[0]!.names),
+  crtSkin('crt-orange-real', 'Orange CRT - Real', 34, true, MATRIX_VARIANTS[1]!.names),
   tetoSkin(),
   ...ACCENT_SKINS,
 ];

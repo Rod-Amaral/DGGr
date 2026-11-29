@@ -1267,8 +1267,50 @@ module.exports = function selftest(ctx) {
           others[0].emotesIcon === 'none',
         others,
       );
+      // CRT screens: scanline overlay over the app, glowing text, monochrome colours.
+      await R("document.querySelector('[data-menu=skins] .menu-close')?.click(); return true");
+      const crts = [];
+      for (const id of ['crt', 'crt-orange', 'crt-real', 'crt-orange-real']) {
+        await R(`c.skins.activate(${JSON.stringify(id)}); return true`);
+        await wait(1200);
+        crts.push({
+          id,
+          bg: await rootVar('bg'),
+          fx: await css('#skin-fx', 'display'),
+          scan: await R("return getComputedStyle(document.querySelector('#skin-fx'), '::before').backgroundImage"),
+          clicks: await css('#skin-fx', 'pointer-events'),
+          glow: await css('#app', 'text-shadow'),
+          font: await css('.chat-lines', 'font-family'),
+          emote: await css('.chat-lines .emote', 'filter'),
+          tint: await R("return document.querySelector('#dggr-emote-tint feColorMatrix').getAttribute('values')"),
+        });
+        await shot(wc, `9d-skins-${id}`);
+      }
+      check(
+        'skins: CRT Screen and Orange CRT draw scanlines over the app, glowing text, and take no clicks',
+        crts.every(
+          (s) =>
+            s.fx === 'block' &&
+            /repeating-linear-gradient/.test(s.scan) &&
+            s.clicks === 'none' &&
+            /px/.test(s.glow) &&
+            /monospace/.test(s.font),
+        ) &&
+          crts[0].bg === '#030a04' &&
+          crts[1].bg !== crts[0].bg,
+        crts,
+      );
+      check(
+        'skins: the Real CRT skins tint emotes in the screen colour; the others keep them in colour',
+        crts.slice(2).every((s) => /url\("?#dggr-emote-tint"?\)/.test(s.emote)) &&
+          crts[2].tint !== crts[3].tint &&
+          crts.slice(0, 2).every((s) => !/dggr-emote-tint/.test(s.emote)),
+        crts.map(({ id, emote, tint }) => ({ id, emote, tint })),
+      );
       await R("c.skins.activate('matrix'); return true");
       await wait(300);
+      check('skins: the CRT overlay is gone on other skins', (await css('#skin-fx', 'display')) === 'none');
+      await R("c.menus.get('skins').show(); return true");
       // Matrix name styles by tier/role/person, and their animations really run.
       const flairMsg = (nick, features, ts) =>
         sim(
@@ -1839,7 +1881,8 @@ function restartPhase(ctx, phase) {
         );
 
         await R(`await c.skins.update((s) => { s.background.kind = 'none'; s.background.image = null;
-          s.colors.accent = '#123456'; s.names.self = { color: '#abcdef', color2: null, effect: 'glow', halo: null }; });`);
+          s.colors.accent = '#123456'; s.names.self = { color: '#abcdef', color2: null, effect: 'glow', halo: null };
+          s.text.emoteTint = '#ffb000'; });`);
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [imagePath] });
         await R(`document.querySelector('[data-menu=skins] [data-section=background]').click();
           document.querySelector('[data-name=bg-kind] [data-value=image]').click();`);
@@ -1952,7 +1995,7 @@ function restartPhase(ctx, phase) {
     );
     await waitFor(() => R('return c.skins.isLoaded'), 5000);
     const skinAfter = await R(
-      "const s = c.skins.active; return { id: s.id, accent: s.colors.accent, self: s.names.self && s.names.self.effect, css: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() }",
+      "const s = c.skins.active; return { id: s.id, accent: s.colors.accent, self: s.names.self && s.names.self.effect, tint: s.text.emoteTint, css: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() }",
     );
     check(
       'the release the pop-up was shown for survived the restart',
@@ -1970,6 +2013,7 @@ function restartPhase(ctx, phase) {
         /^skin-/.test(skinAfter.id) &&
         skinAfter.accent === '#123456' &&
         skinAfter.self === 'glow' &&
+        skinAfter.tint === '#ffb000' &&
         skinAfter.css === '#123456',
       skinAfter,
     );

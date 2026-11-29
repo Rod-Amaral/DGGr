@@ -49,6 +49,7 @@ const LABELS: Record<string, string> = {
   image: 'Image or animation',
   texture: 'Texture',
   rain: 'Digital rain',
+  crt: 'CRT screen',
   cover: 'Cover',
   contain: 'Fit',
   tile: 'Tile',
@@ -456,7 +457,7 @@ export class SkinMenu extends Menu {
     const out: HTMLElement[] = [
       this.row(
         'Type',
-        this.choices('bg-kind', ['none', 'image', 'texture', 'rain'] as const, bg.kind, (v) => {
+        this.choices('bg-kind', ['none', 'image', 'texture', 'rain', 'crt'] as const, bg.kind, (v) => {
           if (v === 'image' && !bg.image) {
             void this.pickImage('background', (url) =>
               this.change(
@@ -558,6 +559,15 @@ export class SkinMenu extends Menu {
           ),
         ),
         opacity,
+      );
+    } else if (bg.kind === 'crt') {
+      out.push(
+        opacity,
+        h(
+          'p',
+          { class: 'muted small' },
+          'Scanlines, a dark tube edge, a faint flicker and text that glows in its own colour. The screen glows in the Accent colour (Colours). The flicker and the rolling band stop when your system asks for reduced motion (see Text and motion).',
+        ),
       );
     } else {
       out.push(
@@ -864,6 +874,25 @@ export class SkinMenu extends Menu {
           this.chat.bridge.prefs.set('emotesAsText', value);
       });
     });
+    const tinted = h('input', { type: 'checkbox', name: 'skin-emote-tint-on', checked: t.emoteTint !== null });
+    tinted.title = 'Draw emotes and flair icons in shades of one colour, like a monochrome screen.';
+    tinted.addEventListener('change', () =>
+      this.change(
+        (s) => void (s.text.emoteTint = tinted.checked ? (s.colors.accent ?? colorDefault('accent')) : null),
+        true,
+        true,
+      ),
+    );
+    const tint = h(
+      'span',
+      { class: 'skin-color' },
+      tinted,
+      t.emoteTint === null
+        ? null
+        : this.colorInput('skin-emote-tint', t.emoteTint, (c, save) =>
+            this.change((s) => void (s.text.emoteTint = c), save),
+          ),
+    );
     const reduced = h('input', { type: 'checkbox', name: 'skin-reduced-motion', checked: m.respectReducedMotion });
     reduced.addEventListener('change', () =>
       this.change((s) => void (s.motion.respectReducedMotion = reduced.checked)),
@@ -883,6 +912,7 @@ export class SkinMenu extends Menu {
       this.row('Text size', size),
       this.row('Corners', radius),
       this.row('Emotes', emotes),
+      this.row('Tint emotes', tint),
       this.heading('Motion'),
       this.row(
         'New messages',

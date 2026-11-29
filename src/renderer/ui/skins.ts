@@ -7,8 +7,8 @@
 import type { Chat } from '../chat';
 import type { Emote, EmoteProvider } from '../core/emotes/registry';
 import { BUILTIN_SKINS, builtinSkin, DEFAULT_SKIN_ID, isBuiltinSkin } from '../core/skins/builtins';
-import { skinCss } from '../core/skins/css';
-import { cloneSkin, newSkinId, parseSkinText, serializeSkin, uniqueName, type Skin } from '../core/skins/model';
+import { EMOTE_TINT_FILTER, emoteTintMatrix, skinCss } from '../core/skins/css';
+import { cloneSkin, color, newSkinId, parseSkinText, serializeSkin, uniqueName, type Skin } from '../core/skins/model';
 import { skinFileName } from '../../shared/skin-files';
 import { h } from './dom';
 import { stillBackground } from './skin-images';
@@ -17,6 +17,7 @@ import { DigitalRain } from './skin-rain';
 /** Small copy of the last skin's CSS (without images), applied before the skins load: no flash of the default look. */
 const CACHE_KEY = 'dggr.skin.cache';
 const MAX_CACHE = 200 * 1024;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** The skin's emotes, for the emote registry. Added before destiny.gg's, so an emote code destiny.gg uses keeps its emote. */
 export class SkinEmoteProvider implements EmoteProvider {
@@ -57,6 +58,7 @@ export class SkinManager {
   private stillSource: string | null = null;
   private stillUrl: string | null = null;
   private rain: DigitalRain | null = null;
+  private readonly tintMatrix: SVGElement;
   private listeners = new Set<() => void>();
   private loaded = false;
   private reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -71,6 +73,25 @@ export class SkinManager {
     document.head.append(this.style);
     this.layer = h('div', { id: 'skin-bg', 'aria-hidden': 'true' }, this.art);
     document.body.prepend(this.layer);
+    // Effects drawn over the whole app (the CRT screen's scanlines and tube edge).
+    // Hidden unless the skin's CSS shows it; never takes clicks.
+    document.body.append(h('div', { id: 'skin-fx', 'aria-hidden': 'true' }));
+    // The emote tint's SVG filter. Always in the page, so the cached CSS applied
+    // below never points at a filter that isn't there yet; apply() sets its colour.
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('width', '0');
+    svg.setAttribute('height', '0');
+    svg.setAttribute('style', 'position: absolute');
+    const filter = document.createElementNS(SVG_NS, 'filter');
+    filter.setAttribute('id', EMOTE_TINT_FILTER);
+    filter.setAttribute('color-interpolation-filters', 'sRGB');
+    this.tintMatrix = document.createElementNS(SVG_NS, 'feColorMatrix');
+    this.tintMatrix.setAttribute('type', 'matrix');
+    this.tintMatrix.setAttribute('values', emoteTintMatrix(this.cachedTint() ?? '#ffffff'));
+    filter.appendChild(this.tintMatrix);
+    svg.appendChild(filter);
+    document.body.append(svg);
     try {
       const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null') as { css?: unknown } | null;
       if (cached && typeof cached.css === 'string') this.style.textContent = cached.css;
@@ -79,6 +100,16 @@ export class SkinManager {
     }
     this.reducedMotion?.addEventListener('change', () => this.applyBackground(this.builtinEdit?.draft ?? this.current));
     this.watchNewMessages();
+  }
+
+  /** The emote tint stored with the start-up CSS cache, checked like a skin colour. */
+  private cachedTint(): string | null {
+    try {
+      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null') as { tint?: unknown } | null;
+      return color(cached?.tint);
+    } catch {
+      return null;
+    }
   }
 
   /** Reads the user's skins and applies the chosen one. */
@@ -156,12 +187,14 @@ export class SkinManager {
   /** Applies the skin in use: stylesheet, background, emotes. */
   apply(skin = this.current): void {
     this.style.textContent = skinCss(skin);
+    this.tintMatrix.setAttribute('values', emoteTintMatrix(skin.text.emoteTint ?? '#ffffff'));
     this.applyBackground(skin);
     this.applyEmotes(skin);
     if (skin !== this.current) return; // A live preview must not change the saved skin or the picker.
     try {
       const css = skinCss(skin, { images: false });
-      if (css.length <= MAX_CACHE) localStorage.setItem(CACHE_KEY, JSON.stringify({ id: skin.id, css }));
+      if (css.length <= MAX_CACHE)
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ id: skin.id, css, tint: skin.text.emoteTint }));
     } catch {
       /* storage full or unavailable: only costs a flash on start */
     }

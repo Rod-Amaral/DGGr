@@ -142,7 +142,13 @@ export const NAME_GROUPS: readonly { key: string; label: string; selectors: stri
 ];
 const NAME_GROUP_KEYS = new Set(NAME_GROUPS.map((g) => g.key));
 
-export const BACKGROUND_KINDS = ['none', 'image', 'texture', 'rain'] as const;
+/**
+ * 'crt': the chat as an old CRT monitor. Scanlines, a dark tube edge, a faint
+ * flicker and rolling refresh band over everything, and text glowing in its own
+ * colour. The screen's glow follows the skin's Accent colour; strength is `opacity`.
+ * Added in the same file version (2): older apps read it as 'none'.
+ */
+export const BACKGROUND_KINDS = ['none', 'image', 'texture', 'rain', 'crt'] as const;
 export type BackgroundKind = (typeof BACKGROUND_KINDS)[number];
 export const IMAGE_FITS = ['cover', 'contain', 'tile', 'center'] as const;
 export type ImageFit = (typeof IMAGE_FITS)[number];
@@ -181,7 +187,7 @@ export interface SkinBackground {
   /** data: URL, or `asset:<key>` (ASSET_IMAGES) (kind 'image'). */
   image: string | null;
   fit: ImageFit;
-  /** Of the image, texture or rain layer, 0–100. */
+  /** Of the image, texture or rain layer, or the CRT effects, 0–100. */
   opacity: number;
   /** Image blur in px, 0–20. */
   blur: number;
@@ -275,6 +281,12 @@ export interface Skin {
      * leaves the user's own "Show emotes as text" setting alone.
      */
     emotesAsText: boolean | null;
+    /**
+     * Emotes and flair icons drawn in shades of this colour (dark parts black, bright
+     * parts this colour), as on a monochrome screen; null leaves them in colour.
+     * Added under file version 2: files without it keep their emotes in colour.
+     */
+    emoteTint: string | null;
   };
   motion: {
     message: MessageAnim;
@@ -332,7 +344,7 @@ export function emptySkin(id: string, name: string): Skin {
     background: defaultBackground(),
     names: { everyone: null, groups: {}, tagged: null, self: null, users: {} },
     icons: {},
-    text: { font: 'default', size: null, radius: null, emotesAsText: null },
+    text: { font: 'default', size: null, radius: null, emotesAsText: null, emoteTint: null },
     motion: { message: 'none', menu: 'none', respectReducedMotion: true },
     emotes: [],
   };
@@ -511,6 +523,8 @@ export function parseSkin(raw: unknown): ParseResult {
   skin.text.size = text.size == null ? null : clampInt(text.size, LIMITS.textSize, 14);
   skin.text.radius = text.radius == null ? null : clampInt(text.radius, LIMITS.radius, 6);
   skin.text.emotesAsText = typeof text.emotesAsText === 'boolean' ? text.emotesAsText : null;
+  skin.text.emoteTint = color(text.emoteTint);
+  if (text.emoteTint != null && !skin.text.emoteTint) dropped.push('emote tint');
 
   const motion = obj(o.motion);
   skin.motion.message = oneOf(MESSAGE_ANIMS, motion.message, 'none');
