@@ -16,7 +16,7 @@ Parity with the web chat:
 - **Settings:** synced with your destiny.gg profile.
 - **Input and notifications:** autocomplete, input history, notifications.
 
-Desktop extras: **runs in the background in the system tray** (closing the window keeps you connected), **desktop notifications when you're mentioned or whispered** (click to jump back in), optional start at login, always on top, zoom, remembered window, spellcheck, right-click copy/paste.
+Desktop extras: **upload button** next to the emotes and whispers buttons: it opens femboy.beauty (or Imgur or Litterbox, your choice in Settings) in an app window, and once the upload finishes the link is pasted into your message. The app also **runs in the background in the system tray** (closing the window keeps you connected), **desktop notifications when you're mentioned or whispered** (click to jump back in), optional start at login, always on top, zoom, remembered window, spellcheck, right-click copy/paste.
 
 ## Install
 

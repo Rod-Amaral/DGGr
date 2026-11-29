@@ -37,12 +37,18 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
 9. **Secrets:** never log, print, commit or send cookies (`sid`, `rememberme`), tokens or passwords. Never type credentials into login forms for the user; the user enters those themselves.
 10. **License and attribution.** Code is CC BY-SA 3.0, design is CC BY-NC-ND 3.0 ([LICENSE.md](LICENSE.md)). When porting logic from destinygg/chat-gui, add the attribution header comment to the file and list it in `LICENSE.md`.
 11. **Don't send messages to destiny.gg chat from tests or automation.** Tests run as a guest and inject server frames locally (`source.dispatchRaw`).
+12. **User settings and preferences persist.** Every setting or preference the user can change must be saved durably and restored on the next start, with no "reset on restart".
+    - **Chat settings:** `core/settings.ts`, kept in the app's localStorage and synced to the dgg profile.
+    - **App-only preferences:** a field in `WindowSettings`/`AppPrefs` in `src/main/main.ts`, saved to `window-settings.json`.
+    - **Saving:** a change the user makes is written at once (`saveSettingsNow()`), not only on a timer. Validate the value when loading it, and fall back to the default for unknown values.
+    - **Testing:** add the new preference to the restart test in `scripts/selftest.cjs` (`restart-1` changes it, `restart-2` checks it survived).
 
 ## Definition of done
 
 - `npm run check` passes.
 - New pure logic has unit tests in `test/`.
 - Behaviour changes to protocol, rendering, menus, login or IPC: `npm run selftest` passes, with a check added in `scripts/selftest.cjs` for the new behaviour.
+- New settings or preferences survive a restart (rule 12), checked by the restart self-test.
 - `CHANGELOG.md` has an entry under _Unreleased_.
 - Docs are updated when behaviour, architecture or the protocol understanding changes.
 - Logged-in-only behaviour, which can't be tested without the user's account: say so explicitly, and give the user a short manual check.

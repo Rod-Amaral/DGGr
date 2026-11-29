@@ -20,6 +20,7 @@ export class LayoutView {
   readonly buttons: {
     emotes: HTMLButtonElement;
     whispers: HTMLButtonElement;
+    upload: HTMLButtonElement;
     watching: HTMLButtonElement;
     settings: HTMLButtonElement;
     users: HTMLButtonElement;
@@ -71,6 +72,7 @@ export class LayoutView {
     this.buttons = {
       emotes: btn('emotes', 'Emotes', 'smile'),
       whispers,
+      upload: btn('upload', 'Upload an image, video or file and paste its link', 'upload'),
       watching: btn('watching', 'Watching focus: only show people watching the same stream as you', 'eye'),
       settings: btn('settings', 'Settings', 'settings'),
       users: btn('users', 'Users', 'users'),
@@ -85,7 +87,7 @@ export class LayoutView {
       h(
         'div',
         { id: 'chat-tools-wrap' },
-        h('div', { class: 'tools-left' }, this.buttons.emotes, this.buttons.whispers),
+        h('div', { class: 'tools-left' }, this.buttons.emotes, this.buttons.whispers, this.buttons.upload),
         h(
           'div',
           { class: 'tools-right' },

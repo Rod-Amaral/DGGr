@@ -32,6 +32,8 @@ import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
 import { chatCookieHeader, KEY_COOKIE, savedLogin, SESSION_COOKIES } from './auth-cookies';
 import { DggSocket } from './dgg-socket';
 import { FEEDBACK_NOTE } from '../shared/feedback';
+import { DEFAULT_UPLOAD_HOST, UPLOAD_HOSTS, uploadHost, type UploadHostId } from '../shared/uploads';
+import { setupUploadSession, UPLOAD_PARTITION, uploadContents, UploadWindow } from './upload-window';
 import { isPlausibleLoginKey, LOGIN_KEY_COOKIE, LOGIN_KEY_PAGE, verifyLoginKey } from './login-key';
 import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
 
@@ -96,6 +98,7 @@ interface WindowSettings {
   notifyWhispers: boolean;
   /** The "still running in the tray" hint was shown once. */
   trayHintShown: boolean;
+  uploadHost: UploadHostId;
 }
 
 const DEFAULT_SETTINGS: WindowSettings = {
@@ -109,6 +112,7 @@ const DEFAULT_SETTINGS: WindowSettings = {
   notifyMentions: true,
   notifyWhispers: true,
   trayHintShown: false,
+  uploadHost: DEFAULT_UPLOAD_HOST,
 };
 
 let settings: WindowSettings = { ...DEFAULT_SETTINGS };
@@ -120,6 +124,7 @@ function loadSettings(): void {
   try {
     const raw: unknown = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
     if (raw && typeof raw === 'object') settings = { ...DEFAULT_SETTINGS, ...(raw as Partial<WindowSettings>) };
+    settings.uploadHost = uploadHost(settings.uploadHost).id;
   } catch {
     settings = { ...DEFAULT_SETTINGS };
   }
@@ -138,9 +143,25 @@ function saveSettingsNow(): void {
   }
 }
 
+/** Debounced save, for values that change continuously (window bounds, zoom). */
 function saveSettings(): void {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveSettingsNow, 500);
+}
+
+/**
+ * Writes everything the user may have changed to disk now: app prefs, and the
+ * sessions' cookies and storage (chat settings live in the app session's
+ * localStorage, upload sites keep their own state). Used on quit, logoff and
+ * shutdown, so nothing depends on a timer that may never fire.
+ */
+function persistAll(): void {
+  saveSettingsNow();
+  for (const ses of [session.defaultSession, dggSession, session.fromPartition(UPLOAD_PARTITION)]) {
+    if (!ses) continue;
+    ses.flushStorageData();
+    ses.cookies.flushStore().catch(() => {});
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -319,6 +340,24 @@ app.on('web-contents-created', (_event, contents) => {
 
   contents.setWindowOpenHandler(({ url }) => {
     const u = parseUrl(url);
+    // Upload windows are a small browser for the file host: its pop-ups (e.g. a
+    // sign-in) open as app windows in the same session; anything else goes out.
+    if (uploadContents.has(contents.id)) {
+      if (url === 'about:blank' || u?.protocol === 'https:') {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 600,
+            height: 720,
+            autoHideMenuBar: true,
+            icon: process.platform === 'darwin' ? undefined : ICON_PATH,
+            webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false },
+          },
+        };
+      }
+      openExternalSafe(url);
+      return { action: 'deny' };
+    }
     const isPopupLogin =
       loginFlow.get(contents.id) === true &&
       (url === 'about:blank' || (!!u && u.protocol === 'https:' && !isDggUrl(u)));
@@ -340,6 +379,11 @@ app.on('web-contents-created', (_event, contents) => {
 
   contents.on('did-create-window', (child) => {
     if (loginFlow.get(contents.id) === true) loginFlow.set(child.webContents.id, true);
+    if (uploadContents.has(contents.id)) {
+      const childId = child.webContents.id;
+      uploadContents.add(childId);
+      child.on('closed', () => uploadContents.delete(childId));
+    }
     child.setMenuBarVisibility(false);
   });
 
@@ -349,6 +393,14 @@ app.on('web-contents-created', (_event, contents) => {
       // The chat UI never navigates; links go to the browser.
       event.preventDefault();
       openExternalSafe(url);
+      return;
+    }
+    if (uploadContents.has(contents.id)) {
+      // The file host's site, sign-in pages, etc.: any https page, never app:// or file:.
+      if (parseUrl(url)?.protocol !== 'https:') {
+        event.preventDefault();
+        openExternalSafe(url);
+      }
       return;
     }
     if (isAppUrl(url) || !allowLoginNavigation(contents, url)) {
@@ -496,7 +548,9 @@ function createMainWindow(startHidden = false): void {
   });
   // Windows log-off / shutdown must not be blocked by close-to-tray.
   win.on('session-end', () => {
+    // Windows logoff/shutdown can end the process without before-quit.
     quitting = true;
+    persistAll();
   });
   win.on('closed', () => {
     mainWindow = null;
@@ -569,6 +623,7 @@ function appPrefs(): AppPrefs {
     notifyMentions: settings.notifyMentions,
     notifyWhispers: settings.notifyWhispers,
     canStartAtLogin: canStartAtLogin(),
+    uploadHost: settings.uploadHost,
   };
 }
 
@@ -586,10 +641,39 @@ function setPref(key: AppPrefKey, value: boolean): void {
     }
   }
   settings[key] = value;
-  saveSettings();
+  saveSettingsNow(); // a user preference: on disk right away, so it survives any kind of exit
   buildMenu();
   background.refresh();
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
+}
+
+function setUploadHost(id: unknown): void {
+  const host = UPLOAD_HOSTS.find((h) => h.id === id);
+  if (!host || host.id === settings.uploadHost) return;
+  settings.uploadHost = host.id;
+  saveSettingsNow(); // a user preference: on disk right away, so it survives any kind of exit
+  buildMenu();
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
+}
+
+// ---------------------------------------------------------------------------
+// Uploads: the chosen file host in its own window; its link goes into the input
+// ---------------------------------------------------------------------------
+
+const uploads = new UploadWindow({
+  iconPath: ICON_PATH,
+  onLinks: (urls) => deliverUploadLinks(urls),
+});
+
+function openUpload(): void {
+  uploads.open(uploadHost(settings.uploadHost));
+}
+
+function deliverUploadLinks(urls: string[]): void {
+  const safe = urls.filter((u) => parseUrl(u)?.protocol === 'https:').slice(0, 20);
+  if (!safe.length) return;
+  focusMainWindow();
+  mainWindow?.webContents.send(IPC.uploadLinks, safe);
 }
 
 function showNotification(n: DesktopNotification): void {
@@ -962,6 +1046,8 @@ function registerIpc(): void {
   });
   ipcMain.on(IPC.attention, (event) => fromChatUi(event) && attention());
   ipcMain.on(IPC.focusWindow, (event) => fromChatUi(event) && focusMainWindow());
+  ipcMain.on(IPC.uploadOpen, (event) => fromChatUi(event) && openUpload());
+  ipcMain.on(IPC.prefsSetUploadHost, (event, id: unknown) => fromChatUi(event) && setUploadHost(id));
   ipcMain.on(IPC.setUnread, (event, count: unknown) => {
     if (!fromChatUi(event) || typeof count !== 'number' || !Number.isFinite(count)) return;
     const n = Math.max(0, Math.floor(count));
@@ -1036,6 +1122,17 @@ function buildMenu(): void {
         { label: 'Log In with Login Key…', click: () => openCookieLogin('key') },
         { label: 'Log In with Session Cookies… (for Twitch, Google, Kick)', click: () => openCookieLogin() },
         { label: 'Account Status', click: () => void showAccountStatus() },
+        { type: 'separator' },
+        { label: 'Upload a File…', accelerator: 'CmdOrCtrl+Shift+U', click: () => openUpload() },
+        {
+          label: 'Upload Site',
+          submenu: UPLOAD_HOSTS.map((h) => ({
+            label: h.label,
+            type: 'radio' as const,
+            checked: settings.uploadHost === h.id,
+            click: () => setUploadHost(h.id),
+          })),
+        },
         { label: 'Log Out', click: () => void logout() },
         { type: 'separator' },
         { label: 'Open destiny.gg in Browser', click: () => openExternalSafe(DGG_ORIGIN) },
@@ -1144,6 +1241,7 @@ app.whenReady().then(() => {
   loadSettings();
   setupDggSession();
   setupAppSession();
+  setupUploadSession(userAgent);
   ensureWindowsShortcut(APP_ID);
   background = new Background({
     iconPath: ICON_PATH,
@@ -1191,6 +1289,9 @@ app.whenReady().then(() => {
       loginFlow,
       background: () => background,
       settings: () => settings,
+      getUploadWindow: () => uploads.window,
+      uploadSession: () => session.fromPartition(UPLOAD_PARTITION),
+      deliverUploadLinks,
     });
   }
 
@@ -1203,7 +1304,6 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   quitting = true;
-  saveSettingsNow();
+  persistAll();
   socket.disconnect();
-  dggSession?.cookies.flushStore().catch(() => {});
 });

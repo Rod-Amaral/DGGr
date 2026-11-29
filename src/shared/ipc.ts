@@ -3,6 +3,8 @@
 // process goes through `DesktopBridge`, exposed by the preload as
 // `window.dggDesktop`.
 
+import type { UploadHostId } from './uploads';
+
 export const IPC = {
   wsConnect: 'dgg:ws-connect',
   wsDisconnect: 'dgg:ws-disconnect',
@@ -33,6 +35,9 @@ export const IPC = {
   prefsGet: 'dgg:prefs-get',
   prefsSet: 'dgg:prefs-set',
   prefsChanged: 'dgg:prefs-changed',
+  prefsSetUploadHost: 'dgg:prefs-set-upload-host',
+  uploadOpen: 'dgg:upload-open',
+  uploadLinks: 'dgg:upload-links',
 } as const;
 
 /** Events the main process forwards from the chat websocket. */
@@ -100,6 +105,8 @@ export interface AppPrefs {
   notifyWhispers: boolean;
   /** False for development builds (no stable executable to register). */
   canStartAtLogin: boolean;
+  /** Site the upload button opens. */
+  uploadHost: UploadHostId;
 }
 
 export type AppPrefKey = 'closeToTray' | 'startAtLogin' | 'notifyMentions' | 'notifyWhispers';
@@ -139,6 +146,13 @@ export interface DesktopBridge {
   prefs: {
     get(): Promise<AppPrefs>;
     set(key: AppPrefKey, value: boolean): void;
+    setUploadHost(id: UploadHostId): void;
     onChanged(listener: (prefs: AppPrefs) => void): () => void;
+  };
+  upload: {
+    /** Open the chosen file host in an upload window. */
+    open(): void;
+    /** Links from a finished upload, to put into the chat input. */
+    onLinks(listener: (urls: string[]) => void): () => void;
   };
 }

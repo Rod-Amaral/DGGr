@@ -1,6 +1,7 @@
 import type { Chat } from '../../chat';
 import type { AppPrefKey, AppPrefs } from '../../../shared/ipc';
 import type { SettingValue } from '../../core/settings';
+import { UPLOAD_HOSTS } from '../../../shared/uploads';
 import { h } from '../dom';
 import { Menu } from './base';
 
@@ -87,6 +88,7 @@ export class SettingsMenu extends Menu {
   private account: HTMLElement;
   private prefInputs = new Map<AppPrefKey, HTMLInputElement>();
   private prefNote!: HTMLElement;
+  private uploadSelect!: HTMLSelectElement;
 
   constructor(chat: Chat, button: HTMLElement) {
     super(chat, 'settings', 'Settings', { button, className: 'settings-menu' });
@@ -103,7 +105,7 @@ export class SettingsMenu extends Menu {
 
   /** App-only options, kept by the main process (not synced to destiny.gg). */
   private buildAppSection(): HTMLElement {
-    const box = h('section', { class: 'settings-section' }, h('h4', null, 'Notifications & background'));
+    const box = h('section', { class: 'settings-section' }, h('h4', null, 'App: notifications, background & uploads'));
     const fields: [AppPrefKey, string, string][] = [
       [
         'notifyMentions',
@@ -130,6 +132,24 @@ export class SettingsMenu extends Menu {
       'Start at login is only available in the installed app.',
     );
     box.append(this.prefNote);
+
+    this.uploadSelect = h(
+      'select',
+      { name: 'app-uploadHost', class: 'form-control' },
+      UPLOAD_HOSTS.map((host) => h('option', { value: host.id }, host.label)),
+    );
+    this.uploadSelect.addEventListener('change', () => {
+      const host = UPLOAD_HOSTS.find((x) => x.id === this.uploadSelect.value);
+      if (host) this.chat.bridge.prefs.setUploadHost(host.id);
+    });
+    box.append(
+      h(
+        'label',
+        { class: 'setting select', title: 'Site the upload button opens. Its link is pasted into your message.' },
+        h('span', null, 'Upload site'),
+        this.uploadSelect,
+      ),
+    );
     return box;
   }
 
@@ -139,6 +159,7 @@ export class SettingsMenu extends Menu {
     const login = this.prefInputs.get('startAtLogin');
     if (login) login.disabled = !prefs.canStartAtLogin;
     this.prefNote.hidden = prefs.canStartAtLogin;
+    if (prefs.uploadHost) this.uploadSelect.value = prefs.uploadHost;
   }
 
   private field(field: Field): HTMLElement {

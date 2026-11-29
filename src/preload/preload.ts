@@ -10,6 +10,7 @@ import {
   type NotificationKind,
   type WsEvent,
 } from '../shared/ipc';
+import type { UploadHostId } from '../shared/uploads';
 
 function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, payload: T) => listener(payload);
@@ -62,7 +63,15 @@ const bridge: DesktopBridge = {
   prefs: {
     get: () => ipcRenderer.invoke(IPC.prefsGet),
     set: (key: AppPrefKey, value: boolean) => ipcRenderer.send(IPC.prefsSet, String(key), value === true),
+    setUploadHost: (id: UploadHostId) => ipcRenderer.send(IPC.prefsSetUploadHost, String(id)),
     onChanged: (listener: (prefs: AppPrefs) => void) => subscribe<AppPrefs>(IPC.prefsChanged, listener),
+  },
+  upload: {
+    open: () => ipcRenderer.send(IPC.uploadOpen),
+    onLinks: (listener: (urls: string[]) => void) =>
+      subscribe<unknown>(IPC.uploadLinks, (urls) => {
+        if (Array.isArray(urls)) listener(urls.filter((u): u is string => typeof u === 'string'));
+      }),
   },
 };
 

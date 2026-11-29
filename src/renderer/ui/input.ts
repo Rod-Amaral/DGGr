@@ -161,6 +161,23 @@ export class ChatInput {
     this.el.focus();
   }
 
+  /** Inserts text at the caret (or the end), with spaces around it so it stays a separate word. */
+  insertText(text: string): void {
+    const value = this.el.value;
+    const start = this.el === document.activeElement ? this.el.selectionStart : value.length;
+    const end = this.el === document.activeElement ? this.el.selectionEnd : value.length;
+    const before = value.slice(0, start);
+    const after = value.slice(end);
+    const lead = before && !/\s$/.test(before) ? ' ' : '';
+    const trail = !after || !/^\s/.test(after) ? ' ' : '';
+    const next = `${before}${lead}${text}${trail}${after}`;
+    this.el.value = next;
+    const caret = before.length + lead.length + text.length + trail.length;
+    this.el.setSelectionRange(caret, caret);
+    this.resize();
+    this.updateCount();
+  }
+
   /** Grow the textarea with its content, up to the CSS max-height. */
   resize(): void {
     const win = this.chat.getActiveWindow?.();

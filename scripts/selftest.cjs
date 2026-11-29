@@ -20,6 +20,9 @@ module.exports = function selftest(ctx) {
     loginFlow,
     background,
     settings,
+    getUploadWindow,
+    uploadSession,
+    deliverUploadLinks,
   } = ctx;
   const outDir = process.env.DGG_SELFTEST_OUT || path.join(app.getPath('temp'), 'dgg-selftest');
   fs.mkdirSync(outDir, { recursive: true });
@@ -596,7 +599,55 @@ module.exports = function selftest(ctx) {
       "const q = (n) => document.querySelector(`[data-menu=settings] input[name=app-${n}]`); return { mentions: q('notifyMentions').checked, tray: q('closeToTray').checked, login: q('startAtLogin').disabled }",
     );
     check('settings panel shows the background options', panel.mentions && panel.tray && panel.login, panel);
+    const upSel = await R(
+      "const s = document.querySelector('[data-menu=settings] select[name=app-uploadHost]'); return { value: s && s.value, options: s ? [...s.options].map((o) => o.value).join(',') : '' }",
+    );
+    check(
+      'settings offer the upload sites (femboy.beauty by default)',
+      upSel.value === 'femboy' && upSel.options === 'femboy,imgur,litterbox',
+      upSel,
+    );
     await R("document.querySelector('[data-menu=settings] .menu-close').click(); return true");
+
+    // Upload button: the chosen site in its own window and session; its link lands in the input.
+    check(
+      'upload button sits right of emotes and whispers',
+      (await R(
+        "return [...document.querySelectorAll('#chat-tools-wrap .tools-left .tool-btn')].map((b) => b.dataset.tool).join(',')",
+      )) === 'emotes,whispers,upload',
+    );
+    await R("document.querySelector('[data-tool=upload]').click(); return true");
+    await waitFor(() => !!getUploadWindow(), 5000);
+    const uw = getUploadWindow();
+    await waitFor(() => uw && /^https:\/\/femboy\.beauty\//.test(uw.webContents.getURL()), 20000);
+    check(
+      'upload button opens femboy.beauty in an app window',
+      !!uw && /^https:\/\/femboy\.beauty\//.test(uw.webContents.getURL()) && uw.webContents.session !== dggSession(),
+      uw && uw.webContents.getURL(),
+    );
+    const dggInUpload = (await uploadSession().cookies.get({})).filter((c) => /destiny\.gg$/.test(c.domain || ''));
+    check('upload window gets no destiny.gg cookies', dggInUpload.length === 0, dggInUpload.length);
+    await R("window.dggDesktop.prefs.setUploadHost('litterbox'); return true");
+    await waitFor(() => settings().uploadHost === 'litterbox', 3000);
+    const hostNow = await R('return (await window.dggDesktop.prefs.get()).uploadHost');
+    check(
+      'upload site can be changed (app-only pref)',
+      settings().uploadHost === 'litterbox' && hostNow === 'litterbox',
+    );
+    await R("window.dggDesktop.prefs.setUploadHost('femboy'); return true");
+    await waitFor(() => settings().uploadHost === 'femboy', 3000);
+    if (uw && !uw.isDestroyed()) uw.close();
+    await waitFor(() => !getUploadWindow(), 3000);
+    await R("c.input.setValue('look at this'); return true");
+    deliverUploadLinks(['https://litter.catbox.moe/abc123.png', 'javascript:alert(1)']);
+    await waitFor(() => R("return c.input.el.value.includes('litter.catbox.moe')"), 3000);
+    const typed = await R('return c.input.el.value');
+    check(
+      'uploaded links are added to the message being written (https only)',
+      typed === 'look at this https://litter.catbox.moe/abc123.png ',
+      typed,
+    );
+    await R("c.input.setValue(''); return true");
 
     notes.length = 0;
     win.close();
@@ -851,7 +902,7 @@ module.exports = function selftest(ctx) {
 const FAKE_KEY = 'z'.repeat(40);
 
 function restartPhase(ctx, phase) {
-  const { app, getMainWindow, dggSession } = ctx;
+  const { app, getMainWindow, dggSession, settings } = ctx;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (fn, timeout = 30000) => {
     const end = Date.now() + timeout;
@@ -884,6 +935,17 @@ function restartPhase(ctx, phase) {
       await ses.cookies.set({ ...base, name: 'sid', value: 'temporary-session' }); // session cookie, no expiry
       await ses.cookies.flushStore();
       check('saved a login key', (await R('return await window.dggDesktop.auth.savedLogin()')) === 'key');
+      // User preferences: an app pref (upload site), a notification toggle and a chat setting.
+      await R(
+        "window.dggDesktop.prefs.setUploadHost('imgur'); window.dggDesktop.prefs.set('notifyWhispers', false); c.set('showtime', true); return true",
+      );
+      await waitFor(() => settings().uploadHost === 'imgur' && settings().notifyWhispers === false, 5000);
+      const onDisk = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'window-settings.json'), 'utf8'));
+      check(
+        'changed preferences are written to disk at once',
+        onDisk.uploadHost === 'imgur' && onDisk.notifyWhispers === false,
+        { uploadHost: onDisk.uploadHost, notifyWhispers: onDisk.notifyWhispers },
+      );
       // Quit like the user would (File/tray "Quit"): must exit, not hide to the tray.
       app.quit();
       setTimeout(() => {
@@ -903,6 +965,23 @@ function restartPhase(ctx, phase) {
     );
     check('an unaccepted saved key is reported (fake key -> guest)', warned);
     check('and the login prompt opens', await R("return !document.getElementById('chat-login-screen').hidden"));
+    const prefs = await R('return await window.dggDesktop.prefs.get()');
+    check(
+      'upload site survived the restart',
+      settings().uploadHost === 'imgur' && prefs.uploadHost === 'imgur',
+      prefs.uploadHost,
+    );
+    check('notification preference survived the restart', prefs.notifyWhispers === false);
+    check('chat setting survived the restart', (await R("return c.settings.get('showtime')")) === true);
+    await R("document.querySelector('[data-tool=settings]').click(); return true");
+    await waitFor(
+      () => R("return document.querySelector('[data-menu=settings] select[name=app-uploadHost]').value === 'imgur'"),
+      5000,
+    );
+    check(
+      'Settings shows the saved upload site after the restart',
+      (await R("return document.querySelector('[data-menu=settings] select[name=app-uploadHost]').value")) === 'imgur',
+    );
     app.exit(failed ? 1 : 0);
   })().catch((err) => {
     console.error('SELFTEST CRASHED', err);

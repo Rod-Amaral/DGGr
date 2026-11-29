@@ -36,7 +36,7 @@ import { formatFull, isValidTimestampFormat, parseTimeInterval, toTime } from '.
 import { ChatUser, Roles } from './core/user';
 import { Autocomplete } from './ui/autocomplete';
 import { ChatWindow } from './ui/chat-window';
-import { h } from './ui/dom';
+import { h, safeHref } from './ui/dom';
 import { EventBar } from './ui/event-bar';
 import { ChatInput } from './ui/input';
 import { LayoutView } from './ui/layout';
@@ -223,6 +223,7 @@ export class Chat implements RenderContext {
     };
     this.bridge.auth.onChanged(() => this.reconnect());
     this.bridge.onNotificationClick(({ kind, nick }) => this.onNotificationClick(kind, nick));
+    this.bridge.upload.onLinks((urls) => this.insertUploadLinks(urls));
     this.bridge.onMenuCommand((command) => {
       if (command === 'reconnect') this.reconnect();
       else if (command === 'open-settings') this.menus.toggle('settings');
@@ -643,6 +644,15 @@ export class Chat implements RenderContext {
     this.bridge.attention();
     const text = body.substring(0, 4).toLowerCase() === '/me ' ? body.substring(4) : body;
     this.bridge.notify({ kind, title, body: text, nick });
+  }
+
+  /** Links from the upload window: add them to the message being written. */
+  insertUploadLinks(urls: string[]): void {
+    const links = urls.filter((u) => safeHref(u)?.startsWith('https://'));
+    if (!links.length) return;
+    closeMenus(this);
+    this.input.insertText(links.join(' '));
+    this.input.focus();
   }
 
   /** Help › Feature Requests & Bug Reports: open a whisper to the maintainer (guests get the note). */

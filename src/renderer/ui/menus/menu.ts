@@ -39,6 +39,10 @@ export class MenuManager {
     b.emotes.addEventListener('click', () => this.toggle('emotes'));
     b.users.addEventListener('click', () => this.toggle('users'));
     b.whispers.addEventListener('click', () => this.toggle('whispers'));
+    b.upload.addEventListener('click', () => {
+      closeMenus(chat);
+      chat.bridge.upload.open();
+    });
     b.watching.addEventListener('click', () => chat.toggleWatchingFocus());
     b.login.addEventListener('click', () => chat.bridge.auth.login());
 
