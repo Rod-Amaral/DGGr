@@ -4,6 +4,15 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- Android: tapping a mention or whisper notification after Android had closed the app now opens that conversation. Before, the app started without it.
+
+### Changed
+
+- README rewritten for desktop and Android: downloads per platform, features by platform, and the login methods (QR code from the desktop included).
+- CI: GitHub Actions updated to their Node 24 versions (checkout v7, setup-node v7, upload-artifact v7, download-artifact v8, setup-java v6).
+
 ## [3.0.0] - 2026-11-29
 
 ### Added

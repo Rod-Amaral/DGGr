@@ -356,6 +356,17 @@ async function main() {
     crashes: crashes.slice(0, 3),
   });
 
+  // Tapping a whisper notification when Android had closed the app opens that conversation.
+  shell(`am force-stop ${APP}`);
+  shell(
+    `am start -n ${APP}/.MainActivity --es dggr.notification.kind whisper --es dggr.notification.nick ColdWhisperer`,
+  );
+  await connectPage();
+  check(
+    'a notification tap that starts the app opens the whisper',
+    await waitFor(() => R("return c.getActiveWindow().name === 'coldwhisperer'"), 20000),
+  );
+
   // Settings survive a restart (AGENTS.md rule 12).
   pid = await connectPage();
   await R("b.prefs.setUploadHost('litterbox'); b.prefs.setLitterboxExpiry('24h'); return true");

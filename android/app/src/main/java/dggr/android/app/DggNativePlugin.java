@@ -675,6 +675,25 @@ public class DggNativePlugin extends Plugin {
         call.resolve();
     }
 
+    /**
+     * The notification that started the app, if Android had closed it: tapping a
+     * notification then starts a fresh activity (handleOnNewIntent isn't called).
+     * Returned once.
+     */
+    @PluginMethod
+    public void takeLaunchNotification(PluginCall call) {
+        JSObject r = new JSObject();
+        Intent intent = getActivity() == null ? null : getActivity().getIntent();
+        if (intent != null && intent.hasExtra(EXTRA_KIND)) {
+            r.put("kind", "whisper".equals(intent.getStringExtra(EXTRA_KIND)) ? "whisper" : "mention");
+            String nick = intent.getStringExtra(EXTRA_NICK);
+            if (nick != null && nick.matches("^\\w{1,32}$")) r.put("nick", nick);
+            intent.removeExtra(EXTRA_KIND);
+            intent.removeExtra(EXTRA_NICK);
+        }
+        call.resolve(r);
+    }
+
     @Override
     protected void handleOnNewIntent(Intent intent) {
         super.handleOnNewIntent(intent);

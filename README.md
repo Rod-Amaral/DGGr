@@ -1,62 +1,95 @@
 # DGGr
 
-A standalone desktop client for [destiny.gg](https://www.destiny.gg) chat on Windows, macOS and Linux.
+A [destiny.gg](https://www.destiny.gg) chat client for **Windows, macOS, Linux and Android**.
 
-It is **its own chat client**, not a wrapper around the website. It connects directly to the destiny.gg chat server and API with your destiny.gg login and draws everything itself. That makes it the base for features destiny.gg doesn't have: your own emotes, changed emote behaviour, and other chats in the same window (see the [roadmap](docs/ROADMAP.md)).
+DGGr is **its own chat client**, not a wrapper around the website. It connects straight to the destiny.gg chat server and API with your destiny.gg login and draws everything itself. That makes it the base for features destiny.gg doesn't have: your own emotes, changed emote behaviour, and other chats in the same window (see the [roadmap](docs/ROADMAP.md)).
+
+The desktop and Android apps run the same chat client, so they behave the same. Each adds what suits its platform.
+
+## Download
+
+Get the latest version from [**Releases**](https://github.com/Rod-Amaral/DGGr/releases/latest):
+
+| Platform | File                                                        |
+| -------- | ----------------------------------------------------------- |
+| Windows  | `DGGr-X.Y.Z-win-x64.exe` (installer) or `-portable.exe`     |
+| macOS    | `.dmg` or `.zip`, for Apple Silicon (arm64) and Intel (x64) |
+| Linux    | `.AppImage`, `.deb` or `.tar.gz`                            |
+| Android  | `DGGr-X.Y.Z-android.apk` (Android 7 or newer)               |
+
+- **Windows:** the builds aren't code-signed, so SmartScreen warns. Choose **More info › Run anyway**.
+- **macOS:** right-click the app › **Open**. If macOS says it's "damaged", run `xattr -cr "/Applications/DGGr.app"`.
+- **Android:** open the APK and allow installing apps from that source. Every release is signed with the same key, so updates install over the previous version and keep your login and settings.
 
 ## Features
 
-Parity with the web chat:
+**Everything the web chat does:**
 
-- **Messages:** destiny.gg's animated emotes and combos, flairs and name colours, links with NSFW/NSFL/spoiler marking, Bigscreen links, greentext, `/me` and mentions.
+- **Messages:** destiny.gg's animated emotes and combos, flairs and name colours, links with NSFW (red) / NSFL (yellow) / spoiler marking, Bigscreen links, greentext, `/me` and mentions.
 - **Commands:** every user and moderator slash command.
-- **Whispers:** tabs and an inbox.
+- **Whispers:** conversation tabs and the inbox.
 - **Live events:** polls, the event bar (subs, gifts, donations with TTS, X posts, Vestaboard, spotlights), pinned messages.
 - **Menus:** user list, user cards with recent messages, emote picker and favourites.
 - **Settings:** synced with your destiny.gg profile.
-- **Input and notifications:** autocomplete, input history, notifications.
 
-Desktop extras: **upload button** next to the emotes and whispers buttons: it opens femboy.beauty (or Imgur or Litterbox, your choice in Settings) in an app window, and once the upload finishes the link is pasted into your message. The app also **runs in the background in the system tray** (closing the window keeps you connected), **desktop notifications when you're mentioned or whispered** (click to jump back in), optional start at login, always on top, zoom, remembered window, spellcheck, right-click copy/paste.
+**On top of that, on every platform:**
 
-## Install
+- **Uploads:** an upload button next to the emotes and whispers buttons. It uploads an image, video or file to femboy.beauty (default), Imgur or Litterbox, and pastes the link into your message. For Litterbox you choose how long the file is kept.
+- **Notifications:** for mentions and whispers. You can limit them to people you've tagged (`/tag`).
 
-Download the build for your OS: Windows installer or portable, Linux AppImage/deb/tar.gz, or macOS dmg (built in CI). Or build it yourself (below).
+**Desktop:**
 
-- Builds are unsigned. Windows SmartScreen: **More info › Run anyway**. macOS: right-click › **Open** (`xattr -cr "/Applications/DGGr.app"` if it says "damaged").
+- **Runs in the system tray:** closing the window keeps you connected. Optional start at login.
+- **Native notifications:** click one to jump back in.
+- **Log in on your phone:** show your login as a QR code and scan it with the Android app.
+- **Window extras:** always on top, zoom, a remembered window position, spellcheck, right-click copy/paste.
+
+**Android:**
+
+- **Phone layout:** bottom-sheet menus, large touch targets, and the message box stays above the keyboard.
+- **Background:** no background connection by default, to save battery and data. Optionally **stay connected in the background**, with notifications.
+- **Uploads:** straight from the phone's file picker.
+- **Back gesture:** closes the open menu or conversation first.
 
 ## Logging in
 
-- **Log in:** destiny.gg's own sign-in page in an app window. Works with X, Reddit and Discord.
-- **Log in with login key:** paste a destiny.gg login key (Profile › Developer). Chat and whispers work; settings sync needs one of the other logins.
-- **Log in with session cookies:** for **Twitch, Google and Kick**, which block sign-in inside apps. Sign in to destiny.gg in your normal browser (the dialog has a button that opens the login page), then paste the two cookies it asks for (`sid`, `rememberme`). You only do this once.
+| Method                                | Desktop | Android | Notes                                                                                                                                                                                                   |
+| ------------------------------------- | :-----: | :-----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Log in**: destiny.gg's sign-in page |    ✔    |         | In an app window. Works with X, Reddit and Discord.                                                                                                                                                     |
+| **Session cookies**                   |    ✔    |    ✔    | For **Twitch, Google and Kick**, which block sign-in inside apps. Sign in to destiny.gg in your browser, then paste the `sid` and `rememberme` cookies. You only do this once.                          |
+| **Login key**                         |    ✔    |    ✔    | Paste a key from destiny.gg › Profile › Developer. It logs in to chat and whispers; settings sync and the whisper list need one of the other methods.                                                   |
+| **Scan from desktop** (QR code)       |         |    ✔    | On the computer: **File › Log In on Your Phone…**. On the phone: **Log in › Scan from desktop**. This gives the phone the same full login. Treat the code like a password, and never show it on stream. |
 
-Your login stays in the app's own storage, and **File › Log Out** removes it.
-
-## Android (prototype)
-
-There's an early Android version that reuses the same chat client. Reading chat, chatting with a login key and uploads (femboy.beauty, Litterbox) work; notifications and in-app sign-in are still to come. Build it with `npm run android:apk`; see [docs/ANDROID.md](docs/ANDROID.md).
+Your login is kept in the app's own storage. **Log Out** removes it. On Android it's left out of phone backups.
 
 ## Feature requests and bug reports
 
-DM **rod_rod** in destiny.gg chat: `/w rod_rod <message>`, or **Help › Feature Requests & Bug Reports** in the app, which opens that whisper for you. Please include the app version (**Help › About DGGr**).
+DM **rod_rod** in destiny.gg chat: `/w rod_rod <message>`. On desktop, **Help › Feature Requests & Bug Reports** opens that whisper for you. Please include the app version (**Help › About DGGr**).
 
 ## Development
 
+Requires Node.js 22+. For Android, you also need the Android SDK, for example from Android Studio.
+
 ```sh
 npm ci
-node node_modules/electron/install.js
-npm start            # build + run
-npm run check        # type-check, formatting, unit tests, build
-npm run selftest     # live end-to-end test (guest)
+node node_modules/electron/install.js   # npm 11 skips install scripts
+npm start                 # build and run the desktop app
+npm run check             # type-check, formatting, unit tests, build
+npm run selftest          # desktop end-to-end test against live destiny.gg (guest)
+npm run android:apk       # Android debug APK
+npm run android:selftest  # Android end-to-end test in an emulator (guest)
 ```
+
+Tests never log in and never send messages to destiny.gg chat. See [AGENTS.md](AGENTS.md), rule 11.
 
 | Doc                                          |                                                   |
 | -------------------------------------------- | ------------------------------------------------- |
 | [CONTRIBUTING.md](CONTRIBUTING.md)           | setup, workflow, layout                           |
 | [AGENTS.md](AGENTS.md)                       | rules for AI agents (and humans)                  |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | how the app is built, extension points            |
+| [docs/ANDROID.md](docs/ANDROID.md)           | the Android app: architecture, building, releases |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md)         | destiny.gg chat protocol, API, emote CSS contract |
-| [docs/TESTING.md](docs/TESTING.md)           | unit tests, self-test, Linux via WSL              |
+| [docs/TESTING.md](docs/TESTING.md)           | unit tests, desktop and Android self-tests, Linux |
 | [docs/RELEASING.md](docs/RELEASING.md)       | versioning, packaging, release checklist          |
 | [docs/ROADMAP.md](docs/ROADMAP.md)           | what's next                                       |
 | [CHANGELOG.md](CHANGELOG.md)                 | history                                           |

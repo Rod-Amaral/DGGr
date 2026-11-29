@@ -160,6 +160,12 @@ export function createAndroidBridge(): DesktopBridge {
     },
     onNotificationClick: (listener: (click: { kind: NotificationKind; nick?: string }) => void) => {
       const handle = DggNative.addListener('notificationClick', (e) => listener(e));
+      // A tap on a notification can also start the app from scratch (Android had closed it).
+      void DggNative.takeLaunchNotification()
+        .then((e) => {
+          if (e.kind) listener({ kind: e.kind, nick: e.nick });
+        })
+        .catch(() => {});
       return () => void handle.then((h) => h.remove());
     },
     prefs: {

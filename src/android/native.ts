@@ -44,6 +44,9 @@ export interface DggNativePlugin {
     listener: (e: { kind: 'mention' | 'whisper'; nick?: string }) => void,
   ): Promise<PluginListenerHandle>;
 
+  /** The notification that started the app from scratch (once), if any. */
+  takeLaunchNotification(): Promise<{ kind?: 'mention' | 'whisper'; nick?: string }>;
+
   /** The user's "Stay connected in the background" choice. */
   setBackgroundMode(options: { stayConnected: boolean }): Promise<void>;
   /** The app went to the background (`active: false`) or came back. */
