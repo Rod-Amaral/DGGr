@@ -44,11 +44,14 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
     - Don't send whispers, chat lines, votes or mod actions to the real chat, not even "just a test".
     - Logged-in behaviour is checked by the user. Give them a short manual checklist (see Definition of done).
     - Don't drive the user's own phone or take screenshots of it while they use it (it can show secrets). Automated Android checks run in an emulator (`npm run android:selftest`), or on a phone the user has set aside for testing (`node scripts/android-selftest.mjs --serial <serial> --test-device`). Never on their personal phone.
-12. **User settings and preferences persist.** Every setting or preference the user can change must be saved durably and restored on the next start, with no "reset on restart".
+12. **User settings, preferences and skins persist.** Anything the user chooses or changes must still be the same when they close the app and open it again, on desktop and Android. That includes chat settings, app preferences, the skin in use, and the user's own skins and their edits. Saving them durably and restoring them on the next start is required; nothing may "reset on restart".
     - **Chat settings:** `core/settings.ts`, kept in the app's localStorage and synced to the dgg profile.
-    - **App-only preferences:** a field in `WindowSettings`/`AppPrefs` in `src/main/main.ts`, saved to `window-settings.json`.
-    - **Saving:** a change the user makes is written at once (`saveSettingsNow()`), not only on a timer. Validate the value when loading it, and fall back to the default for unknown values.
-    - **Testing:** add the new preference to the restart test in `scripts/selftest.cjs` (`restart-1` changes it, `restart-2` checks it survived).
+    - **App-only preferences:** a field in `WindowSettings`/`AppPrefs` in `src/main/main.ts`, saved to `window-settings.json`. On Android: `src/android/prefs.ts`.
+    - **Skins:** the skin in use is `AppPrefs.skin`. The user's own skins are files: desktop `<userData>/skins/`, Android the app's private `files/skins/` (`docs/SKINS.md`). Every edit is saved to its file.
+    - **Saving:** a change the user makes is written at once (`saveSettingsNow()`, or the skin file), not only on a timer, so closing the app, a crash or Android killing it can't lose it. Validate the value when loading it, and fall back to the default for unknown values, for example the Default skin if the chosen one is gone.
+    - **Testing:**
+      - Desktop: add the new setting or preference to the restart test in `scripts/selftest.cjs` (`restart-1` changes it, `restart-2` checks it survived).
+      - Android: add it to the restart check in `scripts/android-selftest.mjs` (force-stop and relaunch).
 
 ## Definition of done
 
@@ -56,7 +59,7 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
 - New pure logic has unit tests in `test/`.
 - Behaviour changes to protocol, rendering, menus, login or IPC: `npm run selftest` passes, with a check added in `scripts/selftest.cjs` for the new behaviour.
 - Android changes (`src/android/`, `android/`): `npm run android:selftest` passes, with a check added in `scripts/android-selftest.mjs`.
-- New settings or preferences survive a restart (rule 12), checked by the restart self-test.
+- New settings, preferences or skin options survive closing and reopening the app (rule 12), checked by the restart self-tests on desktop and Android.
 - `CHANGELOG.md` has an entry under _Unreleased_.
 - Docs are updated when behaviour, architecture or the protocol understanding changes.
 - Logged-in-only behaviour, which can't be tested without the user's account: say so explicitly, and give the user a short manual check.

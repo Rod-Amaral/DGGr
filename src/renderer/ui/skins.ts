@@ -124,7 +124,12 @@ export class SkinManager {
     const skin = this.get(id) ?? this.get(DEFAULT_SKIN_ID)!;
     // Built-ins are shared objects: use a copy, so nothing can change them.
     this.current = this.isBuiltin(skin.id) ? cloneSkin(skin) : skin;
-    if (save) this.chat.bridge.prefs.setSkin(this.current.id);
+    if (save) {
+      this.chat.bridge.prefs.setSkin(this.current.id);
+      // Picking a skin applies its emotes-as-text default, if it has one; the user can still flip it after.
+      if (this.current.text.emotesAsText !== null)
+        this.chat.bridge.prefs.set('emotesAsText', this.current.text.emotesAsText);
+    }
     this.apply();
   }
 

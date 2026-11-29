@@ -21,6 +21,7 @@ export const DEFAULT_ANDROID_PREFS: AppPrefs = {
   uploadHost: 'femboy',
   litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
   skin: 'default',
+  emotesAsText: false,
 };
 
 interface StorageLike {
@@ -43,6 +44,7 @@ export function loadPrefs(storage: StorageLike): AppPrefs {
       uploadHost: uploadHost(saved.uploadHost).id,
       litterboxExpiry: litterboxExpiry(saved.litterboxExpiry),
       skin: typeof saved.skin === 'string' && SKIN_ID_RE.test(saved.skin) ? saved.skin : DEFAULT_ANDROID_PREFS.skin,
+      emotesAsText: bool(saved.emotesAsText, false),
     };
   } catch {
     return { ...DEFAULT_ANDROID_PREFS };

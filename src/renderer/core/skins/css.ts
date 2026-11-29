@@ -4,7 +4,7 @@
 // strict pattern, or an image data: URL with only base64 characters. The
 // effects and animations are DGGr's own (not destiny.gg's CSS, AGENTS.md rule 6).
 
-import { isEmptyNameStyle, NAME_GROUPS, type NameStyle, type Skin } from './model';
+import { imageSource, isEmptyNameStyle, NAME_GROUPS, type NameStyle, type Skin } from './model';
 
 /** The app's own font (app.css --font), for previews of skins that keep it. */
 export const APP_FONT_STACK =
@@ -17,19 +17,67 @@ export const FONT_STACKS: Record<Exclude<Skin['text']['font'], 'default'>, strin
   rounded: "'Nunito', 'Varela Round', 'Arial Rounded MT Bold', 'Segoe UI', system-ui, sans-serif",
 };
 
-/** Where name styles apply. Later entries win over earlier ones. */
-function nameTargets(skin: Skin): [string, string[], NameStyle][] {
-  const out: [string, string[], NameStyle][] = [];
+/**
+ * Groups whose names have an effect of their own (rainbow, pulse, gradient…),
+ * which "People you tagged" and "Your name" must leave alone: their colour
+ * reset would wipe the effect (a tagged tier 5 sub lost the rainbow). Tier 5
+ * counts even unstyled, because destiny.gg itself draws it as a rainbow,
+ * unless the skin's "everyone" colour already replaced that.
+ */
+function groupsWithEffects(skin: Skin): (typeof NAME_GROUPS)[number][] {
+  return NAME_GROUPS.filter((g) => {
+    const style = skin.names.groups[g.key];
+    if (style && !isEmptyNameStyle(style)) return style.effect !== 'none';
+    return g.key === 'tier5' && !skin.names.everyone?.color;
+  });
+}
+
+/**
+ * `.msg-chat<extra> > .user`, skipping names in `skip` groups. The skips use
+ * :not(:where(…)), which adds no specificity, so the order of the rules (and
+ * a chosen person's own style) still decides as before.
+ */
+function nameSelector(extra: string, skip: (typeof NAME_GROUPS)[number][]): string {
+  const msgSkips: string[] = [];
+  const userSkips: string[] = [];
+  for (const g of skip) {
+    for (const sel of g.selectors) {
+      const [msg, user] = sel.split(' > ');
+      const msgClasses = msg!.replace('.msg-chat', '');
+      const userClasses = user!.replace('.user', '');
+      if (msgClasses) msgSkips.push(msgClasses);
+      if (userClasses) userSkips.push(userClasses);
+    }
+  }
+  const not = (list: string[]) => (list.length ? `:not(:where(${list.join(', ')}))` : '');
+  return `.msg-chat${extra}${not(msgSkips)} > .user${not(userSkips)}`;
+}
+
+export interface NameRule {
+  key: string;
+  selectors: string[];
+  style: NameStyle;
+  decl: string[];
+}
+
+/** The name rules, in cascade order: later entries win over earlier ones. */
+export function nameRules(skin: Skin): NameRule[] {
+  const out: NameRule[] = [];
   const add = (key: string, selectors: string[], style: NameStyle | null) => {
-    if (style && !isEmptyNameStyle(style)) out.push([key, selectors, style]);
+    if (style && !isEmptyNameStyle(style)) out.push({ key, selectors, style, decl: nameRule(style) });
   };
+  const skip = groupsWithEffects(skin);
   add('everyone', ['.msg-chat > .user'], skin.names.everyone);
   for (const group of NAME_GROUPS) add(`group:${group.key}`, group.selectors, skin.names.groups[group.key] ?? null);
-  add('tagged', ['.msg-chat.msg-tagged > .user'], skin.names.tagged);
-  add('self', ['.msg-chat.msg-own > .user'], skin.names.self);
+  add('tagged', [nameSelector('.msg-tagged', skip)], skin.names.tagged);
+  add('self', [nameSelector('.msg-own', skip)], skin.names.self);
   for (const [nick, style] of Object.entries(skin.names.users)) {
     add(`user:${nick}`, [`.msg-chat[data-username="${nick}"] > .user`], style);
   }
+  // The same rules for names in the user list (.user-entry rows carry the same
+  // classes as chat lines). :is() of two classes counts as one class, so the
+  // order of the rules decides there exactly as in chat.
+  for (const r of out) r.selectors = r.selectors.map((s) => s.replace(/^\.msg-chat/, ':is(.msg-chat, .user-entry)'));
   return out;
 }
 
@@ -103,9 +151,10 @@ function block(selector: string, decl: string[]): string {
   return decl.length ? `${selector} {\n  ${decl.join(';\n  ')};\n}\n` : '';
 }
 
-function imageUrl(dataUrl: string): string {
-  // data: URLs from parseSkin only hold [A-Za-z0-9+/=;:,] characters.
-  return `url("${dataUrl}")`;
+function imageUrl(ref: string): string {
+  // data: URLs from parseSkin only hold [A-Za-z0-9+/=;:,] characters; asset
+  // references become one of the app's own fixed URLs (ASSET_IMAGES).
+  return `url("${imageSource(ref)}")`;
 }
 
 function textureImage(skin: Skin): { image: string; size: string } {
@@ -152,8 +201,7 @@ export function skinCss(skin: Skin, opts: SkinCssOptions = {}): string {
   if (skin.text.size !== null) css += block('html body', [`font-size: ${skin.text.size}px !important`]);
 
   // Names, in chat and in the editor's previews.
-  for (const [key, selectors, style] of nameTargets(skin)) {
-    const decl = nameRule(style);
+  for (const { key, selectors, style, decl } of nameRules(skin)) {
     if (style.effect === 'rainbow' || style.effect === 'shimmer') usedKeyframes.add('slide');
     if (style.effect === 'pulse') usedKeyframes.add('pulse');
     if (style.effect === 'breathe') usedKeyframes.add('breathe');

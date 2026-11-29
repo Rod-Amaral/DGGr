@@ -452,7 +452,9 @@ async function main() {
   check('skins: editing Matrix makes a copy, stored on the phone', /^skin-/.test(mySkin) && stored, mySkin);
 
   // Settings survive a restart (AGENTS.md rule 12).
-  await R("b.prefs.setUploadHost('litterbox'); b.prefs.setLitterboxExpiry('24h'); return true");
+  await R(
+    "b.prefs.setUploadHost('litterbox'); b.prefs.setLitterboxExpiry('24h'); b.prefs.set('emotesAsText', true); return true",
+  );
   shell(`am force-stop ${APP}`);
   pid = await launch();
   const prefs = await R('return await b.prefs.get()');
@@ -461,9 +463,16 @@ async function main() {
     prefs.uploadHost === 'litterbox' &&
       prefs.litterboxExpiry === '24h' &&
       prefs.closeToTray === true &&
-      prefs.notifyMentionsTaggedOnly === true,
+      prefs.notifyMentionsTaggedOnly === true &&
+      prefs.emotesAsText === true,
     prefs,
   );
+  check(
+    'emotes as text applies after a restart',
+    await waitFor(() => R("return document.getElementById('app').classList.contains('emotes-as-text')"), 10000),
+  );
+  // Leave the test device showing emotes as images again.
+  await R("b.prefs.set('emotesAsText', false); return true");
   await waitFor(() => R('return c.skins.isLoaded'), 10000);
   const skinAfter = await R(
     "return { id: c.skins.active.id, accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() }",

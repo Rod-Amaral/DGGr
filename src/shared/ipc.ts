@@ -128,6 +128,8 @@ export interface AppPrefs {
   litterboxExpiry: LitterboxExpiry;
   /** Id of the skin in use (built-in or the user's own). */
   skin: string;
+  /** Show emotes in chat as their name (text) instead of the image. */
+  emotesAsText: boolean;
 }
 
 export type AppPrefKey =
@@ -136,7 +138,8 @@ export type AppPrefKey =
   | 'notifyMentions'
   | 'notifyWhispers'
   | 'notifyMentionsTaggedOnly'
-  | 'notifyWhispersTaggedOnly';
+  | 'notifyWhispersTaggedOnly'
+  | 'emotesAsText';
 
 /** Commands the app menu sends to the renderer. */
 export type MenuCommand =

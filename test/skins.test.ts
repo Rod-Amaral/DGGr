@@ -14,6 +14,7 @@ import {
   parseSkin,
   parseSkinText,
   serializeSkin,
+  type Skin,
   toRgbHex,
   uniqueName,
 } from '../src/renderer/core/skins/model';
@@ -123,7 +124,7 @@ describe('parseSkin', () => {
     expect(Object.keys(s.names.users)).toEqual(['good_nick']);
     expect(s.names.groups).toEqual({ tier5: { color: null, color2: null, effect: 'rainbow', halo: '#ffffffb3' } });
     expect(s.icons).toEqual({ smile: { image: pngUrl(), tint: false } });
-    expect(s.text).toEqual({ font: 'mono', size: 11, radius: 6 });
+    expect(s.text).toEqual({ font: 'mono', size: 11, radius: 6, emotesAsText: null });
     expect(s.motion).toEqual({ message: 'none', menu: 'scale', respectReducedMotion: true });
     expect(s.emotes).toEqual([{ prefix: 'Good', image: pngUrl(), width: 112, height: 8 }]);
     expect(r.dropped.length).toBeGreaterThanOrEqual(7);
@@ -154,16 +155,17 @@ describe('skinCss', () => {
       const i = css.indexOf(sel);
       return i < 0 ? '' : css.slice(i, css.indexOf('}', i));
     };
-    expect(rule('.user.flair13')).toContain('color: #1fae4b');
+    expect(rule('[data-name-key="everyone"]')).toContain('color: #1fae4b');
+    expect(rule('.user.flair13')).toContain('color: #5dff8f');
     expect(rule('.user.flair1,')).toContain('color: #ff9a1f');
     expect(rule('.user.flair3,')).toContain('dggr-name-breathe');
     expect(rule('.user.flair42')).toMatch(/dggr-name-slide[\s\S]*drop-shadow\(0 0 1.5px #ffffff73\)/);
-    expect(rule('.msg-chat.moderator')).toContain('--dggr-c2: #ffffff');
+    expect(rule('.moderator > .user')).toContain('--dggr-c2: #ffffff');
     expect(rule('[data-username="destiny"]')).toContain('--dggr-c2: #e0141e');
     expect(rule('[data-username="mrmouton"]')).toMatch(/color: #ffc531[\s\S]*drop-shadow\(0 0 1.5px #ffd97099\)/);
     // Later rules win: tiers < moderators < chosen people.
-    expect(css.indexOf('.msg-chat.moderator')).toBeGreaterThan(css.indexOf('.user.flair42'));
-    expect(css.indexOf('[data-username="destiny"]')).toBeGreaterThan(css.indexOf('.msg-chat.moderator'));
+    expect(css.indexOf('.moderator > .user')).toBeGreaterThan(css.indexOf('.user.flair42'));
+    expect(css.indexOf('[data-username="destiny"]')).toBeGreaterThan(css.indexOf('.moderator > .user'));
     expect(css).toContain('@keyframes dggr-name-breathe');
   });
 
@@ -173,13 +175,62 @@ describe('skinCss', () => {
     skin.icons.smile = { image: pngUrl(), tint: true };
     skin.background = { ...skin.background, kind: 'image', image: pngUrl(), blur: 4 };
     const css = skinCss(skin);
-    expect(css).toContain('.msg-chat[data-username="good_nick"] > .user');
+    expect(css).toContain(':is(.msg-chat, .user-entry)[data-username="good_nick"] > .user');
     expect(css).toContain('mask: url("data:image/png;base64,');
     expect(css).not.toContain('Evil');
     // Without images (the start-up cache).
     expect(skinCss(skin, { images: false })).not.toContain('data:image');
     // Balanced braces: nothing can close a rule early.
     expect(css.split('{').length).toBe(css.split('}').length);
+  });
+});
+
+describe('built-in skins', () => {
+  const ids = BUILTIN_SKINS.map((s) => s.id);
+
+  it('has Default, Matrix and its colour variants, and Kasane Teto', () => {
+    expect(ids).toEqual(['default', 'matrix', 'matrix-orange', 'matrix-blue', 'matrix-red', 'matrix-pink', 'teto']);
+  });
+
+  it('gives each Matrix variant its own hue, with name colours that stand out from it', () => {
+    const accent = (id: string) => builtinSkin(id)!.colors.accent;
+    expect(new Set(ids.filter((i) => i.startsWith('matrix')).map(accent)).size).toBe(5);
+    // Orange tier 2 would vanish on the orange and red variants.
+    expect(builtinSkin('matrix-orange')!.names.groups.tier2!.color).not.toBe('#ff9a1f');
+    expect(builtinSkin('matrix-red')!.names.groups.tier2!.color).not.toBe('#ff9a1f');
+    // Orange Matrix: cyan tier 2, green tier 3, purple slow-pulse tier 4.
+    const orange = builtinSkin('matrix-orange')!.names.groups;
+    expect([orange.tier2!.color, orange.tier3!.color, orange.tier4!.effect]).toEqual(['#1ff2ea', '#43e06b', 'breathe']);
+    // Destiny gets a glow on red, where deep red would blend in.
+    expect(builtinSkin('matrix-red')!.names.users.destiny!.halo).not.toBeNull();
+    for (const id of ids.filter((i) => i.startsWith('matrix'))) {
+      const s = builtinSkin(id)!;
+      expect(s.background.kind, id).toBe('rain');
+      expect(s.background.rainColor, id).toBe(s.colors.accent);
+      expect(s.names.groups.tier5!.effect, id).toBe('rainbow');
+      expect(s.names.groups.mods!.effect, id).toBe('breathe');
+    }
+  });
+
+  it('shows the official Teto illustration from kasaneteto.jp, by name only', () => {
+    const teto = builtinSkin('teto')!;
+    expect(teto.background).toMatchObject({ kind: 'image', image: 'asset:teto-sv2' });
+    expect(teto.icons.smile?.image).toMatch(/^data:image\/png;base64,/);
+    expect(teto.icons.users?.image).toMatch(/^data:image\/png;base64,/);
+    expect(skinCss(teto)).toContain(
+      'url("https://kasaneteto.jp/assets/download/illust-logo/official_illust_teto_sv2.png")',
+    );
+    // Skin files can name the asset, but never bring their own URL or an unknown asset.
+    const bg = (image: string) =>
+      (
+        parseSkin({ format: 'dggr-skin', background: { kind: 'image', image } }) as {
+          skin: { background: { image: unknown } };
+        }
+      ).skin.background.image;
+    expect(bg('asset:teto-sv2')).toBe('asset:teto-sv2');
+    expect(bg('asset:toString')).toBeNull();
+    expect(bg('asset:../x')).toBeNull();
+    expect(bg('https://kasaneteto.jp/assets/download/illust-logo/official_illust_teto_sv2.png')).toBeNull();
   });
 });
 
@@ -201,6 +252,23 @@ describe('skin helpers', () => {
   it('cleans names', () => {
     expect(cleanText('a\nb\u202ec', 10)).toBe('abc');
     expect(cleanText('x'.repeat(50), 40)).toHaveLength(40);
+  });
+
+  it('reads a skin’s emotes-as-text default: true, false, or no opinion', () => {
+    const t = (v: unknown) =>
+      (parseSkin({ format: 'dggr-skin', text: { emotesAsText: v } }) as { skin: Skin }).skin.text.emotesAsText;
+    expect(t(true)).toBe(true);
+    expect(t(false)).toBe(false);
+    expect(t('yes')).toBeNull();
+    expect(t(undefined)).toBeNull();
+    for (const s of BUILTIN_SKINS) expect(s.text.emotesAsText, s.id).toBeNull();
+  });
+
+  it('Android remembers "Show emotes as text"', () => {
+    const store = (v: unknown) => ({ getItem: () => JSON.stringify(v), setItem: () => {} });
+    expect(loadPrefs(store({})).emotesAsText).toBe(false);
+    expect(loadPrefs(store({ emotesAsText: true })).emotesAsText).toBe(true);
+    expect(loadPrefs(store({ emotesAsText: 'yes' })).emotesAsText).toBe(false);
   });
 
   it('Android remembers a valid skin choice only', () => {

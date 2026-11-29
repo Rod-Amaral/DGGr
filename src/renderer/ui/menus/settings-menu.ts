@@ -97,7 +97,10 @@ export class SettingsMenu extends Menu {
     super(chat, 'settings', 'Settings', { button, className: 'settings-menu' });
     for (const section of SECTIONS) {
       const box = h('section', { class: 'settings-section' }, h('h4', null, section.title));
-      for (const field of section.fields) box.append(this.field(field));
+      for (const field of section.fields) {
+        box.append(this.field(field));
+        if (field.key === 'disableanimations') box.append(this.emotesAsTextField());
+      }
       this.body.append(box);
     }
     this.body.append(this.buildSkinSection());
@@ -105,6 +108,22 @@ export class SettingsMenu extends Menu {
     this.account = h('div', { class: 'settings-account' });
     this.body.append(h('section', { class: 'settings-section' }, h('h4', null, 'Account & app'), this.account));
     chat.bridge.prefs.onChanged((prefs) => this.applyPrefs(prefs));
+  }
+
+  /** An app preference (not synced to destiny.gg), shown with the chat settings it belongs to. */
+  private emotesAsTextField(): HTMLElement {
+    const input = h('input', { type: 'checkbox', name: 'app-emotesAsText' });
+    input.addEventListener('change', () => this.chat.bridge.prefs.set('emotesAsText', input.checked));
+    this.prefInputs.set('emotesAsText', input);
+    return h(
+      'label',
+      {
+        class: 'setting check',
+        title: 'Show each emote as its name instead of the picture. A skin can turn this on or off when you pick it.',
+      },
+      input,
+      h('span', null, 'Show emotes as text'),
+    );
   }
 
   /** Which skin the app uses, and the way into the skin editor. */

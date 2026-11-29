@@ -3,7 +3,7 @@
 
 import * as linkify from 'linkifyjs';
 import { FEEDBACK_NICK, FEEDBACK_NOTE } from '../shared/feedback';
-import type { ClientConfig, DesktopBridge } from '../shared/ipc';
+import type { AppPrefs, ClientConfig, DesktopBridge } from '../shared/ipc';
 import { Api } from './core/api';
 import {
   adminHelp,
@@ -228,6 +228,12 @@ export class Chat implements RenderContext {
       }
       return this.config.wsUrl;
     };
+    // App preferences the chat itself shows (emotes as text).
+    void this.bridge.prefs
+      .get()
+      .then((p) => this.applyAppPrefs(p))
+      .catch(() => {});
+    this.bridge.prefs.onChanged((p) => this.applyAppPrefs(p));
     this.bridge.auth.onChanged(() => this.reconnect());
     this.bridge.onNotificationClick(({ kind, nick }) => this.onNotificationClick(kind, nick));
     this.bridge.upload.onLinks((urls) => this.insertUploadLinks(urls));
@@ -290,6 +296,11 @@ export class Chat implements RenderContext {
     // website, so their rules (name colours, emote sizes, animations) win
     // over the app's defaults at equal specificity.
     document.head.appendChild(link);
+  }
+
+  applyAppPrefs(prefs: AppPrefs | null): void {
+    if (!prefs) return;
+    this.layout.root.classList.toggle('emotes-as-text', prefs.emotesAsText === true);
   }
 
   /** The skin in use changed its emotes. */

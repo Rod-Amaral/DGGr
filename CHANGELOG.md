@@ -4,6 +4,27 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- **More built-in skins:**
+  - **Orange, Blue, Red and Pink Matrix.** Name colours that would blend into a skin's hue are swapped for ones that stand out.
+  - **Kasane Teto:** her colours, with her official Synthesizer V2 illustration behind the chat. The illustration is loaded from kasaneteto.jp while the skin is in use, never copied into the app.
+- **Show emotes as text:** a new option in Settings, next to Disable animations. It shows each emote as its name instead of the picture, and is DGGr-only (not synced to destiny.gg). A skin can turn it on or off when you pick it; you can still flip it afterwards.
+- **Skins in the user list:** names there now get the skin's colours and effects too.
+- **Kasane Teto:** the emote button shows a smiley with her drills, and the users button shows Teto in front of Miku.
+- **Names:**
+  - one style per subscriber tier and for moderators;
+  - a slow colour pulse;
+  - a glow around the letters.
+
+### Changed
+
+- **Matrix:** names without a subscription are now the darker green, and tier 1 the bright green.
+
+### Fixed
+
+- **Skins:** a tagged tier 5 sub lost the rainbow (and a tagged moderator their pulse). Tagged and own-name colours now leave tier and moderator effects alone.
+
 ## [3.1.1] - 2026-11-29
 
 ### Fixed

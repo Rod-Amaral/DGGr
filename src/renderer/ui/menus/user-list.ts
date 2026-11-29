@@ -160,9 +160,15 @@ export class UserListMenu extends Menu {
   private entry(user: ChatUser): HTMLElement {
     const color = this.chat.flairs.colorFlair(user);
     const canWhisper = this.chat.authenticated && user.username !== this.chat.user.username;
+    // The same classes a chat line has (flairs, tagged, own), so skin name styles apply here too.
+    const tagged = this.chat.taggedNicks.has(user.username);
+    const own = !!this.chat.user.username && user.username === this.chat.user.username;
     return h(
       'div',
-      { class: 'user-entry', dataset: { username: user.username, nick: user.displayName } },
+      {
+        class: ['user-entry', ...user.features, tagged && 'msg-tagged', own && 'msg-own'],
+        dataset: { username: user.username, nick: user.displayName },
+      },
       flairIcons(user, this.chat),
       h('span', { class: ['user', color?.name] }, user.displayName),
       canWhisper

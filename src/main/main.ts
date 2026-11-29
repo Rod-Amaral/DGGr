@@ -117,6 +117,8 @@ interface WindowSettings {
   litterboxExpiry: LitterboxExpiry;
   /** Skin in use (its id; the renderer falls back to Default if it's gone). */
   skin: string;
+  /** Emotes in chat as text (AppPrefs.emotesAsText). */
+  emotesAsText: boolean;
 }
 
 const DEFAULT_SETTINGS: WindowSettings = {
@@ -135,6 +137,7 @@ const DEFAULT_SETTINGS: WindowSettings = {
   uploadHost: DEFAULT_UPLOAD_HOST,
   litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
   skin: 'default',
+  emotesAsText: false,
 };
 
 let settings: WindowSettings = { ...DEFAULT_SETTINGS };
@@ -149,6 +152,7 @@ function loadSettings(): void {
     settings.uploadHost = uploadHost(settings.uploadHost).id;
     settings.litterboxExpiry = litterboxExpiry(settings.litterboxExpiry);
     if (typeof settings.skin !== 'string' || !SKIN_ID_RE.test(settings.skin)) settings.skin = DEFAULT_SETTINGS.skin;
+    if (typeof settings.emotesAsText !== 'boolean') settings.emotesAsText = DEFAULT_SETTINGS.emotesAsText;
   } catch {
     settings = { ...DEFAULT_SETTINGS };
   }
@@ -652,6 +656,7 @@ function appPrefs(): AppPrefs {
     uploadHost: settings.uploadHost,
     litterboxExpiry: settings.litterboxExpiry,
     skin: settings.skin,
+    emotesAsText: settings.emotesAsText,
   };
 }
 
@@ -662,6 +667,7 @@ const PREF_KEYS: readonly AppPrefKey[] = [
   'notifyWhispers',
   'notifyMentionsTaggedOnly',
   'notifyWhispersTaggedOnly',
+  'emotesAsText',
 ];
 
 function setPref(key: AppPrefKey, value: boolean): void {

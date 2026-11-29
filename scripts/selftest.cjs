@@ -1084,10 +1084,47 @@ module.exports = function selftest(ctx) {
           matrix.bg === '#000000' &&
           /monospace/.test(matrix.font) &&
           matrix.rain &&
-          matrix.name === 'rgb(93, 255, 143)',
+          matrix.name === 'rgb(31, 174, 75)',
         matrix,
       );
       check('skins: Matrix has no DGGr emote (only Default does)', matrix.dggr === false);
+      // The other built-ins apply, and Kasane Teto shows her official art behind the chat.
+      const others = [];
+      for (const id of ['matrix-orange', 'matrix-blue', 'matrix-red', 'matrix-pink', 'teto']) {
+        await R(`c.skins.activate(${JSON.stringify(id)}); return true`);
+        await wait(300);
+        others.push({
+          id,
+          accent: await rootVar('accent'),
+          bg: await css('#skin-bg .skin-bg-art', 'background-image'),
+          emotesIcon: await css('#chat-tools-wrap svg.icon[data-icon=smile]', 'background-image'),
+          usersIcon: await css('#chat-tools-wrap svg.icon[data-icon=users]', 'background-image'),
+        });
+        if (id === 'teto' || id === 'matrix-blue') {
+          await R("document.querySelector('[data-menu=skins] .menu-close')?.click(); return true");
+          if (id === 'teto') {
+            // The official art is a 4 MB PNG from kasaneteto.jp: wait until it has loaded.
+            await R(
+              "await new Promise((res) => { const i = new Image(); i.onload = i.onerror = res; i.src = 'https://kasaneteto.jp/assets/download/illust-logo/official_illust_teto_sv2.png'; setTimeout(res, 20000); }); return true",
+            );
+          }
+          await wait(1200);
+          await shot(wc, `9c-skins-${id}`);
+          await R("c.menus.get('skins').show(); return true");
+        }
+      }
+      check(
+        'skins: the colour Matrix variants and Kasane Teto (art, emote and users icons) apply',
+        new Set(others.map((o) => o.accent)).size === 5 &&
+          /kasaneteto\.jp\/assets\/download\/illust-logo\/official_illust_teto_sv2\.png/.test(others[4].bg) &&
+          others[4].emotesIcon.startsWith('url("data:image/png') &&
+          others[4].usersIcon.startsWith('url("data:image/png') &&
+          others[4].usersIcon !== others[4].emotesIcon &&
+          others[0].emotesIcon === 'none',
+        others,
+      );
+      await R("c.skins.activate('matrix'); return true");
+      await wait(300);
       // Matrix name styles by tier/role/person, and their animations really run.
       const flairMsg = (nick, features, ts) =>
         sim(
@@ -1099,6 +1136,10 @@ module.exports = function selftest(ctx) {
       await flairMsg('SomeMod', ['moderator', 'flair3'], skinNow + 5);
       await flairMsg('Destiny', ['admin', 'flair12'], skinNow + 6);
       await flairMsg('MrMouton', ['moderator', 'flair42'], skinNow + 7);
+      // Tagged people keep their tier's effect (a tagged tier 5 sub stays rainbow).
+      await R("c.taggedNicks.set('taggedfive', 'green'); c.taggedNicks.set('taggedone', 'green'); return true");
+      await flairMsg('TaggedFive', ['subscriber', 'flair42'], skinNow + 8);
+      await flairMsg('TaggedOne', ['subscriber', 'flair13'], skinNow + 9);
       await wait(300);
       const nameStyle = (nick) =>
         R(`const e = [...document.querySelectorAll('.chat-lines .msg-chat[data-username="${nick}"] > .user')].pop(); if (!e) return null;
@@ -1115,8 +1156,8 @@ module.exports = function selftest(ctx) {
       await wait(1100);
       const b = await sample();
       check(
-        'skins: Matrix colours tier 1 darker green and tier 2 orange',
-        a.t1?.color === 'rgb(31, 174, 75)' && a.t2?.color === 'rgb(255, 154, 31)',
+        'skins: Matrix colours unsubbed darker green, tier 1 bright green, tier 2 orange',
+        a.t1?.color === 'rgb(93, 255, 143)' && a.t2?.color === 'rgb(255, 154, 31)',
         { t1: a.t1?.color, t2: a.t2?.color },
       );
       check(
@@ -1128,6 +1169,35 @@ module.exports = function selftest(ctx) {
         'skins: Matrix moderators and Destiny pulse slowly between colours',
         a.mod?.color !== b.mod?.color && a.destiny?.color !== b.destiny?.color,
         { mod: [a.mod?.color, b.mod?.color], destiny: [a.destiny?.color, b.destiny?.color] },
+      );
+      // The user list shows the same name styles.
+      await sim(
+        `JOIN ${JSON.stringify({ nick: 'ListFiver', roles: [], features: ['subscriber', 'flair42'], createdDate: '2020-01-01T00:00:00Z', timestamp: skinNow + 10 })}`,
+      );
+      await R("c.menus.get('users').show(); return true");
+      await wait(400);
+      const listFive = await R(
+        `const e = document.querySelector('[data-menu=users] .user-entry[data-username="listfiver"] > .user'); if (!e) return null;
+         const s = getComputedStyle(e); return { fill: s.webkitTextFillColor, anim: s.animationName }`,
+      );
+      const listDestiny = await R(
+        `const e = document.querySelector('[data-menu=users] .user-entry[data-username="destiny"] > .user'); return e ? getComputedStyle(e).animationName : 'not in list'`,
+      );
+      check(
+        'skins: the user list shows skin name styles (tier 5 rainbow)',
+        listFive?.fill === 'rgba(0, 0, 0, 0)' && listFive.anim === 'dggr-name-slide',
+        { listFive, listDestiny },
+      );
+      await R("c.menus.get('users').hide(); c.menus.get('skins').show(); return true");
+      const taggedFive = await nameStyle('taggedfive');
+      const taggedOne = await nameStyle('taggedone');
+      check(
+        'skins: a tagged tier 5 sub keeps the rainbow; a tagged tier 1 sub gets the tagged colour',
+        taggedFive?.fill === 'rgba(0, 0, 0, 0)' &&
+          a.t5 &&
+          taggedFive.bgPos !== undefined &&
+          taggedOne?.color === 'rgb(198, 255, 158)',
+        { taggedFive, taggedOne },
       );
       check(
         'skins: Matrix MrMouton is gold with a glow (his own style wins over moderator)',
@@ -1271,9 +1341,7 @@ module.exports = function selftest(ctx) {
 
       // Delete the imported skins again; their files go too.
       const imported = await R(
-        "return c.skins.all.filter((s) => !['default', 'matrix', " +
-          JSON.stringify(copy.id) +
-          '].includes(s.id)).map((s) => s.id)',
+        `return c.skins.all.filter((s) => !c.skins.isBuiltin(s.id) && s.id !== ${JSON.stringify(copy.id)}).map((s) => s.id)`,
       );
       for (const id of imported) await R(`await c.skins.remove(${JSON.stringify(id)}); return true`);
       check(
@@ -1281,6 +1349,51 @@ module.exports = function selftest(ctx) {
         imported.length === 2 && imported.every((id) => !fs.existsSync(path.join(skinsDir, `${id}.json`))),
         imported,
       );
+
+      // "Show emotes as text": the toggle next to "Disable animations", and a skin's default.
+      await R("c.skins.activate('default'); return true");
+      await skinMsg('SkinTester', 'text DGGr here', skinNow + 20);
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+      await wait(300);
+      const toggle = await R(
+        "const i = document.querySelector('[data-menu=settings] input[name=app-emotesAsText]'); const prev = i?.closest('label')?.previousElementSibling?.querySelector('input'); return { found: !!i, after: prev?.name }",
+      );
+      await R(
+        "const i = document.querySelector('[data-menu=settings] input[name=app-emotesAsText]'); i.click(); return true",
+      );
+      await waitFor(() => settings().emotesAsText === true, 3000);
+      await wait(200);
+      const asText =
+        await R(`const e = [...document.querySelectorAll('.chat-lines .emote[data-emote="DGGr"]')].pop(); const s = getComputedStyle(e);
+        return { bg: s.backgroundImage, indent: s.textIndent, width: Math.round(e.getBoundingClientRect().width), text: e.textContent, cls: document.getElementById('app').classList.contains('emotes-as-text') }`);
+      check(
+        'emotes as text: the toggle sits after “Disable animations” and shows emotes as their name',
+        toggle.found &&
+          toggle.after === 'disableanimations' &&
+          asText.cls &&
+          asText.bg === 'none' &&
+          asText.indent === '0px' &&
+          asText.text === 'DGGr' &&
+          asText.width > 20,
+        { toggle, asText },
+      );
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+      // A skin that says "images" turns it off when picked; one with no opinion leaves it.
+      await R(`c.skins.activate('matrix'); return true`);
+      await wait(300);
+      const keptOnMatrix = settings().emotesAsText;
+      const imagesSkin = await R(
+        `const s = await c.skins.create(); c.skins.update((x) => { x.text.emotesAsText = false; }); return s.id`,
+      );
+      await R("c.skins.activate('default'); return true");
+      await R(`c.skins.activate(${JSON.stringify(imagesSkin)}); return true`);
+      await waitFor(() => settings().emotesAsText === false, 3000);
+      check(
+        'emotes as text: a skin with no opinion keeps the setting; a skin that says images turns it off',
+        keptOnMatrix === true && settings().emotesAsText === false,
+        { keptOnMatrix, after: settings().emotesAsText },
+      );
+      await R(`await c.skins.remove(${JSON.stringify(imagesSkin)}); return true`);
 
       // Back to Default from Settings.
       await R("document.querySelector('[data-tool=settings]').click(); return true");
@@ -1385,6 +1498,8 @@ function restartPhase(ctx, phase) {
         "const s = await c.skins.create(); c.skins.update((x) => { x.colors.accent = '#123456'; x.names.self = { color: '#abcdef', color2: null, effect: 'glow' }; }); return s.id",
       );
       await waitFor(() => settings().skin === mySkin, 5000);
+      await R("window.dggDesktop.prefs.set('emotesAsText', true); return true");
+      await waitFor(() => settings().emotesAsText === true, 3000);
       const skinOnDisk = JSON.parse(
         fs.readFileSync(path.join(app.getPath('userData'), 'window-settings.json'), 'utf8'),
       ).skin;
@@ -1436,6 +1551,11 @@ function restartPhase(ctx, phase) {
     await waitFor(() => R('return c.skins.isLoaded'), 5000);
     const skinAfter = await R(
       "const s = c.skins.active; return { id: s.id, accent: s.colors.accent, self: s.names.self && s.names.self.effect, css: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() }",
+    );
+    check(
+      '"Show emotes as text" survived the restart',
+      prefs.emotesAsText === true &&
+        (await waitFor(() => R("return document.getElementById('app').classList.contains('emotes-as-text')"), 5000)),
     );
     check(
       'the skin in use and its changes survived the restart',

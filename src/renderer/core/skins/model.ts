@@ -150,9 +150,34 @@ export type Texture = (typeof TEXTURES)[number];
 export const RAIN_SPEEDS = ['slow', 'normal', 'fast'] as const;
 export type RainSpeed = (typeof RAIN_SPEEDS)[number];
 
+/**
+ * Images a skin may name instead of embedding (`asset:<key>`): official
+ * artwork the app loads from its publisher's site when the skin is used, so
+ * it's never copied into DGGr or into skin files. A skin can only name one of
+ * these keys, never a URL of its own.
+ */
+export const ASSET_IMAGES: Record<string, { url: string; label: string; credit: string }> = {
+  'teto-sv2': {
+    url: 'https://kasaneteto.jp/assets/download/illust-logo/official_illust_teto_sv2.png',
+    label: 'Kasane Teto (Synthesizer V2), official illustration',
+    credit: 'Illustration: 坂内若. Official art from kasaneteto.jp, used under the Kasane Teto guidelines.',
+  },
+};
+
+export function assetImage(ref: string | null | undefined): (typeof ASSET_IMAGES)[string] | undefined {
+  if (typeof ref !== 'string' || !ref.startsWith('asset:')) return undefined;
+  const key = ref.slice(6);
+  return Object.hasOwn(ASSET_IMAGES, key) ? ASSET_IMAGES[key] : undefined;
+}
+
+/** What a skin image reference loads: the official URL for an asset, else the data: URL itself. */
+export function imageSource(ref: string): string {
+  return assetImage(ref)?.url ?? ref;
+}
+
 export interface SkinBackground {
   kind: BackgroundKind;
-  /** data: URL (kind 'image'). */
+  /** data: URL, or `asset:<key>` (ASSET_IMAGES) (kind 'image'). */
   image: string | null;
   fit: ImageFit;
   /** Of the image, texture or rain layer, 0–100. */
@@ -244,6 +269,11 @@ export interface Skin {
     size: number | null;
     /** Corner roundness in px, or null for the app's. */
     radius: number | null;
+    /**
+     * Emotes as text (true) or images (false) when this skin is picked; null
+     * leaves the user's own "Show emotes as text" setting alone.
+     */
+    emotesAsText: boolean | null;
   };
   motion: {
     message: MessageAnim;
@@ -301,7 +331,7 @@ export function emptySkin(id: string, name: string): Skin {
     background: defaultBackground(),
     names: { everyone: null, groups: {}, tagged: null, self: null, users: {} },
     icons: {},
-    text: { font: 'default', size: null, radius: null },
+    text: { font: 'default', size: null, radius: null, emotesAsText: null },
     motion: { message: 'none', menu: 'none', respectReducedMotion: true },
     emotes: [],
   };
@@ -424,7 +454,12 @@ export function parseSkin(raw: unknown): ParseResult {
   const bg = obj(o.background);
   const b = skin.background;
   b.kind = oneOf(BACKGROUND_KINDS, bg.kind, 'none');
-  b.image = bg.image == null ? null : imageDataUrl(bg.image, 'background');
+  b.image =
+    bg.image == null
+      ? null
+      : assetImage(bg.image as string)
+        ? (bg.image as string)
+        : imageDataUrl(bg.image, 'background');
   if (bg.image != null && !b.image) dropped.push('background image');
   if (b.kind === 'image' && !b.image) b.kind = 'none';
   b.fit = oneOf(IMAGE_FITS, bg.fit, b.fit);
@@ -470,6 +505,7 @@ export function parseSkin(raw: unknown): ParseResult {
   skin.text.font = oneOf(FONTS, text.font, 'default');
   skin.text.size = text.size == null ? null : clampInt(text.size, LIMITS.textSize, 14);
   skin.text.radius = text.radius == null ? null : clampInt(text.radius, LIMITS.radius, 6);
+  skin.text.emotesAsText = typeof text.emotesAsText === 'boolean' ? text.emotesAsText : null;
 
   const motion = obj(o.motion);
   skin.motion.message = oneOf(MESSAGE_ANIMS, motion.message, 'none');

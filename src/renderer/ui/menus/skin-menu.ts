@@ -5,6 +5,7 @@
 import type { Chat } from '../../chat';
 import { isBuiltinSkin } from '../../core/skins/builtins';
 import {
+  assetImage,
   color,
   COLOR_GROUPS,
   COLORS,
@@ -499,8 +500,18 @@ export class SkinMenu extends Menu {
             ),
           ),
       );
+      const asset = assetImage(bg.image);
       out.push(
-        this.row('Image', choose),
+        this.row(asset ? asset.label : 'Image', choose),
+        ...(asset
+          ? [
+              h(
+                'p',
+                { class: 'muted small skin-credit' },
+                `${asset.credit} Loaded from kasaneteto.jp while this skin is in use.`,
+              ),
+            ]
+          : []),
         this.row(
           'Fit',
           this.choices('bg-fit', IMAGE_FITS, bg.fit, (v) =>
@@ -826,6 +837,20 @@ export class SkinMenu extends Menu {
     radius.addEventListener('change', () =>
       this.change((s) => void (s.text.radius = radius.value ? Number(radius.value) : null)),
     );
+    const emotes = h(
+      'select',
+      { class: 'form-control skin-select', name: 'skin-emotes-as-text', 'aria-label': 'Emotes' },
+      h('option', { value: '', selected: t.emotesAsText === null }, 'Your setting'),
+      h('option', { value: 'images', selected: t.emotesAsText === false }, 'As images'),
+      h('option', { value: 'text', selected: t.emotesAsText === true }, 'As text'),
+    );
+    emotes.title =
+      'When this skin is picked: show emotes as pictures or as their name. “Your setting” keeps Settings › Show emotes as text.';
+    emotes.addEventListener('change', () => {
+      const value = emotes.value === '' ? null : emotes.value === 'text';
+      this.change((s) => void (s.text.emotesAsText = value));
+      if (value !== null) this.chat.bridge.prefs.set('emotesAsText', value);
+    });
     const reduced = h('input', { type: 'checkbox', name: 'skin-reduced-motion', checked: m.respectReducedMotion });
     reduced.addEventListener('change', () =>
       this.change((s) => void (s.motion.respectReducedMotion = reduced.checked)),
@@ -844,6 +869,7 @@ export class SkinMenu extends Menu {
       ),
       this.row('Text size', size),
       this.row('Corners', radius),
+      this.row('Emotes', emotes),
       this.heading('Motion'),
       this.row(
         'New messages',
