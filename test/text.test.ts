@@ -127,4 +127,15 @@ describe('autocomplete criteria', () => {
   it('treats @ and > as user-only', () => {
     expect(buildSearchCriteria('hi @des', 7)).toMatchObject({ word: 'des', startCaret: 4, useronly: true });
   });
+
+  it('completes a mention on a new line without taking text after a tab', () => {
+    const draft = 'first line\n@dest\tmore text';
+    expect(buildSearchCriteria(draft, draft.indexOf('st\t'))).toMatchObject({
+      word: 'dest',
+      pre: 'de',
+      post: 'st',
+      startCaret: 'first line\n@'.length,
+      useronly: true,
+    });
+  });
 });

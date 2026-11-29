@@ -502,6 +502,24 @@ module.exports = function selftest(ctx) {
     await R("c.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })); return true");
     const completed = await R('return c.input.el.value');
     check('Tab completes the word', completed === `${ac.first} `, completed);
+    const draft = `first line\n${stem}\nlast line`;
+    const multiline = await R(`
+      const input = c.input.el;
+      input.value = ${JSON.stringify(draft)};
+      const caret = ${'first line\n'.length + stem.length};
+      input.setSelectionRange(caret, caret);
+      input.dispatchEvent(new Event('input'));
+      const match = c.autocomplete.results[0]?.data;
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      return { match, value: input.value, caret: input.selectionStart };
+    `);
+    check(
+      'Tab completes an emote inside a multiline draft without changing the other lines',
+      !!multiline.match &&
+        multiline.value === `first line\n${multiline.match}\nlast line` &&
+        multiline.caret === `first line\n${multiline.match}`.length,
+      multiline,
+    );
     await R("c.input.setValue(''); c.autocomplete.reset(); return true");
     await R(
       `c.input.history.add('history one'); c.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); return true`,
@@ -574,6 +592,42 @@ module.exports = function selftest(ctx) {
         } finally {
           c.setUser(null);
           for (const request of requests) request.resolve(false);
+          c.setSettings(originalSettings);
+          c.cacheSettings();
+          keys.forEach((key, i) => stored[i] === null ? localStorage.removeItem(key) : localStorage.setItem(key, stored[i]));
+          c.api.getSettings = getSettings;
+          c.api.saveSettings = saveSettings;
+        }
+      `),
+    );
+    check(
+      'editing settings after a failed profile read retries the read and syncs the latest edit',
+      await R(`
+        const originalSettings = new Map(c.settings);
+        const keys = ['chat.settings.synced', 'chat.settings.pending'];
+        const stored = keys.map((k) => localStorage.getItem(k));
+        const getSettings = c.api.getSettings;
+        const saveSettings = c.api.saveSettings;
+        const uploads = [];
+        let reads = 0;
+        let finishRead;
+        try {
+          c.api.getSettings = () => ++reads === 1 ? Promise.resolve(null) : new Promise((resolve) => { finishRead = resolve; });
+          c.api.saveSettings = async (entries) => { uploads.push(new Map(entries)); return true; };
+          c.setUser({ nick: 'SettingsTest', id: 999901 });
+          localStorage.setItem(keys[0], '999901');
+          localStorage.removeItem(keys[1]);
+          await c.loadSettings();
+          c.set('customhighlight', ['first edit']);
+          c.set('customhighlight', ['latest edit']);
+          const keptPending = reads === 2 && uploads.length === 0 && localStorage.getItem(keys[1]) !== null;
+          finishRead?.([...originalSettings]);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          return keptPending && uploads.length === 1 && uploads[0].get('customhighlight')?.[0] === 'latest edit' &&
+            localStorage.getItem(keys[1]) === null;
+        } finally {
+          c.setUser(null);
+          finishRead?.(null);
           c.setSettings(originalSettings);
           c.cacheSettings();
           keys.forEach((key, i) => stored[i] === null ? localStorage.removeItem(key) : localStorage.setItem(key, stored[i]));
@@ -668,6 +722,87 @@ module.exports = function selftest(ctx) {
     await run('/exit');
     check('/exit closes it', await R("return c.getActiveWindow() === c.mainWindow && !c.windows.has('whisperer')"));
 
+    // Let chat grow while someone is reading, then replay history and switch tabs.
+    const scrollback = await R(`
+      const main = c.mainWindow;
+      const limit = main.maxlines;
+      const originalMessages = [...main.messages];
+      const inbox = c.api.inbox;
+      const getSettings = c.api.getSettings;
+      const settingsKeys = ['chat.settings', 'chat.settings.synced', 'chat.settings.pending'];
+      const storedSettings = settingsKeys.map((key) => localStorage.getItem(key));
+      const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      let sequence = 0;
+      const frame = () => 'MSG ' + JSON.stringify({
+        nick: 'ScrollbackWriter', id: 903841, timestamp: ${now} + 5000 + sequence,
+        data: 'Scrollback message ' + sequence++,
+      });
+      try {
+        c.api.inbox = async () => [];
+        main.maxlines = 100;
+        for (let i = 0; i < 100; i += 1) c.source.dispatchRaw(frame());
+        await pause(350);
+        main.lines.scrollTop = 80;
+        await pause(120);
+        const readingAt = main.lines.scrollTop;
+        const reading = () => !main.wasPinned && readingAt > 0 && main.lines.scrollTop === readingAt;
+        for (let i = 0; i < 80; i += 1) c.source.dispatchRaw(frame());
+        await pause(350);
+        const incoming = reading() && main.messages.length > main.maxlines;
+
+        c.source.dispatchRaw('HISTORY ' + JSON.stringify([frame(), frame()]));
+        await pause(120);
+        const replay = reading();
+
+        c.setUser({ nick: 'ScrollbackReader', id: 903842 });
+        c.api.getSettings = async () => [...c.settings];
+        localStorage.setItem(settingsKeys[1], '903842');
+        localStorage.removeItem(settingsKeys[2]);
+        await c.loadSettings();
+        await pause(120);
+        const profileReload = reading();
+        c.setUser(null);
+        main.maxlines = 100;
+
+        main.lines.scrollTop = readingAt;
+        await pause(120);
+        c.openConversation('ScrollbackBuddy');
+        await pause(120);
+        c.layout.tabs.querySelector('[data-name=main]').click();
+        await pause(120);
+        const tabs = reading();
+
+        main.lines.scrollTop = readingAt;
+        await pause(350);
+        main.el.querySelector('.chat-scroll-notify').click();
+        await pause(350);
+        const caughtUp = main.pinned && main.messages.length === main.maxlines &&
+          main.lines.childElementCount === main.maxlines && main.lastmessage.message === 'Scrollback message 181';
+        return { incoming, replay, profileReload, tabs, caughtUp, retained: main.messages.length };
+      } finally {
+        c.api.inbox = inbox;
+        c.api.getSettings = getSettings;
+        c.setUser(null);
+        settingsKeys.forEach((key, i) => storedSettings[i] === null ? localStorage.removeItem(key) : localStorage.setItem(key, storedSettings[i]));
+        c.removeWindow('scrollbackbuddy');
+        main.maxlines = limit;
+        main.messages = originalMessages;
+        main.lastmessage = originalMessages.at(-1) ?? null;
+        main.lines.replaceChildren(...originalMessages.map((message) => message.el));
+        c.applySettings(false);
+        main.scrollBottom();
+      }
+    `);
+    check('scrollback grows without disturbing a reader while chat is busy', scrollback.incoming, scrollback);
+    check('replaying missed chat keeps the reader at the same spot', scrollback.replay, scrollback);
+    check(
+      'reloading profile settings on reconnect keeps the reader at the same spot',
+      scrollback.profileReload,
+      scrollback,
+    );
+    check('returning from a whisper tab keeps the reader at the same spot', scrollback.tabs, scrollback);
+    check('catching up trims scrollback even when chat is idle', scrollback.caughtUp, scrollback);
+
     // Links open in the system browser
     opened.length = 0;
     await R(
@@ -681,14 +816,32 @@ module.exports = function selftest(ctx) {
     await sim(
       `MSG ${JSON.stringify({ ...user('PreviewPoster'), timestamp: Date.now(), data: 'https://youtu.be/DGGrPreview' })}`,
     );
-    await R(`
+    const retriedPreview = await R(`
       const link = document.querySelector('[data-username="previewposter"] a.externallink');
       const original = c.api.youtubeOEmbed;
-      c.api.youtubeOEmbed = async () => ({ title: 'Test preview', author_name: 'Test channel', thumbnail_url: '' });
-      try { link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); }
-      finally { c.api.youtubeOEmbed = original; }
-      return true;
+      const hover = () => link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      const leave = () => link.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+      let attempts = 0;
+      c.api.youtubeOEmbed = async () => {
+        if (++attempts === 1) throw new Error('simulated offline preview');
+        return { title: 'Test preview', author_name: 'Test channel', thumbnail_url: '' };
+      };
+      try {
+        hover();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const hiddenAfterFailure = document.querySelector('.link-preview-tip').hidden;
+        leave();
+        hover();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const recovered = document.querySelector('.link-preview-tip:not([hidden]) strong')?.textContent === 'Test preview';
+        leave();
+        hover();
+        return hiddenAfterFailure && recovered && attempts === 2;
+      } finally {
+        c.api.youtubeOEmbed = original;
+      }
     `);
+    check('link previews retry after a network failure and cache the successful preview', retriedPreview);
     const previewShown = await waitFor(() =>
       R("return document.querySelector('.link-preview-tip:not([hidden]) strong')?.textContent === 'Test preview'"),
     );
@@ -1507,6 +1660,45 @@ module.exports = function selftest(ctx) {
         await shot(wc, `10-skins-tab-${tab}`);
       }
 
+      // Both GIFs have the same byte length and display width, with different palettes.
+      const lanterns = [
+        { image: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAAAAAAALAAAAAABAAEAAAIBRAA7', height: 18 },
+        { image: 'data:image/gif;base64,R0lGODlhAQABAIAAAH8AAP///yH5BAAAAAAALAAAAAABAAEAAAIBRAA7', height: 25 },
+      ];
+      const lanternSkins = await R(`
+        const ids = [];
+        for (const [index, emote] of ${JSON.stringify(lanterns)}.entries()) {
+          const result = await c.skins.importText(JSON.stringify({
+            format: 'dggr-skin', version: 2, name: 'Lantern skin ' + index,
+            emotes: [{ prefix: 'SkinTestLantern', width: 24, ...emote }],
+          }));
+          if (result.error) throw new Error(result.error);
+          ids.push(result.skin.id);
+        }
+        return ids;
+      `);
+      const renderedLanterns = [];
+      for (const [message, index] of [0, 1, 0].entries()) {
+        await R(`c.skins.activate(${JSON.stringify(lanternSkins[index])}); return true`);
+        await skinMsg('SkinTester', `lantern SkinTestLantern number ${message}`, skinNow + 2 + message);
+        renderedLanterns.push(
+          await R(`
+            const e = [...document.querySelectorAll('.chat-lines .emote[data-emote=SkinTestLantern]')].pop();
+            return !!e && e.style.backgroundImage.includes(${JSON.stringify(lanterns[index].image)})
+              && e.style.height === '${lanterns[index].height}px';
+          `),
+        );
+      }
+      check(
+        'skins: switching imports changes artwork and size for an emote with the same code',
+        renderedLanterns.every(Boolean),
+      );
+      await R(`
+        c.skins.activate(${JSON.stringify(copy.id)});
+        for (const id of ${JSON.stringify(lanternSkins)}) await c.skins.remove(id);
+        return true;
+      `);
+
       // Export → import gives the same skin under a new id.
       const roundTrip = await R(`const before = c.skins.active; const text = JSON.stringify(before);
         const r = await c.skins.importText(text); if (r.error) return r;
@@ -1548,6 +1740,67 @@ module.exports = function selftest(ctx) {
       const imported = await R(
         `return c.skins.all.filter((s) => !c.skins.isBuiltin(s.id) && s.id !== ${JSON.stringify(copy.id)}).map((s) => s.id)`,
       );
+      const confirmations = await R(`
+        const [first, second] = ${JSON.stringify(imported)};
+        const menu = document.querySelector('[data-menu=skins]');
+        const select = async (id) => {
+          menu.querySelector('.skin-card[data-skin="' + id + '"]').click();
+          await c.bridge.prefs.get();
+        };
+        const deleteButton = () => [...menu.querySelectorAll('.skin-actions button')].find((b) => b.textContent.startsWith('Delete'));
+        await select(first);
+        deleteButton().click();
+        const firstArmed = deleteButton().textContent === 'Delete it?';
+        await select(second);
+        deleteButton().click();
+        const secondArmed = deleteButton().textContent === 'Delete it?' && !!c.skins.get(second);
+        return { firstArmed, secondArmed };
+      `);
+      check(
+        'skins: changing selection requires a new confirmation before deleting another skin',
+        confirmations.firstArmed && confirmations.secondArmed,
+        confirmations,
+      );
+      if (confirmations.secondArmed) {
+        const target = path.join(skinsDir, `${imported[1]}.json`);
+        const backup = target + '.bak';
+        // Put a directory in the skin file's place to make the native deletion fail.
+        fs.renameSync(target, backup);
+        fs.mkdirSync(target);
+        try {
+          await R(`
+            const button = document.querySelector('.skin-actions .btn:last-child');
+            if (button.textContent === 'Delete') button.click();
+            button.click();
+            return true;
+          `);
+          check(
+            'skins: a failed delete leaves the skin selected and the editor reports the error',
+            await waitFor(
+              () =>
+                R(`const id = ${JSON.stringify(imported[1])};
+                  return c.skins.active.id === id && (await c.bridge.prefs.get()).skin === id &&
+                    !!document.querySelector('.skin-card[data-skin="' + id + '"]') &&
+                    document.querySelector('.skin-note').textContent.includes('Couldn’t delete');`),
+              3000,
+            ),
+          );
+        } finally {
+          fs.rmdirSync(target);
+          fs.renameSync(backup, target);
+        }
+        await R(`
+          const button = document.querySelector('.skin-actions .btn:last-child');
+          button.click();
+          button.click();
+          return true;
+        `);
+        check(
+          'skins: retrying the delete removes only the confirmed skin',
+          (await waitFor(() => !fs.existsSync(target), 3000)) &&
+            fs.existsSync(path.join(skinsDir, `${imported[0]}.json`)),
+        );
+      }
       for (const id of imported) await R(`await c.skins.remove(${JSON.stringify(id)}); return true`);
       check(
         'skins: deleting a skin removes its file',

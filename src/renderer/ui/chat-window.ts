@@ -17,6 +17,7 @@ export class ChatWindow extends Emitter<{ show: undefined; hide: undefined }> {
   /** Whether the view was at the bottom before the latest change. */
   wasPinned = true;
   private resizeObserver: ResizeObserver;
+  private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   private cleanupTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -39,17 +40,19 @@ export class ChatWindow extends Emitter<{ show: undefined; hide: undefined }> {
       notify,
     );
     this.lines.addEventListener('scroll', () => {
+      if (!this.visible) return;
       this.wasPinned = this.pinned;
       this.el.classList.toggle('chat-unpinned', !this.wasPinned);
+      this.scheduleCleanup();
     });
     let pinnedBeforeResize = true;
-    let resizing: ReturnType<typeof setTimeout> | null = null;
     this.resizeObserver = new ResizeObserver(() => {
-      if (resizing === null) pinnedBeforeResize = this.wasPinned;
-      else clearTimeout(resizing);
+      if (!this.visible) return;
+      if (this.resizeTimer === null) pinnedBeforeResize = this.wasPinned;
+      else clearTimeout(this.resizeTimer);
       if (pinnedBeforeResize) this.scrollBottom();
-      resizing = setTimeout(() => {
-        resizing = null;
+      this.resizeTimer = setTimeout(() => {
+        this.resizeTimer = null;
         this.update(pinnedBeforeResize);
       }, 100);
     });
@@ -66,18 +69,21 @@ export class ChatWindow extends Emitter<{ show: undefined; hide: undefined }> {
     this.visible = true;
     this.el.hidden = false;
     this.emit('show', undefined);
-    this.update(true);
+    this.update();
   }
 
   hide(): void {
     if (!this.visible) return;
     this.visible = false;
     this.el.hidden = true;
+    if (this.resizeTimer !== null) clearTimeout(this.resizeTimer);
+    this.resizeTimer = null;
     this.emit('hide', undefined);
   }
 
   destroy(): void {
     this.resizeObserver.disconnect();
+    if (this.resizeTimer !== null) clearTimeout(this.resizeTimer);
     if (this.cleanupTimer) clearTimeout(this.cleanupTimer);
     this.el.remove();
   }
@@ -128,11 +134,13 @@ export class ChatWindow extends Emitter<{ show: undefined; hide: undefined }> {
     this.lines.scrollTop = this.lines.scrollHeight;
     this.wasPinned = true;
     this.el.classList.remove('chat-unpinned');
+    // The chat may have gone quiet since the reader scrolled away.
+    this.scheduleCleanup();
   }
 
   /** Trim scrollback to `maxlines`, but never while the user reads history. */
   private scheduleCleanup(): void {
-    if (this.cleanupTimer) return;
+    if (this.cleanupTimer || !this.wasPinned || this.maxlines <= 0 || this.messages.length <= this.maxlines) return;
     this.cleanupTimer = setTimeout(() => {
       this.cleanupTimer = null;
       this.cleanup();

@@ -76,7 +76,6 @@ export class SkinMenu extends Menu {
   private nameBar: HTMLElement;
   private tabs: HTMLElement;
   private content: HTMLElement;
-  private confirmDelete = 0;
 
   constructor(chat: Chat) {
     super(chat, 'skins', 'Skins', { className: 'skin-menu' });
@@ -147,15 +146,22 @@ export class SkinMenu extends Menu {
       return b;
     };
     const builtin = isBuiltinSkin(active.id);
+    // Rebuilding the button after a skin switch or reopening the menu clears its confirmation.
+    let confirmUntil = 0;
     const del = btn('Delete', 'Delete this skin from this device', () => {
-      if (Date.now() - this.confirmDelete > 4000) {
-        this.confirmDelete = Date.now();
+      const now = performance.now();
+      if (now >= confirmUntil) {
+        confirmUntil = now + 4000;
         del.textContent = 'Delete it?';
+        setTimeout(() => {
+          if (!del.disabled && performance.now() >= confirmUntil) del.textContent = 'Delete';
+        }, 4000);
         return;
       }
+      del.disabled = true;
       const name = active.name;
-      void this.skins.remove(active.id).then(() => {
-        this.say(`Deleted “${name}”.`);
+      void this.skins.remove(active.id).then((removed) => {
+        this.say(removed ? `Deleted “${name}”.` : `Couldn’t delete “${name}” from this device.`);
         this.render();
       });
     });

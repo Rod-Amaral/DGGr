@@ -116,6 +116,7 @@ The picker removes file-level metadata such as EXIF and comments from animated W
   - Android: `ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`.
   - An imported skin always gets a new id, so it never replaces one you have.
   - New, duplicated, and imported skins join the picker after their file is saved. If saving fails, the current selection stays in use.
+- **Deleting a skin:** click **Delete**, then **Delete it?** within four seconds. Switching skins or closing the editor clears the confirmation. If the skin file cannot be removed, the skin stays in the picker and you can retry.
 - **Start-up:** a small copy of the last skin's CSS, without images, is kept in `localStorage` (`dggr.skin.cache`). It's applied before the skins load, so the app doesn't flash the default look on start.
 
 ## How it applies
@@ -126,5 +127,7 @@ The picker removes file-level metadata such as EXIF and comments from animated W
 - keeps `#skin-bg` (image/texture layer and the rain canvas, `ui/skin-rain.ts`) behind `#app`;
 - gives the emote registry the skin's emotes through a `skin` provider. A chat line only carries the word (for example `DGGr`); each viewer's app draws it, so everyone whose skin has that emote sees the image. That provider is added **before** destiny.gg's, so an emote code destiny.gg uses keeps destiny.gg's emote;
 - marks newly arrived messages with `skin-enter` for the new-message animation. Lines that arrive in bulk (history) don't get it.
+
+When two skins use the same custom emote code, new messages draw it with the selected skin's image and dimensions.
 
 Name styles target `.msg-chat > .user` (everyone), `.msg-tagged`, `.msg-own` and `.msg-chat[data-username="<nick>"]`. They use `!important`, because destiny.gg's `flairs.css` loads after the app's sheet.

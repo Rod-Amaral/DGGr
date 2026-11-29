@@ -113,7 +113,6 @@ export class Chat implements RenderContext {
   private highlightCustom: RegExp | null = null;
   private highlightNicks: RegExp | null = null;
   private readonly settingsSync: SettingsSync;
-  private settingsLoadId = 0;
   private busyStalk = false;
   private busyMentions = false;
   private cssLinks = new Map<string, HTMLLinkElement>();
@@ -250,7 +249,7 @@ export class Chat implements RenderContext {
       .catch(() => {});
     this.bridge.prefs.onChanged((p) => this.applyAppPrefs(p));
     this.bridge.auth.onChanged(() => {
-      this.pauseSettingsSync();
+      this.settingsSync.pause();
       this.reconnect();
     });
     this.bridge.onNotificationClick(({ kind, nick }) => this.onNotificationClick(kind, nick));
@@ -364,7 +363,7 @@ export class Chat implements RenderContext {
       this.user = this.addUser(data)!;
       this.authenticated = true;
     }
-    if (this.user.id !== previousId) this.pauseSettingsSync();
+    if (this.user.id !== previousId) this.settingsSync.pause();
     for (const cmd of commandAutocomplete(true)) this.autocomplete.remove(cmd);
     for (const cmd of commandAutocomplete(this.user.hasModPowers())) this.autocomplete.add(cmd);
     this.layout.root.classList.toggle('chat-mod', this.user.hasModPowers());
@@ -416,38 +415,31 @@ export class Chat implements RenderContext {
     this.settingsSync.save(this.settings, this.authenticated ? this.user.id : null);
   }
 
-  private pauseSettingsSync(): Promise<void> | null {
-    this.settingsLoadId += 1;
-    return this.settingsSync.pause();
-  }
-
   async loadSettings(): Promise<void> {
     const userId = this.user.id;
     if (userId === null) return;
-    const lastWrite = this.pauseSettingsSync();
-    const loadId = this.settingsLoadId;
-    // A fetch could otherwise see an older profile while a write is still landing.
-    if (lastWrite) await lastWrite;
-    if (loadId !== this.settingsLoadId || userId !== this.user.id) return;
-    let data: [string, unknown][] | null;
-    try {
-      data = await this.api.getSettings();
-    } catch {
-      return;
-    }
-    if (!data || loadId !== this.settingsLoadId || userId !== this.user.id) return;
-    const { settings, upload } = resolveSettings(new Map(data as [string, SettingValue][]), new Map(this.settings), {
+    await this.settingsSync.load(
       userId,
-      syncedFor: Store.read(SYNCED_KEY),
-      pending: Store.read<{ user?: number }>(PENDING_KEY)?.user === userId,
-    });
-    if (!upload) Store.remove(PENDING_KEY);
-    this.setSettings(settings);
-    this.cacheSettings();
-    Store.write(SYNCED_KEY, userId);
-    this.getActiveWindow().update(true);
-    this.settingsSync.resume(userId);
-    if (upload) this.settingsSync.queue(this.settings, userId);
+      () => this.api.getSettings(),
+      (data) => {
+        const { settings, upload } = resolveSettings(
+          new Map(data as [string, SettingValue][]),
+          new Map(this.settings),
+          {
+            userId,
+            syncedFor: Store.read(SYNCED_KEY),
+            pending: Store.read<{ user?: number }>(PENDING_KEY)?.user === userId,
+          },
+        );
+        if (!upload) Store.remove(PENDING_KEY);
+        this.setSettings(settings);
+        this.cacheSettings();
+        Store.write(SYNCED_KEY, userId);
+        this.getActiveWindow().update();
+        this.settingsSync.resume(userId);
+        if (upload) this.settingsSync.queue(this.settings, userId);
+      },
+    );
   }
 
   set(key: string, value: SettingValue, save = true): void {
@@ -1073,7 +1065,8 @@ export class Chat implements RenderContext {
     } finally {
       this.backlogLoading = false;
     }
-    this.mainWindow.update(true);
+    // Unlike the website, replay after reconnect keeps a reader's scroll position.
+    this.mainWindow.update();
   }
 
   private onQUIT(data: UserData): void {

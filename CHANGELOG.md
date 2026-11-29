@@ -10,6 +10,14 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - **CRT Monitor - Real** and **Orange CRT - Real** skins: the same screens as a real monochrome monitor would show them, with names in one colour (told apart by brightness and effect) and emotes tinted in the screen colour.
 - Skins: a new **CRT screen** background type with a strength slider, and **Tint emotes** (Text and motion) to draw emotes and flair icons in shades of one colour. The flicker and rolling band stop when the system asks for reduced motion.
 
+### Fixed
+
+- Chat keeps your place in scrollback when you reconnect or switch tabs, and trims old messages when you catch up.
+- Autocomplete works on later lines of messages and when completing a word in the middle of a draft.
+- Editing chat settings after a failed profile read retries the sync. Reopening a link preview after a connection error retries it as well.
+- Switching skins uses the selected skin’s custom emote artwork and dimensions. Delete confirmation applies to the selected skin, and a failed deletion leaves the skin available to try again.
+- Android keeps deleted drafts and settings sync markers from reappearing after an interrupted WebView shutdown.
+
 ## [3.3.2] - 2026-11-29
 
 ### Summary
