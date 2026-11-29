@@ -43,7 +43,7 @@ When a newer release is available, select **Update** in the notification or at t
 **Desktop:**
 
 - **Runs in the system tray:** closing the window keeps you connected. Optional start at login.
-- **Several chat windows:** File › New Window (Ctrl+Shift+N), the tray menu or starting DGGr again opens another independent chat window (desktop).
+- **Several chat windows:** File › New Window (Ctrl+Shift+N), the tray menu or starting DGGr again opens another chat window with its own settings and skin; the main window keeps the saved ones (desktop).
 - **Native notifications:** click one to jump back in.
 - **Log in on your phone:** show your login as a QR code and scan it with the Android app.
 - **Window extras:** always on top, zoom, a remembered window position, spellcheck, right-click copy/paste.

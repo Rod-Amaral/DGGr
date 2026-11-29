@@ -127,6 +127,7 @@ export class SkinManager {
     this.chosenId = prefs?.skin ?? DEFAULT_SKIN_ID;
     this.activate(this.chosenId, false);
     this.chat.bridge.prefs.onChanged((p) => {
+      if (this.chat.isExtraWindow) return; // its own skin, until it closes
       this.chosenId = p.skin;
       if (p.skin !== this.current.id) this.activate(p.skin, false);
     });
@@ -204,8 +205,9 @@ export class SkinManager {
     this.builtinEdit = null;
     // Built-ins are shared objects: use a copy, so nothing can change them.
     this.current = this.isBuiltin(skin.id) ? cloneSkin(skin) : skin;
-    if (save) {
-      this.chosenId = this.current.id;
+    if (save) this.chosenId = this.current.id;
+    // An extra window's skin is its own and isn't saved (nor the emotes-as-text default that comes with it).
+    if (save && !this.chat.isExtraWindow) {
       this.chat.bridge.prefs.setSkin(this.current.id);
       // Picking a skin applies its emotes-as-text default, if it has one; the user can still flip it after.
       if (this.current.text.emotesAsText !== null)
@@ -221,6 +223,13 @@ export class SkinManager {
     this.applyBackground(skin);
     this.applyEmotes(skin);
     if (skin !== this.current) return; // A live preview must not change the saved skin or the picker.
+    // The start-up cache is the main window's skin.
+    if (!this.chat.isExtraWindow) this.cacheCss(skin);
+    document.documentElement.dataset.skin = skin.id;
+    this.emit();
+  }
+
+  private cacheCss(skin: Skin): void {
     try {
       const css = skinCss(skin, { images: false });
       if (css.length <= MAX_CACHE)
@@ -228,8 +237,6 @@ export class SkinManager {
     } catch {
       /* storage full or unavailable: only costs a flash on start */
     }
-    document.documentElement.dataset.skin = skin.id;
-    this.emit();
   }
 
   private applyBackground(skin: Skin): void {

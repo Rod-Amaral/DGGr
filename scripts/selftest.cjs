@@ -2070,18 +2070,32 @@ module.exports = function selftest(ctx) {
       );
       await R("c.windowToFront('main'); return true");
 
-      // Shared: chat settings, app prefs and the skin follow the window they were changed in.
+      // Own settings and skin per window; app prefs are shared. Only the main window's settings are saved.
       const showtime = await R("return c.settings.get('showtime') === true");
-      await R(`c.set('showtime', ${!showtime}); return true`);
       check(
-        'a chat setting changed in one window reaches the other',
-        await waitFor(() => R2(`return c.settings.get('showtime') === ${!showtime}`), 3000),
+        'the extra window starts with the main window’s chat settings',
+        (await R2("return c.isExtraWindow && c.settings.get('showtime') === true")) === showtime &&
+          !(await R('return c.isExtraWindow')),
       );
-      await R2(`c.set('showtime', ${showtime}); return true`);
+      await R2(`c.set('showtime', ${!showtime}); return true`);
+      await wait(400);
       check(
-        'and back the other way',
-        await waitFor(() => R(`return c.settings.get('showtime') === ${showtime}`), 3000),
+        'a chat setting changed in the extra window stays in that window and is not saved',
+        (await R2(`return c.settings.get('showtime') === ${!showtime}`)) &&
+          (await R(`return c.settings.get('showtime') === ${showtime}`)) &&
+          (await R(
+            `return new Map(JSON.parse(localStorage.getItem('chat.settings'))).get('showtime') === ${showtime}`,
+          )),
       );
+      await R2("c.set('showtime', false); return true");
+      await R("c.set('showtime', true); return true");
+      await wait(400);
+      check(
+        'a chat setting changed in the main window doesn’t change the extra window',
+        (await R2("return c.settings.get('showtime') === false")) &&
+          (await R("return new Map(JSON.parse(localStorage.getItem('chat.settings'))).get('showtime') === true")),
+      );
+      await R(`c.set('showtime', ${showtime}); return true`);
       await R(
         'window.__prefsSeen = []; window.dggDesktop.prefs.onChanged((p) => window.__prefsSeen.push(p)); return true',
       );
@@ -2093,28 +2107,44 @@ module.exports = function selftest(ctx) {
       await R2("window.dggDesktop.prefs.set('notifyWhispersTaggedOnly', false); return true");
       await waitFor(() => settings().notifyWhispersTaggedOnly === false, 3000);
       const skinBefore = await R('return c.skins.active.id');
-      await R2(`c.skins.activate(${JSON.stringify(RESTART_SKIN)}); return true`);
+      const extraSkin = skinBefore === RESTART_SKIN ? 'default' : RESTART_SKIN;
+      await R2(`c.skins.activate(${JSON.stringify(extraSkin)}); return true`);
+      await wait(400);
       check(
-        'picking a skin in one window applies it in the other',
-        await waitFor(() => R(`return c.skins.active.id === ${JSON.stringify(RESTART_SKIN)}`), 3000),
+        'a skin picked in the extra window applies there only and is not saved',
+        (await R2(`return c.skins.active.id === ${JSON.stringify(extraSkin)} &&
+            document.documentElement.dataset.skin === ${JSON.stringify(extraSkin)}`)) &&
+          (await R(`return c.skins.active.id === ${JSON.stringify(skinBefore)}`)) &&
+          settings().skin === skinBefore,
+        {
+          extra: await R2('return c.skins.active.id'),
+          main: await R('return c.skins.active.id'),
+          saved: settings().skin,
+        },
       );
-      const mine = await R2('const s = await c.skins.create(); return s && s.id');
-      await R2("await c.skins.update((s) => { s.colors.accent = '#0a0b0c'; }); return true");
+      await shot(wc, '13-main-window');
+      await shot(wc2, '13-extra-window-own-skin');
+      const mainPick = skinBefore === 'matrix-blue' ? 'matrix-red' : 'matrix-blue';
+      await R(`c.skins.activate(${JSON.stringify(mainPick)}); return true`);
+      await waitFor(() => settings().skin === mainPick, 3000);
+      await wait(300);
       check(
-        'a skin made and edited in one window shows the same in the other',
+        'a skin picked in the main window is saved and leaves the extra window’s skin alone',
+        settings().skin === mainPick && (await R2(`return c.skins.active.id === ${JSON.stringify(extraSkin)}`)),
+      );
+      await R(`c.skins.activate(${JSON.stringify(skinBefore)}); return true`);
+      await waitFor(() => settings().skin === skinBefore, 3000);
+      const mine = await R2('const s = await c.skins.create(); return s && s.id');
+      check(
+        'a skin made in the extra window is saved as a file: the main window lists it but keeps its own skin',
         !!mine &&
-          (await waitFor(
-            () =>
-              R(`return c.skins.active.id === ${JSON.stringify(mine)} && c.skins.active.colors.accent === '#0a0b0c' &&
-                getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() === '#0a0b0c'`),
-            5000,
-          )),
+          (await waitFor(() => R(`return !!c.skins.get(${JSON.stringify(mine)})`), 5000)) &&
+          (await R(`return c.skins.active.id === ${JSON.stringify(skinBefore)}`)) &&
+          settings().skin === skinBefore,
         mine,
       );
-      await shot(wc, '13-first-window-synced');
-      await shot(wc2, '13-second-window');
       await R2(
-        `c.skins.activate(${JSON.stringify(skinBefore)}); await c.skins.remove(${JSON.stringify(mine)}); return true`,
+        `c.skins.activate(${JSON.stringify(extraSkin)}); await c.skins.remove(${JSON.stringify(mine)}); return true`,
       );
       check(
         'a skin removed in one window is gone from the other',
@@ -2148,16 +2178,29 @@ module.exports = function selftest(ctx) {
       onSecondInstance([]);
       const third = getChatWindows()[2];
       check('a second start while every window is open opens another one', getChatWindows().length === 3 && !!third);
-      third?.close();
-      await waitFor(() => !third || third.isDestroyed(), 3000);
+      const wc3 = third.webContents;
+      await waitFor(() => wc3.executeJavaScript('!!window.__dggChat'), 20000);
+      await waitFor(() => wc3.executeJavaScript('window.__dggChat.skins.isLoaded'), 5000);
       check(
-        'closing one of several windows closes it for good (not to the tray)',
-        !!third && third.isDestroyed() && getChatWindows().length === 2 && onDisk().extraWindows?.length === 1,
+        'a new extra window starts with the main window’s saved settings and skin, not another extra window’s',
+        await wc3.executeJavaScript(`(() => { const c = window.__dggChat;
+          return c.isExtraWindow && c.settings.get('showtime') === ${showtime} && c.skins.active.id === ${JSON.stringify(skinBefore)}; })()`),
       );
-      win.hide();
+      third.close();
+      await waitFor(() => third.isDestroyed(), 3000);
+      check(
+        'closing an extra window closes it for good (not to the tray)',
+        third.isDestroyed() && getChatWindows().length === 2 && onDisk().extraWindows?.length === 1,
+      );
+      win.close();
+      await waitFor(() => !win.isVisible(), 3000);
+      check(
+        'closing the main window hides it to the tray while the extra window stays',
+        !win.isDestroyed() && !win.isVisible() && second.isVisible() && getChatWindows().length === 2,
+      );
       onSecondInstance([]);
       check(
-        'a second start brings back a window that is in the tray first',
+        'a second start brings back the main window from the tray first',
         win.isVisible() && getChatWindows().length === 2,
       );
 
@@ -2390,6 +2433,17 @@ function restartPhase(ctx, phase) {
       await waitFor(() => second.webContents.executeJavaScript('!!window.__dggChat'), 20000);
       second.setBounds(secondBounds());
       await waitFor(() => settings().extraWindows[0]?.bounds.width === 500, 3000);
+      // Its own setting and skin: they must not be saved, nor change the main window's.
+      await waitFor(() => second.webContents.executeJavaScript('window.__dggChat.skins.isLoaded'), 5000);
+      await second.webContents.executeJavaScript(
+        "window.__dggChat.set('showtime', false); window.__dggChat.skins.activate('" + RESTART_SKIN + "'); true",
+      );
+      await wait(500);
+      check(
+        'the extra window’s setting and skin are not saved',
+        settings().skin === mySkin && (await R("return c.settings.get('showtime') === true")),
+        { saved: settings().skin, mySkin },
+      );
       // Quit like the user would (File/tray "Quit"): must exit, not hide to the tray.
       if (failed) {
         app.exit(1);
@@ -2419,6 +2473,12 @@ function restartPhase(ctx, phase) {
     check(
       'the reopened second window runs the chat',
       !!reopened[1] && (await waitFor(() => reopened[1].webContents.executeJavaScript('!!window.__dggChat'), 20000)),
+    );
+    await waitFor(() => reopened[1].webContents.executeJavaScript('window.__dggChat.skins.isLoaded'), 5000);
+    check(
+      'the reopened extra window has the main window’s saved setting and skin, not its own from before',
+      await reopened[1].webContents.executeJavaScript(`(() => { const c = window.__dggChat;
+        return c.isExtraWindow && c.settings.get('showtime') === true && c.skins.active.id === ${JSON.stringify(settings().skin)}; })()`),
     );
     reopened[1]?.close();
     await waitFor(() => getChatWindows().length === 1, 3000);

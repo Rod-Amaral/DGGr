@@ -111,6 +111,15 @@ export class SettingsMenu extends Menu {
       this.updateActions.el,
     );
     this.body.append(this.updateBanner);
+    if (chat.isExtraWindow) {
+      this.body.append(
+        h(
+          'p',
+          { class: 'extra-window-note' },
+          'This is an extra window. Chat settings and the skin you pick here apply to this window only, until you close it. The main window keeps the saved ones.',
+        ),
+      );
+    }
     chat.updates.onChange(() => this.renderUpdate());
     for (const section of SECTIONS) {
       const box = h('section', { class: 'settings-section' }, h('h4', null, section.title));

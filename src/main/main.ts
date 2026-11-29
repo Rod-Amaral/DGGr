@@ -272,12 +272,15 @@ function makeUserAgent(ua: string): string {
 // ---------------------------------------------------------------------------
 
 /**
- * One chat window: its own page, chat connection and place on screen. Login,
- * cookies, chat settings (the app session's localStorage), app prefs and the
- * skin are shared by all of them (see docs/ARCHITECTURE.md › Several windows).
+ * One chat window: its own page, chat connection and place on screen. The
+ * login and app prefs are shared. The **main** window's chat settings and skin
+ * are the saved ones; an extra window starts with a copy and keeps its own
+ * changes only while it's open (see docs/ARCHITECTURE.md › Several windows).
  */
 interface ChatWindow {
   win: BrowserWindow;
+  /** The main window: its chat settings and skin are saved. Never more than one. */
+  main: boolean;
   socket: DggSocket;
   state: WindowState;
   /** Unread whispers this window reported. */
@@ -286,7 +289,7 @@ interface ChatWindow {
   dropped: boolean;
 }
 
-/** Open chat windows, oldest first. The first one's state is `settings.bounds`. */
+/** Open chat windows, oldest first. The main one's state is `settings.bounds`, the others' `extraWindows`. */
 const chatWindows: ChatWindow[] = [];
 /** The chat window the user used last (menu commands, dialogs, uploads go there). */
 let lastFocused: ChatWindow | null = null;
@@ -318,9 +321,13 @@ function activeChatWindow(): ChatWindow | null {
   );
 }
 
-/** The first chat window (also what the self-test calls the main window). */
+function mainChatWindow(): ChatWindow | null {
+  return liveChatWindows().find((c) => c.main) ?? null;
+}
+
+/** The main chat window (also what the self-test calls the main window). */
 function primaryWindow(): BrowserWindow | null {
-  return liveChatWindows()[0]?.win ?? null;
+  return mainChatWindow()?.win ?? null;
 }
 
 /** A parent for dialogs: the chat window the user is using. */
@@ -342,14 +349,18 @@ function freezeWindowSet(): void {
   windowSetFrozen = true;
 }
 
-/** Copies the open windows into the settings: the first one, then the rest. */
+/** Copies the open windows into the settings: the main one, then the extra ones. */
 function rememberWindows(): void {
   if (windowSetFrozen) return;
-  const kept = chatWindows.filter((c) => !c.dropped);
-  if (!kept.length) return; // the last window keeps its place for the next start
-  settings.bounds = { ...kept[0]!.state.bounds };
-  settings.maximized = kept[0]!.state.maximized;
-  settings.extraWindows = kept.slice(1).map((c) => ({ bounds: { ...c.state.bounds }, maximized: c.state.maximized }));
+  const main = chatWindows.find((c) => c.main);
+  // Without a main window open (closed with no tray), its last place stays saved.
+  if (main) {
+    settings.bounds = { ...main.state.bounds };
+    settings.maximized = main.state.maximized;
+  }
+  settings.extraWindows = chatWindows
+    .filter((c) => !c.main && !c.dropped)
+    .map((c) => ({ bounds: { ...c.state.bounds }, maximized: c.state.maximized }));
 }
 
 // ---------------------------------------------------------------------------
@@ -610,6 +621,8 @@ interface ChatWindowOptions {
   /** Saved place on screen; a new window opens next to the active one. */
   state?: WindowState;
   startHidden?: boolean;
+  /** The main window (saved chat settings and skin); otherwise an extra one. */
+  main?: boolean;
 }
 
 /** Opens a chat window. Each one runs its own copy of the chat with its own connection. */
@@ -628,7 +641,7 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
     ...position,
     minWidth: 300,
     minHeight: 360,
-    title: 'DGGr',
+    title: options.main ? 'DGGr' : 'DGGr (extra window)',
     icon: process.platform === 'darwin' ? undefined : ICON_PATH,
     backgroundColor: '#111214',
     show: false,
@@ -646,6 +659,7 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
   });
   const cw: ChatWindow = {
     win,
+    main: options.main === true,
     socket: new DggSocket(
       (event: WsEvent) => {
         if (!win.isDestroyed()) win.webContents.send(IPC.wsEvent, event);
@@ -674,14 +688,13 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
   win.on('move', rememberBounds);
   win.on('close', (event) => {
     rememberBounds();
-    const others = liveChatWindows().some((c) => c !== cw && !c.dropped);
-    if (!quitting && !others && settings.closeToTray && background?.tray) {
-      // The last window hides instead; the chat keeps running in the tray.
+    if (!quitting && cw.main && settings.closeToTray && background?.tray) {
+      // The main window hides instead; the chat keeps running in the tray.
       event.preventDefault();
       win.hide();
       showTrayHintOnce();
-    } else if (!quitting && others) {
-      // Closing one of several windows closes just that one, for good.
+    } else if (!quitting && !cw.main) {
+      // An extra window closes for good, and its own settings and skin go with it.
       cw.dropped = true;
     }
     rememberWindows();
@@ -736,7 +749,8 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
     if (details.reason !== 'clean-exit') setTimeout(() => !win.isDestroyed() && wc.reload(), 1000);
   });
 
-  wc.loadURL(APP_URL).catch(() => {});
+  // The page learns its role from the URL: an extra window keeps its settings to itself.
+  wc.loadURL(cw.main ? APP_URL : `${APP_URL}?window=extra`).catch(() => {});
   return cw;
 }
 
@@ -759,14 +773,12 @@ function focusWindow(cw: ChatWindow | null): void {
   cw.win.focus();
 }
 
-/** Brings DGGr back: every window that is in the tray, then the active one in front. */
+/** Brings DGGr back: the main window (reopened if it was closed) and any window in the tray. */
 function focusMainWindow(): void {
-  const live = liveChatWindows();
-  if (!live.length) {
-    createChatWindow();
-    return;
+  if (!mainChatWindow()) {
+    lastFocused = createChatWindow({ state: { bounds: settings.bounds, maximized: settings.maximized }, main: true });
   }
-  for (const c of live) if (!c.win.isVisible()) c.win.show();
+  for (const c of liveChatWindows()) if (!c.win.isVisible()) c.win.show();
   focusWindow(activeChatWindow());
 }
 
@@ -793,7 +805,7 @@ function onSecondInstance(argv: readonly string[]): void {
   }
   if (argv.includes('--hidden')) return;
   const live = liveChatWindows();
-  if (!live.length || live.some((c) => !c.win.isVisible())) focusMainWindow();
+  if (!mainChatWindow() || live.some((c) => !c.win.isVisible())) focusMainWindow();
   else openNewWindow();
 }
 
@@ -1715,7 +1727,7 @@ app.whenReady().then(() => {
   buildMenu();
   // Started by the OS at login: stay in the tray (only if there is a tray to come back from).
   const startHidden = hasTray && launchedHidden();
-  createChatWindow({ state: { bounds: settings.bounds, maximized: settings.maximized }, startHidden });
+  createChatWindow({ state: { bounds: settings.bounds, maximized: settings.maximized }, startHidden, main: true });
   // The other windows that were open last time come back too (rule 12).
   for (const state of settings.extraWindows) createChatWindow({ state, startHidden });
   lastFocused = chatWindows[0] ?? null;
