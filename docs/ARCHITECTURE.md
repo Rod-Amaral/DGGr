@@ -75,6 +75,10 @@ interface EmoteProvider {
 
 A release found while the app is hidden waits for the window to become visible. Showing the pop-up records its tag in `AppPrefs.releaseNotified`, so opening Settings, reopening the window or restarting DGGr can announce each release only once. The banner and download link stay in Settings while a newer release is available.
 
+**Update** in either location starts one shared installation attempt. The renderer sends the displayed tag through `installRelease`. The main process or Android plugin fetches current public release metadata directly from the DGGr repository, requires a newer published version and the exact asset for the installation, streams its bytes into a private staging area and checks both byte count and SHA-256 against GitHub. The binary download uses HTTPS with restricted redirect hosts and no account cookies. Release checks alone never start an installation.
+
+Windows installer builds and macOS builds open their platform installer. Debian installations use the system package manager. A writable Windows portable, Linux AppImage or extracted Linux archive updates its existing launcher and restarts. Release APKs go through Android’s system installer, which asks the user to confirm. If a download or handoff fails, both entry points show the result and allow a retry.
+
 ### Skins
 
 `core/skins/` holds the skin format, its validation (`parseSkin`) and the CSS it generates (`skinCss`), all pure and unit-tested. `ui/skins.ts` applies the skin in use: its stylesheet, the background layer and the skin emote provider. `ui/menus/skin-menu.ts` is the editor. Skins are data, never CSS, so imported files can't inject anything. See [SKINS.md](SKINS.md).

@@ -16,7 +16,6 @@ jobs:
           - os: windows-latest
             args: --win --x64
           - os: macos-latest
-            args: --mac --x64 --arm64
           - os: ubuntu-latest
             args: --linux --x64
     runs-on: ${{ matrix.os }}
@@ -29,13 +28,41 @@ jobs:
       - run: npm ci
       - run: node node_modules/electron/install.js
       - run: npm run check
-      - run: npx electron-builder ${{ matrix.args }} --publish never
+      - if: runner.os != 'macOS'
+        run: npx electron-builder ${{ matrix.args }} --publish never
+      - name: Build macOS app and installer
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          CSC_INSTALLER_LINK: ${{ secrets.MAC_CSC_INSTALLER_LINK }}
+          CSC_INSTALLER_KEY_PASSWORD: ${{ secrets.MAC_CSC_INSTALLER_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          args=(--mac --publish never)
+          if [[ -n "$CSC_LINK" || -n "$CSC_INSTALLER_LINK" ]]; then
+            : "${CSC_LINK:?Missing Developer ID Application certificate}"
+            : "${CSC_INSTALLER_LINK:?Missing Developer ID Installer certificate}"
+            : "${APPLE_TEAM_ID:?Missing Apple team ID}"
+            args+=("-c.mac.identity=$APPLE_TEAM_ID" "-c.pkg.identity=$APPLE_TEAM_ID" "-c.forceCodeSigning=true")
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD CSC_INSTALLER_LINK CSC_INSTALLER_KEY_PASSWORD
+            unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          fi
+          # The pkg target uses the same intermediate distribution.xml for both architectures.
+          for arch in x64 arm64; do
+            npx electron-builder "${args[@]}" "--$arch"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: dggr-${{ matrix.os }}
           path: |
             dist/*.exe
             dist/*.dmg
+            dist/*.pkg
             dist/*.zip
             dist/*.AppImage
             dist/*.deb
@@ -72,15 +99,21 @@ jobs:
           DGGR_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           DGGR_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           DGGR_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --console=plain
+        run: ./gradlew testDebugUnitTest assembleRelease --console=plain
       - name: Remove the signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/dggr-release.p12"
       - name: Name the APK after the version
         run: |
           version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Release tag $GITHUB_REF_NAME differs from the DGGr version $version"
+            exit 1
+          fi
           apk=android/app/build/outputs/apk/release/app-release.apk
           test -f "$apk" || { echo "::error::no signed APK (check the signing secrets)"; exit 1; }
+          apk_version=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-name "$apk")
+          test "$apk_version" = "$version" || { echo "::error::APK version $apk_version differs from release version $version"; exit 1; }
           mkdir -p out
           cp "$apk" "out/DGGr-${version}-android.apk"
       - uses: actions/upload-artifact@v7

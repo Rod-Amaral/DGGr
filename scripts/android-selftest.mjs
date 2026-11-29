@@ -544,6 +544,26 @@ async function main() {
     popup,
   );
   await pageShot('update-popup');
+  check(
+    'updates: the Android installer rejects the installed version before opening a system screen',
+    await R(`const result = await b.installRelease('v' + (await b.appInfo()).version);
+      return !result.ok && /newer/.test(result.message);`),
+  );
+  await R(`const install = b.installRelease; const test = window.__releaseTest;
+    test.installs = []; test.restoreInstall = () => { b.installRelease = install; };
+    b.installRelease = async (tag) => {
+      test.installs.push(tag); return { ok: true, message: 'Test installer opened' };
+    };
+    document.querySelector('.update-dialog [data-action=install-release]').click();`);
+  check(
+    'updates: the notification hands the release to Android and displays its response',
+    await waitFor(
+      () =>
+        R(`return window.__releaseTest.installs.join() === 'v99.0.0' &&
+      document.querySelector('.update-dialog .update-install-status').textContent === 'Test installer opened';`),
+      4000,
+    ),
+  );
   const closed = await pressBack(() => R("return !document.querySelector('.update-dialog')"));
   check('updates: back closes the pop-up and keeps the app open', closed && resumed());
   check('updates: the pop-up is remembered', (await R('return (await b.prefs.get()).releaseNotified')) === 'v99.0.0');
@@ -567,6 +587,18 @@ async function main() {
     ),
   );
   await R(`c.updates.closeDialog(); c.menus.get('settings').hide();
+    c.menus.get('settings').show();
+    document.querySelector('.update-banner [data-action=install-release]').click();`);
+  check(
+    'updates: Settings hands the newer release to the Android installer',
+    await waitFor(
+      () =>
+        R(`return window.__releaseTest.installs.join() === 'v99.0.0,v99.0.1' &&
+      document.querySelector('.update-banner .update-install-status').textContent === 'Test installer opened';`),
+      4000,
+    ),
+  );
+  await R(`c.menus.get('settings').hide(); window.__releaseTest.restoreInstall();
     window.__releaseTest.restore(); delete window.__releaseTest;`);
 
   // Skins: built-ins, Matrix, and a user's own skin stored by the native side.

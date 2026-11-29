@@ -2,7 +2,8 @@ import type { Chat } from '../../chat';
 import type { AppPrefKey, AppPrefs } from '../../../shared/ipc';
 import type { SettingValue } from '../../core/settings';
 import { LITTERBOX_EXPIRIES, UPLOAD_HOSTS } from '../../../shared/uploads';
-import { append, h } from '../dom';
+import { h } from '../dom';
+import { ReleaseActions } from '../update-check';
 import { Menu } from './base';
 
 type Field =
@@ -93,12 +94,22 @@ export class SettingsMenu extends Menu {
   private expiryRow!: HTMLElement;
   private skinSelect!: HTMLSelectElement;
 
-  private updateBanner: HTMLElement;
+  private readonly updateBanner: HTMLElement;
+  private readonly updateTitle = h('p', { class: 'update-banner-title', 'aria-live': 'polite' });
+  private readonly updateSummary = h('ul', { class: 'update-summary' });
+  private readonly updateActions: ReleaseActions;
 
   constructor(chat: Chat, button: HTMLElement) {
     super(chat, 'settings', 'Settings', { button, className: 'settings-menu' });
     // A newer DGGr release, at the top while the app is older (ui/update-check.ts).
-    this.updateBanner = h('section', { class: 'update-banner', hidden: true, role: 'status' });
+    this.updateActions = new ReleaseActions(chat.updates);
+    this.updateBanner = h(
+      'section',
+      { class: 'update-banner', hidden: true, 'aria-label': 'Available update' },
+      this.updateTitle,
+      this.updateSummary,
+      this.updateActions.el,
+    );
     this.body.append(this.updateBanner);
     chat.updates.onChange(() => this.renderUpdate());
     for (const section of SECTIONS) {
@@ -119,35 +130,12 @@ export class SettingsMenu extends Menu {
   private renderUpdate(): void {
     const release = this.chat.updates.latest;
     this.updateBanner.hidden = !release;
-    if (!release) {
-      this.updateBanner.replaceChildren();
-      return;
-    }
-    const see = h(
-      'button',
-      { class: 'btn btn-primary small', type: 'button', dataset: { action: 'see-release' } },
-      'See what’s new',
-    );
-    see.addEventListener('click', () => this.chat.updates.open(release));
-    const summary = release.summary.length
-      ? h(
-          'ul',
-          { class: 'update-summary' },
-          release.summary.map((s) => h('li', null, s)),
-        )
-      : null;
-    this.updateBanner.replaceChildren();
-    append(
-      this.updateBanner,
-      h(
-        'p',
-        { class: 'update-banner-title' },
-        `DGGr ${release.version} is available`,
-        this.chat.updates.currentVersion ? ` (you have ${this.chat.updates.currentVersion})` : '',
-      ),
-      summary,
-      see,
-    );
+    this.updateActions.render(release);
+    if (!release) return;
+    const title = `DGGr ${release.version} is available (you have ${this.chat.updates.currentVersion})`;
+    if (this.updateTitle.textContent !== title) this.updateTitle.textContent = title;
+    this.updateSummary.hidden = !release.summary.length;
+    this.updateSummary.replaceChildren(...release.summary.map((item) => h('li', null, item)));
   }
 
   /** An app preference (not synced to destiny.gg), shown with the chat settings it belongs to. */

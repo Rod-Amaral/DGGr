@@ -10,9 +10,11 @@ import android.content.SharedPreferences;
 import android.content.Intent;
 import android.database.Cursor;
 import android.content.pm.PackageInfo;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.util.Base64;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -25,6 +27,7 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
@@ -51,9 +54,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
 import okhttp3.Call;
@@ -86,6 +91,10 @@ public class DggNativePlugin extends Plugin {
             "api-v2.rustlesearch.dev", "youtube.com", "www.youtube.com", "api.fxtwitter.com",
             // New-release check (src/renderer/core/releases.ts).
             "api.github.com"));
+    // Dedicated native update path only. These hosts never enter the renderer HTTP proxy.
+    static final String RELEASE_ORIGIN = "https://github.com";
+    static final Set<String> RELEASE_ASSET_HOSTS = new HashSet<>(Arrays.asList(
+            "release-assets.githubusercontent.com", "objects.githubusercontent.com"));
     private static final Set<String> FORBIDDEN_HEADERS = new HashSet<>(Arrays.asList(
             "cookie", "host", "content-length", "origin", "referer", "connection", "user-agent"));
     private static final Pattern LOGIN_KEY = Pattern.compile("^[A-Za-z0-9]{10,64}$");
@@ -802,6 +811,101 @@ public class DggNativePlugin extends Plugin {
             r.put("error", "Couldn't read that image.");
         }
         call.resolve(r);
+    }
+
+    // --------------------------------------------------------- release updates
+
+    private final AtomicBoolean installingRelease = new AtomicBoolean();
+    private File pendingApk;
+
+    private static void installResult(PluginCall call, boolean ok, String message) {
+        if (call == null) return;
+        JSObject result = new JSObject();
+        result.put("ok", ok);
+        result.put("message", message);
+        call.resolve(result);
+    }
+
+    private void finishInstallRequest(PluginCall call, boolean ok, String message) {
+        pendingApk = null;
+        installingRelease.set(false);
+        installResult(call, ok, message);
+    }
+
+    @PluginMethod
+    public void installRelease(PluginCall call) {
+        if (!installingRelease.compareAndSet(false, true)) {
+            installResult(call, false, "An update is already in progress.");
+            return;
+        }
+        Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            finishInstallRequest(call, false, "Return to DGGr and tap Update again.");
+            return;
+        }
+        Context context = getContext().getApplicationContext();
+        String tag = call.getString("tag", "");
+        new Thread(() -> {
+            try {
+                File apk = ReleaseApk.prepare(context, plain, tag);
+                activity.runOnUiThread(() -> presentVerifiedApk(call, apk));
+            } catch (ReleaseApk.Refused e) {
+                finishInstallRequest(call, false, e.getMessage());
+            } catch (Exception unavailable) {
+                finishInstallRequest(call, false, "Couldn’t download and verify the DGGr update. Try again.");
+            }
+        }, "DGGr APK download").start();
+    }
+
+    // Native UI handoff after download and verification; only installRelease is exposed to JavaScript.
+    void presentVerifiedApk(PluginCall call, File apk) {
+        Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || Boolean.FALSE.equals(visible)) {
+            finishInstallRequest(call, false, "Return to DGGr and tap Update again.");
+            return;
+        }
+        pendingApk = apk;
+        if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls()) {
+            Intent permission = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.fromParts("package", activity.getPackageName(), null));
+            try {
+                startActivityForResult(call, permission, "installPermissionResult");
+            } catch (RuntimeException unavailable) {
+                finishInstallRequest(call, false, "Allow DGGr to install apps in Android settings, then tap Update again.");
+            }
+        } else {
+            openReleaseInstaller(call);
+        }
+    }
+
+    @ActivityCallback
+    private void installPermissionResult(PluginCall call, ActivityResult result) {
+        if (call == null || pendingApk == null || (Build.VERSION.SDK_INT >= 26 && !getContext().getPackageManager().canRequestPackageInstalls())) {
+            finishInstallRequest(call, false, "Allow DGGr to install apps, then return and tap Update again.");
+            return;
+        }
+        openReleaseInstaller(call);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void openReleaseInstaller(PluginCall call) {
+        Context context = getContext();
+        try {
+            Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", pendingApk);
+            Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            // Restrict this single-file grant to the system's package installer.
+            List<ResolveInfo> installers = context.getPackageManager().queryIntentActivities(install,
+                    PackageManager.MATCH_SYSTEM_ONLY | PackageManager.MATCH_DEFAULT_ONLY);
+            if (installers.isEmpty()) throw new IllegalStateException("no system installer");
+            ResolveInfo system = installers.get(0);
+            install.setClassName(system.activityInfo.packageName, system.activityInfo.name);
+            getActivity().startActivity(install);
+            finishInstallRequest(call, true, "Confirm the DGGr update in Android’s installer.");
+        } catch (RuntimeException unavailable) {
+            finishInstallRequest(call, false, "Couldn’t open the Android package installer. Try again.");
+        }
     }
 
     // -------------------------------------------------------------------- misc

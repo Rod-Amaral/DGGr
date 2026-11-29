@@ -23,8 +23,11 @@ const common = {
 await Promise.all([
   build({
     ...common,
-    entryPoints: [join(root, 'src/main/main.ts')],
-    outfile: join(out, 'main.js'),
+    entryPoints: {
+      main: join(root, 'src/main/main.ts'),
+      'portable-worker': join(root, 'src/main/portable-worker.ts'),
+    },
+    outdir: out,
     platform: 'node',
     target: 'node22',
     format: 'cjs',

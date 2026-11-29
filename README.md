@@ -10,16 +10,18 @@ The desktop and Android apps run the same chat client, so they behave the same. 
 
 Get the latest version from [**Releases**](https://github.com/Rod-Amaral/DGGr/releases/latest):
 
-| Platform | File                                                        |
-| -------- | ----------------------------------------------------------- |
-| Windows  | `DGGr-X.Y.Z-win-x64.exe` (installer) or `-portable.exe`     |
-| macOS    | `.dmg` or `.zip`, for Apple Silicon (arm64) and Intel (x64) |
-| Linux    | `.AppImage`, `.deb` or `.tar.gz`                            |
-| Android  | `DGGr-X.Y.Z-android.apk` (Android 7 or newer)               |
+| Platform | File                                                                |
+| -------- | ------------------------------------------------------------------- |
+| Windows  | `DGGr-X.Y.Z-win-x64.exe` (installer) or `-portable.exe`             |
+| macOS    | `.pkg`, `.dmg` or `.zip`, for Apple Silicon (arm64) and Intel (x64) |
+| Linux    | `.AppImage`, `.deb` or `.tar.gz`                                    |
+| Android  | `DGGr-X.Y.Z-android.apk` (Android 7 or newer)                       |
 
 - **Windows:** the builds aren't code-signed, so SmartScreen warns. Choose **More info › Run anyway**.
-- **macOS:** right-click the app › **Open**. If macOS says it's "damaged", run `xattr -cr "/Applications/DGGr.app"`.
+- **macOS:** open the package in Installer and follow its prompts. Gatekeeper may block an unsigned release.
 - **Android:** open the APK and allow installing apps from that source. Every release is signed with the same key, so updates install over the previous version and keep your login and settings.
+
+When a newer release is available, select **Update** in the notification or at the top of **Settings**. DGGr downloads and verifies the package for your installation. Follow any system installer prompts. Portable Windows and standalone Linux installations restart using the updated launcher.
 
 ## Features
 

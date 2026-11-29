@@ -147,6 +147,7 @@ export function createAndroidBridge(): DesktopBridge {
       onChanged: (listener: () => void) => authChanged.on(listener),
     },
     openExternal: (url: string) => void DggNative.openUrl({ url: String(url) }),
+    installRelease: (tag: string) => DggNative.installRelease({ tag }),
     openDggPage: (url: string) => void DggNative.openUrl({ url: String(url) }),
     attention: () => {},
     focusWindow: () => {},

@@ -51,6 +51,8 @@ import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
 import { exportSkinFile, importSkinFile, pickSkinImage, SkinStore } from './skin-store';
 import { SKIN_ID_RE } from '../shared/skin-files';
 import { isReleaseTag } from '../renderer/core/releases';
+import { PORTABLE_FAILURE_ARG } from './portable-worker';
+import { createDesktopInstaller } from './desktop-release';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -68,6 +70,7 @@ const APP_URL = `${APP_SCHEME}://${APP_HOST}/index.html`;
 const ROOT = __dirname; // dist-app/
 const RENDERER_DIR = path.join(ROOT, 'renderer');
 const ICON_PATH = path.join(ROOT, 'icon.png');
+let releaseInstaller: ReturnType<typeof createDesktopInstaller> | null = null;
 
 /** destiny.gg pages that need the logged-in session open in an app window. */
 const IN_APP_DGG_PATHS = ['/profile', '/subscribe', '/donate', '/register'];
@@ -1217,6 +1220,11 @@ function registerIpc(): void {
   ipcMain.on(IPC.prefsSetLitterboxExpiry, (event, id: unknown) => fromChatUi(event) && setLitterboxExpiry(id));
   ipcMain.on(IPC.prefsSetSkin, (event, id: unknown) => fromChatUi(event) && setSkin(id));
   ipcMain.on(IPC.prefsSetReleaseNotified, (event, tag: unknown) => fromChatUi(event) && setReleaseNotified(tag));
+  ipcMain.handle(IPC.installRelease, (event, tag: unknown) => {
+    if (!fromChatUi(event)) return { ok: false, message: 'Updates are only available from the chat window.' };
+    if (!releaseInstaller) return { ok: false, message: 'In-app installation is available in packaged DGGr releases.' };
+    return releaseInstaller.install(tag);
+  });
   ipcMain.handle(IPC.skinsList, (event) => (fromChatUi(event) ? skinStore().list() : []));
   ipcMain.handle(IPC.skinsSave, (event, id: unknown, json: unknown) =>
     fromChatUi(event) ? skinStore().save(id, json) : false,
@@ -1439,6 +1447,7 @@ function buildMenu(): void {
 app.on('second-instance', () => focusMainWindow());
 
 app.whenReady().then(() => {
+  if (app.isPackaged) releaseInstaller = createDesktopInstaller();
   loadSettings();
   setupDggSession();
   setupAppSession();
@@ -1470,6 +1479,15 @@ app.whenReady().then(() => {
   buildMenu();
   // Started by the OS at login: stay in the tray (only if there is a tray to come back from).
   createMainWindow(hasTray && launchedHidden());
+  if (process.env.PORTABLE_EXECUTABLE_FILE && process.argv.includes(PORTABLE_FAILURE_ARG)) {
+    void dialog.showMessageBox({
+      type: 'warning',
+      title: 'DGGr update',
+      message: 'The portable update could not finish.',
+      detail:
+        'The previous version has reopened. Close any other copies, check that the folder is writable, and try Update in Settings again.',
+    });
+  }
   powerMonitor.on('shutdown', () => {
     quitting = true;
     app.quit();
@@ -1506,6 +1524,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  releaseInstaller?.stop();
   quitting = true;
   persistAll();
   socket.disconnect();

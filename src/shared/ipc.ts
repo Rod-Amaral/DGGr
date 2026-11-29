@@ -28,6 +28,7 @@ export const IPC = {
   focusWindow: 'dgg:focus-window',
   setUnread: 'dgg:set-unread',
   appInfo: 'dgg:app-info',
+  installRelease: 'dgg:install-release',
   windowShown: 'dgg:window-shown',
   menuCommand: 'dgg:menu-command',
   cookieSubmit: 'dgg:cookie-login',
@@ -98,6 +99,12 @@ export interface AppInfo {
 }
 
 export type NotificationKind = 'mention' | 'whisper';
+
+/** Installation is handed to the platform. The OS may still ask the user to confirm. */
+export interface ReleaseInstallResult {
+  ok: boolean;
+  message: string;
+}
 
 /** A desktop notification the chat asks the main process to show. */
 export interface DesktopNotification {
@@ -184,6 +191,8 @@ export interface DesktopBridge {
   focusWindow(): void;
   setUnread(count: number): void;
   appInfo(): Promise<AppInfo>;
+  /** Fetch and verify the official package for a newer release on this device. */
+  installRelease(tag: string): Promise<ReleaseInstallResult>;
   /** The chat has returned from the tray, a minimized window, or the Android background. */
   onWindowShown(listener: () => void): () => void;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;

@@ -18,15 +18,23 @@ import { autoFocus, h } from './dom';
 const FIRST_CHECK_MS = 5_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 
+interface InstallState {
+  tag: string;
+  phase: 'preparing' | 'failed' | 'handed-off';
+  message: string;
+}
+
 export class UpdateChecker {
   /** The newer release, while there is one (drives the Settings banner). */
   latest: LatestRelease | null = null;
   currentVersion = '';
   private listeners = new Set<() => void>();
   private dialog: HTMLElement | null = null;
+  private dialogActions: ReleaseActions | null = null;
   private inFlight: Promise<void> | null = null;
   private pending: LatestRelease | null = null;
   private notified = '';
+  installState: InstallState | null = null;
 
   constructor(private readonly chat: Chat) {}
 
@@ -38,6 +46,11 @@ export class UpdateChecker {
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  private changed(): void {
+    this.dialogActions?.render();
+    for (const l of [...this.listeners]) l();
   }
 
   /** Concurrent triggers share the lookup. A known release can be shown as soon as the window returns, even offline. */
@@ -80,7 +93,7 @@ export class UpdateChecker {
     const { banner, popup } = updateDecision(release, info.version, this.notified);
     this.latest = banner ? release : null;
     this.pending = popup ? release : null;
-    for (const l of [...this.listeners]) l();
+    this.changed();
   }
 
   private async showPendingIfVisible(): Promise<void> {
@@ -100,28 +113,36 @@ export class UpdateChecker {
     this.chat.bridge.openExternal(release.url);
   }
 
+  /** Only the Update button initiates a download. Both views share the same attempt and its result. */
+  async install(release: LatestRelease): Promise<void> {
+    if (this.installState?.phase === 'preparing' || this.latest?.tag !== release.tag) return;
+    const tag = release.tag;
+    this.installState = { tag, phase: 'preparing', message: `Getting DGGr ${release.version} ready to install…` };
+    this.changed();
+    const retry = 'DGGr couldn’t start the update. Try again, or download it from the GitHub release page.';
+    try {
+      const result = await this.chat.bridge.installRelease(tag);
+      this.installState = {
+        tag,
+        phase: result.ok ? 'handed-off' : 'failed',
+        message: result.message || (result.ok ? 'Continue with the update on your device.' : retry),
+      };
+    } catch {
+      this.installState = { tag, phase: 'failed', message: retry };
+    }
+    this.changed();
+  }
+
   private showDialog(release: LatestRelease): void {
-    this.dialog?.remove();
-    const close = () => {
-      this.dialog?.remove();
-      this.dialog = null;
-    };
-    const see = h(
-      'button',
-      { class: 'btn btn-primary', type: 'button', dataset: { action: 'see-release' } },
-      'See what’s new',
-    );
-    see.addEventListener('click', () => {
-      this.open(release);
-      close();
-    });
-    const later = h('button', { class: 'btn', type: 'button', dataset: { action: 'later' } }, 'Later');
-    later.addEventListener('click', close);
+    this.closeDialog();
+    const close = () => this.closeDialog();
+    const actions = new ReleaseActions(this, close);
+    actions.render(release);
     const card = h(
       'div',
       { class: 'update-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'update-dialog-title' },
       h('h3', { id: 'update-dialog-title' }, `DGGr ${release.version} is out`),
-      h('p', { class: 'muted' }, `You have ${this.currentVersion}. Download the new version from GitHub.`),
+      h('p', { class: 'muted' }, `You have ${this.currentVersion}.`),
       release.summary.length
         ? h(
             'ul',
@@ -129,7 +150,7 @@ export class UpdateChecker {
             release.summary.map((s) => h('li', null, s)),
           )
         : null,
-      h('div', { class: 'btn-row' }, see, later),
+      actions.el,
     );
     const backdrop = h('div', { class: 'update-dialog-backdrop' }, card);
     backdrop.addEventListener('mousedown', (e) => {
@@ -139,8 +160,9 @@ export class UpdateChecker {
       if (e.key === 'Escape') close();
     });
     this.dialog = backdrop;
+    this.dialogActions = actions;
     this.chat.layout.root.append(backdrop);
-    autoFocus(see);
+    autoFocus(actions.notes);
   }
 
   /** The pop-up, while it's open (the Android back gesture closes it). */
@@ -151,5 +173,52 @@ export class UpdateChecker {
   closeDialog(): void {
     this.dialog?.remove();
     this.dialog = null;
+    this.dialogActions = null;
+  }
+}
+
+/** Keep the same controls and live region mounted as release checks or downloads finish. */
+export class ReleaseActions {
+  readonly el: HTMLElement;
+  readonly notes: HTMLButtonElement;
+  private readonly update: HTMLButtonElement;
+  private readonly status = h('p', { class: 'update-install-status', role: 'status', 'aria-live': 'polite' });
+  private release: LatestRelease | null = null;
+
+  constructor(
+    private readonly checker: UpdateChecker,
+    close?: () => void,
+  ) {
+    this.update = h('button', { class: 'btn btn-primary', type: 'button', dataset: { action: 'install-release' } });
+    this.update.addEventListener('click', () => {
+      if (this.release) void checker.install(this.release);
+    });
+    this.notes = h('button', { class: 'btn', type: 'button', dataset: { action: 'see-release' } }, 'See what’s new');
+    this.notes.addEventListener('click', () => {
+      if (this.release) checker.open(this.release);
+      close?.();
+    });
+    const later = close
+      ? h('button', { class: 'btn', type: 'button', dataset: { action: 'later' }, on: { click: close } }, 'Later')
+      : null;
+    this.el = h(
+      'div',
+      { class: 'update-actions' },
+      this.status,
+      h('div', { class: 'btn-row' }, this.update, this.notes, later),
+    );
+  }
+
+  render(release = this.release): void {
+    this.release = release;
+    const attempt = this.checker.installState;
+    const busy = attempt?.phase === 'preparing';
+    const state = busy || attempt?.tag === release?.tag ? attempt : null;
+    const labels = { preparing: 'Preparing…', failed: 'Try again', 'handed-off': 'Retry update' };
+    this.update.disabled = !release || this.checker.latest?.tag !== release.tag || busy;
+    const label = state ? labels[state.phase] : 'Update';
+    if (this.update.textContent !== label) this.update.textContent = label;
+    const message = state?.message ?? '';
+    if (this.status.textContent !== message) this.status.textContent = message;
   }
 }

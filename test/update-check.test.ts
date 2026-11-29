@@ -6,12 +6,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Chat } from '../src/renderer/chat';
 import { LATEST_RELEASE_API, type LatestRelease } from '../src/renderer/core/releases';
-import type { AppPrefs, HttpRequest, HttpResponse } from '../src/shared/ipc';
+import type { AppPrefs, HttpRequest, HttpResponse, ReleaseInstallResult } from '../src/shared/ipc';
 import { UpdateChecker } from '../src/renderer/ui/update-check';
 
 interface Fake {
   requests: HttpRequest[];
   opened: string[];
+  installs: string[];
+  install: () => Promise<ReleaseInstallResult>;
   notified: string[];
   shown: string[];
   prefs: Partial<AppPrefs>;
@@ -24,6 +26,8 @@ function setup(over: Partial<Fake> = {}) {
   const fake: Fake = {
     requests: [],
     opened: [],
+    installs: [],
+    install: async () => ({ ok: true, message: 'Continue in the installer.' }),
     notified: [],
     shown: [],
     prefs: { releaseNotified: '' },
@@ -46,6 +50,10 @@ function setup(over: Partial<Fake> = {}) {
       },
     },
     openExternal: (url: string) => fake.opened.push(url),
+    installRelease: (tag: string) => {
+      fake.installs.push(tag);
+      return fake.install();
+    },
   };
   const chat = { bridge } as unknown as Chat;
   const checker = new UpdateChecker(chat);
@@ -214,6 +222,72 @@ describe('UpdateChecker', () => {
     await checker.check();
     checker.open(checker.latest!);
     expect(fake.opened).toEqual(['https://github.com/Rod-Amaral/DGGr/releases/tag/v9.0.0']);
+    expect(fake.installs).toEqual([]);
+  });
+
+  it('only a click starts the installer, and both views share one pending attempt across checks', async () => {
+    let finish!: (result: ReleaseInstallResult) => void;
+    const { checker, fake } = setup({ install: () => new Promise((resolve) => (finish = resolve)) });
+    await checker.check();
+    expect(fake.installs).toEqual([]);
+    const release = checker.latest!;
+    const done = checker.install(release);
+    expect(checker.installState).toMatchObject({ tag: release.tag, phase: 'preparing' });
+    checker.closeDialog();
+    await checker.check();
+    await checker.install(checker.latest!);
+    expect(fake.installs).toEqual([release.tag]);
+    finish({ ok: true, message: 'Finish the update in the installer.' });
+    await done;
+    expect(checker.installState).toEqual({
+      tag: release.tag,
+      phase: 'handed-off',
+      message: 'Finish the update in the installer.',
+    });
+    await checker.check();
+    expect(fake.installs).toEqual([release.tag]);
+    expect(fake.shown).toEqual([release.tag]);
+    // A user who cancelled the OS installer can explicitly try again.
+    fake.install = async () => ({ ok: true, message: 'Installer opened.' });
+    await checker.install(release);
+    expect(fake.installs).toEqual([release.tag, release.tag]);
+  });
+
+  it('keeps an actionable result on a cancellation or a bridge failure and permits retry', async () => {
+    const { checker, fake } = setup({ install: async () => ({ ok: false, message: 'Installation was cancelled.' }) });
+    await checker.check();
+    const release = checker.latest!;
+    await checker.install(release);
+    expect(checker.installState).toMatchObject({ phase: 'failed', message: 'Installation was cancelled.' });
+    fake.install = async () => {
+      throw new Error('private implementation detail');
+    };
+    await checker.install(release);
+    expect(checker.installState?.phase).toBe('failed');
+    expect(checker.installState?.message).toContain('Try again');
+    expect(checker.installState?.message).not.toContain('private');
+    expect(fake.installs).toEqual([release.tag, release.tag]);
+    expect(fake.shown).toEqual([release.tag]);
+  });
+
+  it('ignores actions for a stale release and serializes installs when a newer release arrives', async () => {
+    let finish!: (result: ReleaseInstallResult) => void;
+    const { checker, fake } = setup({ install: () => new Promise((resolve) => (finish = resolve)) });
+    await checker.check();
+    const older = checker.latest!;
+    const pending = checker.install(older);
+    fake.response = async () => ok({ tag_name: 'v9.1.0' });
+    await checker.check();
+    const latest = checker.latest!;
+    await checker.install(latest);
+    finish({ ok: false, message: 'Cancelled.' });
+    await pending;
+    await checker.install(older);
+    expect(fake.installs).toEqual([older.tag]);
+    fake.install = async () => ({ ok: true, message: 'Installer opened.' });
+    await checker.install(latest);
+    expect(fake.installs).toEqual([older.tag, latest.tag]);
+    expect(checker.installState?.tag).toBe(latest.tag);
   });
 
   it('listeners can unsubscribe', async () => {

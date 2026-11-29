@@ -1,18 +1,22 @@
 import { net, type Session } from 'electron';
 import type { HttpRequest, HttpResponse } from '../shared/ipc';
+import { RELEASE_CDN_HOSTS, RELEASE_DOWNLOAD_HOST } from '../shared/release-hosts';
 
-/** Hosts the chat client may talk to. Everything else is refused. */
-const ALLOWED_HOSTS = new Set([
-  'www.destiny.gg',
-  'destiny.gg',
-  'cdn.destiny.gg',
-  'r2cdn.destiny.gg',
-  'api-v2.rustlesearch.dev',
-  'youtube.com',
-  'www.youtube.com',
-  'api.fxtwitter.com',
+/** The renderer HTTP proxy and the native package installer have different host permissions. */
+const ALLOWED_HOSTS = new Map<string, 'http' | 'installer'>([
+  ['www.destiny.gg', 'http'],
+  ['destiny.gg', 'http'],
+  ['cdn.destiny.gg', 'http'],
+  ['r2cdn.destiny.gg', 'http'],
+  ['api-v2.rustlesearch.dev', 'http'],
+  ['youtube.com', 'http'],
+  ['www.youtube.com', 'http'],
+  ['api.fxtwitter.com', 'http'],
   // New-release check: GitHub's public "latest release" of the DGGr repository (core/releases.ts).
-  'api.github.com',
+  ['api.github.com', 'http'],
+  // Only the native release installer retrieves binaries from GitHub and its asset CDN.
+  [RELEASE_DOWNLOAD_HOST, 'installer'],
+  ...Array.from(RELEASE_CDN_HOSTS, (host) => [host, 'installer'] as const),
 ]);
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -33,7 +37,7 @@ export function isAllowedUrl(raw: string): URL | null {
     return null;
   }
   if (url.protocol !== 'https:' || url.username || url.password) return null;
-  if (!ALLOWED_HOSTS.has(url.hostname)) return null;
+  if (ALLOWED_HOSTS.get(url.hostname) !== 'http') return null;
   return url;
 }
 

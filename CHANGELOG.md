@@ -6,6 +6,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Added
 
+- **Update** in the new-release notice and Settings downloads the matching GitHub release and starts the update on desktop and Android.
 - Three built-in skins inspired by ChatGPT’s light and dark themes and accent colours: Paper Mint, Blue Hour and Plum Ink.
 - The background picker now keeps animated WebP and animated PNG files moving, alongside GIFs.
 

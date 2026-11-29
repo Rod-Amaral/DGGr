@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { DesktopNotification, NotificationKind } from '../shared/ipc';
+import { tarLauncherPath } from './tar-update';
 
 export interface NotifyOptions {
   title: string;
@@ -223,8 +224,9 @@ export function canStartAtLogin(): boolean {
 }
 
 function executablePath(): string {
+  if (process.platform === 'linux') return process.env.APPIMAGE || tarLauncherPath(process.execPath);
   // Portable Windows builds run from a temp folder; this is the real .exe.
-  return process.env.PORTABLE_EXECUTABLE_FILE || process.env.APPIMAGE || process.execPath;
+  return process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
 }
 
 function linuxAutostartFile(): string {

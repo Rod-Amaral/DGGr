@@ -4,7 +4,7 @@
 // login. Cookies and keys never reach the web view.
 
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import type { HttpRequest, HttpResponse, WsEvent } from '../shared/ipc';
+import type { HttpRequest, HttpResponse, ReleaseInstallResult, WsEvent } from '../shared/ipc';
 import type { LitterboxExpiry } from '../shared/uploads';
 
 export interface DggNativePlugin {
@@ -79,6 +79,7 @@ export interface DggNativePlugin {
 
   /** Opens an http(s) link in the user's browser. */
   openUrl(options: { url: string }): Promise<void>;
+  installRelease(options: { tag: string }): Promise<ReleaseInstallResult>;
   appInfo(): Promise<{ version: string; webView: string; visible: boolean }>;
 }
 

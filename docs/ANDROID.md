@@ -110,6 +110,8 @@ The release workflow (`.github/workflows/release.yml`, job `android`) builds `DG
 
 It's **signed with the DGGr release key**, so each release installs over the previous one and keeps your login and settings.
 
+Tap **Update** in the release notice or the banner at the top of Settings. DGGr downloads the APK into its private cache, checks the GitHub digest, package ID, signing certificate and newer Android version code, then opens the system installer. If prompted, allow DGGr to install apps from this source and return to DGGr. Confirm the update in Android. A cancelled update can be retried from Settings. A debug build uses a different signing key and cannot upgrade in place to the public release APK.
+
 - **On GitHub:** the key is in the repository's Actions secrets: `ANDROID_KEYSTORE_BASE64` (the PKCS12 keystore), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`dggr`) and `ANDROID_KEY_PASSWORD`.
 - **On the maintainer's PC:** it's in `%USERPROFILE%\.dggr-signing\`. `android/keystore.properties` (git-ignored, paths only) points Gradle at it, so `npm run android:release` builds the same signed APK locally.
 - **Back up that folder** (e.g. in a password manager). Losing the key means future releases can't update existing installs.

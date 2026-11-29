@@ -1589,6 +1589,18 @@ module.exports = function selftest(ctx) {
         dialog,
       );
       await shot(wc, '11-update-popup');
+      // Exercise real preload → main IPC. The development app has no eligible installed package.
+      await R("document.querySelector('.update-dialog [data-action=install-release]').click()");
+      check(
+        'updates: the notification Update button reports the native installation result',
+        await waitFor(
+          () =>
+            R(`const d = document.querySelector('.update-dialog');
+          return d?.querySelector('[data-action=install-release]').textContent === 'Try again' &&
+            d.querySelector('.update-install-status').textContent.includes('packaged');`),
+          4000,
+        ),
+      );
       check(
         'updates: the pop-up is remembered on disk at once',
         await waitFor(() => settings().releaseNotified === 'v99.0.0', 3000),
@@ -1628,6 +1640,20 @@ module.exports = function selftest(ctx) {
         banner,
       );
       const beforeBanner = opened.length;
+      await R(`window.__installTags = [];
+        c.bridge = { ...c.bridge, installRelease: async (tag) => {
+          window.__installTags.push(tag); return { ok: true, message: 'Test installer opened' };
+        } };
+        document.querySelector('.update-banner [data-action=install-release]').click();`);
+      check(
+        'updates: Settings hands the displayed tag to the installer and shows its status',
+        await waitFor(
+          () =>
+            R(`return JSON.stringify(window.__installTags) === '["v99.0.0"]' &&
+          document.querySelector('.update-banner .update-install-status').textContent === 'Test installer opened';`),
+          4000,
+        ),
+      );
       await R(
         "document.querySelector('[data-menu=settings] .update-banner [data-action=see-release]').click(); return true",
       );
