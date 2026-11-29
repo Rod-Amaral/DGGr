@@ -1,7 +1,7 @@
 {
   "name": "dggr",
   "productName": "DGGr",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "description": "Standalone desktop client for destiny.gg chat",
   "homepage": "https://www.destiny.gg",
   "repository": {

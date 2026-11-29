@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-11-29
+
 ### Added
 
 - **Skins**, on desktop and Android. **Settings › Skin** picks one; **Customize skins…** (desktop: also **View › Skins…**) opens the editor. A skin can change:
