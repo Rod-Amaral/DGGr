@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-11-29
+
 ### Added
 
 - **Upload button** (right of the emotes and whispers buttons, also **File › Upload a File…**, `Ctrl+Shift+U`). It opens a file host in an app window: femboy.beauty by default, or Imgur or Litterbox (Settings › App, or **File › Upload Site**). When the upload finishes, the app takes the link from the site's response, adds it to the message you're writing and closes the window. The upload window has its own session, so the sites never see your destiny.gg login.
