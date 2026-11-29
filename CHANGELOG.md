@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.1.2] - 2026-11-29
+
 ### Added
 
 - **More built-in skins:**
