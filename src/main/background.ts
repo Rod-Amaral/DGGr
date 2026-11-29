@@ -27,6 +27,8 @@ export interface BackgroundDeps {
   iconPath: string;
   /** Show and focus the chat window. */
   show(): void;
+  /** Open another chat window. */
+  newWindow(): void;
   /** Hide the window if it is focused, otherwise show it (tray click). */
   toggle(): void;
   quit(): void;
@@ -96,6 +98,7 @@ export class Background {
     this.tray.setToolTip(parts.length ? `DGGr — ${parts.join(', ')}` : 'DGGr');
     const menu = Menu.buildFromTemplate([
       { label: 'Open DGGr', click: () => this.deps.show() },
+      { label: 'New Window', click: () => this.deps.newWindow() },
       { type: 'separator' },
       {
         label: 'Notify When Mentioned',
@@ -142,7 +145,8 @@ export class Background {
 
   // --- notifications -----------------------------------------------------
 
-  notify(n: DesktopNotification): void {
+  /** `onClick`: where a click goes (the window that asked); defaults to `deps.onNotificationClick`. */
+  notify(n: DesktopNotification, onClick?: (kind: NotificationKind, nick: string | undefined) => void): void {
     const title = String(n.title ?? '').slice(0, 120);
     const body = String(n.body ?? '').slice(0, MAX_TEXT);
     if (!title) return;
@@ -153,7 +157,7 @@ export class Background {
     }
     this.notifier({ title, body }, () => {
       this.deps.show();
-      this.deps.onNotificationClick(n.kind, nick);
+      (onClick ?? this.deps.onNotificationClick)(n.kind, nick);
     });
   }
 

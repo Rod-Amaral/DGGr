@@ -52,6 +52,8 @@ export const IPC = {
   skinsExport: 'dgg:skins-export',
   skinsImport: 'dgg:skins-import',
   skinsPickImage: 'dgg:skins-pick-image',
+  /** Main → chat window: another window saved or removed a skin file. */
+  skinsChanged: 'dgg:skins-changed',
 } as const;
 
 /** Events the main process forwards from the chat websocket. */
@@ -232,5 +234,10 @@ export interface DesktopBridge {
     importFile(): Promise<SkinFilePick>;
     /** Pick an image for a background, icon or emote. */
     pickImage(kind: SkinImageKind): Promise<SkinImagePick>;
+    /**
+     * Another window of the app saved or removed a skin file (desktop, with
+     * several chat windows). Android has one window and leaves it out.
+     */
+    onChanged?(listener: () => void): () => void;
   };
 }

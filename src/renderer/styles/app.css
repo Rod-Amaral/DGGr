@@ -2036,6 +2036,13 @@ a {
 .update-summary li + li {
   margin-top: 3px;
 }
+.extra-window-note {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--text-strong);
+}
 .update-banner {
   margin: 0 0 8px;
   padding: 10px 12px;

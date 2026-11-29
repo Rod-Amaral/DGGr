@@ -2,10 +2,14 @@ import { isReleaseTag } from '../renderer/core/releases';
 import type { AppPrefs } from '../shared/ipc';
 import { SKIN_ID_RE } from '../shared/skin-files';
 import { DEFAULT_LITTERBOX_EXPIRY, DEFAULT_UPLOAD_HOST, litterboxExpiry, uploadHost } from '../shared/uploads';
+import { parseExtraWindows, type WindowState } from './window-set';
 
 export interface WindowSettings extends Omit<AppPrefs, 'canStartAtLogin'> {
+  /** The first chat window's position and size. */
   bounds: { x?: number; y?: number; width: number; height: number };
   maximized: boolean;
+  /** Further chat windows that were open, reopened on the next start (window-set.ts). */
+  extraWindows: WindowState[];
   alwaysOnTop: boolean;
   hideMenuBar: boolean;
   zoomFactor: number;
@@ -13,9 +17,10 @@ export interface WindowSettings extends Omit<AppPrefs, 'canStartAtLogin'> {
   trayHintShown: boolean;
 }
 
-const DEFAULT_SETTINGS: WindowSettings = {
+export const DEFAULT_SETTINGS: WindowSettings = {
   bounds: { width: 440, height: 860 },
   maximized: false,
+  extraWindows: [],
   alwaysOnTop: false,
   hideMenuBar: false,
   zoomFactor: 1,
@@ -43,7 +48,7 @@ function isWindowInteger(value: unknown): value is number {
 }
 
 export function parseWindowSettings(json = '{}'): WindowSettings {
-  const settings = { ...DEFAULT_SETTINGS, bounds: { ...DEFAULT_SETTINGS.bounds } };
+  const settings = { ...DEFAULT_SETTINGS, bounds: { ...DEFAULT_SETTINGS.bounds }, extraWindows: [] as WindowState[] };
   let saved: Record<string, unknown>;
   try {
     saved = record(JSON.parse(json));
@@ -78,5 +83,6 @@ export function parseWindowSettings(json = '{}'): WindowSettings {
   if (isReleaseTag(releaseNotified)) settings.releaseNotified = releaseNotified;
   settings.uploadHost = uploadHost(saved.uploadHost).id;
   settings.litterboxExpiry = litterboxExpiry(saved.litterboxExpiry);
+  settings.extraWindows = parseExtraWindows(saved.extraWindows);
   return settings;
 }

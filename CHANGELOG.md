@@ -6,6 +6,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Added
 
+- **Several chat windows** (desktop): File › New Window (Ctrl+Shift+N), the tray menu, the Windows taskbar jump list or starting DGGr again opens another window. Each window has its own connection, tabs, scroll position, chat settings and skin. The main window keeps the saved settings and skin; an extra window starts with a copy and forgets its changes when closed. The windows that were open come back on the next start, where they were.
 - **CRT Monitor** and **Orange CRT** skins: the chat as an old green or amber monitor, with scanlines, glowing text, a faint flicker, a rolling refresh band and a dark tube edge. Names keep the Matrix colours.
 - **CRT Monitor - Real** and **Orange CRT - Real** skins: the same screens as a real monochrome monitor would show them, with names in one colour (told apart by brightness and effect) and emotes tinted in the screen colour.
 - Skins: a new **CRT screen** background type with a strength slider, and **Tint emotes** (Text and motion) to draw emotes and flair icons in shades of one colour. The flicker and rolling band stop when the system asks for reduced motion.

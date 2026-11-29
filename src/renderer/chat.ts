@@ -98,6 +98,12 @@ export class Chat implements RenderContext {
   favoriteEmotes = new Set<string>();
   whispers = new Map<string, WhisperConversation>();
   windows = new Map<string, ChatWindow>();
+  /**
+   * An extra desktop window (File › New Window): it starts with the main
+   * window's chat settings and skin, and keeps its own changes to itself while
+   * it's open. Nothing it changes is saved or uploaded to the dgg profile.
+   */
+  readonly isExtraWindow = new URLSearchParams(globalThis.location?.search ?? '').get('window') === 'extra';
   unresolved: UserMessage[] = [];
   backlogLoading = false;
   subonly = 0;
@@ -439,17 +445,21 @@ export class Chat implements RenderContext {
     if (apply) this.applySettings(false);
   }
 
+  // An extra window's settings live only in memory: the main window's are the saved ones.
   cacheSettings(): void {
+    if (this.isExtraWindow) return;
     this.settingsSync.cache(this.settings);
   }
 
   saveSettings(): void {
+    if (this.isExtraWindow) return;
     this.settingsSync.save(this.settings, this.authenticated ? this.user.id : null);
   }
 
   async loadSettings(): Promise<void> {
     const userId = this.user.id;
-    if (userId === null) return;
+    // An extra window keeps the copy it started with (the main window reads the profile).
+    if (userId === null || this.isExtraWindow) return;
     await this.settingsSync.load(
       userId,
       () => this.api.getSettings(),
@@ -929,7 +939,7 @@ export class Chat implements RenderContext {
     const n = this.totalUnread();
     this.layout.setWhisperBadge(n);
     this.bridge.setUnread(n);
-    const base = 'DGGr';
+    const base = this.isExtraWindow ? 'DGGr (extra window)' : 'DGGr';
     document.title = n > 0 ? `(${n}) ${base}` : base;
   }
 

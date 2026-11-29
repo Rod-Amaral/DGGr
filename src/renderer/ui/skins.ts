@@ -63,6 +63,9 @@ export class SkinManager {
   private readonly tintMatrix: SVGElement;
   private listeners = new Set<() => void>();
   private loaded = false;
+  private diskSyncTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The skin the user chose (AppPrefs.skin), which may be one this window hasn't read yet. */
+  private chosenId: string | null = null;
   private reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
 
   constructor(
@@ -122,6 +125,20 @@ export class SkinManager {
       this.chat.bridge.prefs.get().catch(() => null),
       this.chat.bridge.skins.list().catch(() => [] as string[]),
     ]);
+    this.userSkins = this.parseUserSkins(texts);
+    this.loaded = true;
+    // Both skin pickers change this manager directly, and only the main window saves its
+    // choice (extra windows keep their own skin). Read the preference at startup only, so
+    // a delayed preference broadcast can't move the selection back during an edit.
+    this.chosenId = prefs?.skin ?? DEFAULT_SKIN_ID;
+    this.activate(this.chosenId, false);
+    this.chat.bridge.skins.onChanged?.(() => {
+      clearTimeout(this.diskSyncTimer);
+      this.diskSyncTimer = setTimeout(() => void this.syncFromDisk(), 150);
+    });
+  }
+
+  private parseUserSkins(texts: string[]): Skin[] {
     const skins: Skin[] = [];
     const ids = new Set(BUILTIN_SKINS.map((s) => s.id));
     for (const text of texts) {
@@ -130,11 +147,22 @@ export class SkinManager {
       ids.add(parsed.skin.id);
       skins.push(parsed.skin);
     }
-    this.userSkins = skins.sort((a, b) => a.name.localeCompare(b.name));
-    this.loaded = true;
-    // Both skin pickers change this manager directly. Read the preference at startup only,
-    // so a delayed preference broadcast can't move the selection back during an edit.
-    this.activate(prefs?.skin ?? DEFAULT_SKIN_ID, false);
+    return skins.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /**
+   * Another chat window saved or removed a skin file: list its skins here too,
+   * and show its edits if this window uses that skin. An edit of a built-in in
+   * progress here is left alone.
+   */
+  private async syncFromDisk(): Promise<void> {
+    const texts = await this.chat.bridge.skins.list().catch(() => null);
+    if (!texts) return;
+    this.userSkins = this.parseUserSkins(texts);
+    // The choice can arrive before the new skin's file is read here: use it now.
+    const chosen = this.chosenId ?? this.current.id;
+    if (!this.builtinEdit && (chosen !== this.current.id || !this.isBuiltin(chosen))) this.activate(chosen, false);
+    else this.emit();
   }
 
   get isLoaded(): boolean {
@@ -183,7 +211,9 @@ export class SkinManager {
     this.builtinEdit = null;
     // Built-ins are shared objects: use a copy, so nothing can change them.
     this.current = this.isBuiltin(skin.id) ? cloneSkin(skin) : skin;
-    if (save) {
+    if (save) this.chosenId = this.current.id;
+    // An extra window's skin is its own and isn't saved (nor the emotes-as-text default that comes with it).
+    if (save && !this.chat.isExtraWindow) {
       this.chat.bridge.prefs.setSkin(this.current.id);
       // Picking a skin applies its emotes-as-text default, if it has one; the user can still flip it after.
       if (this.current.text.emotesAsText !== null)
@@ -199,6 +229,13 @@ export class SkinManager {
     this.applyBackground(skin);
     this.applyEmotes(skin);
     if (skin !== this.current) return; // A live preview must not change the saved skin or the picker.
+    // The start-up cache is the main window's skin.
+    if (!this.chat.isExtraWindow) this.cacheCss(skin);
+    document.documentElement.dataset.skin = skin.id;
+    this.emit();
+  }
+
+  private cacheCss(skin: Skin): void {
     try {
       const css = skinCss(skin, { images: false });
       if (css.length <= MAX_CACHE)
@@ -206,8 +243,6 @@ export class SkinManager {
     } catch {
       /* storage full or unavailable: only costs a flash on start */
     }
-    document.documentElement.dataset.skin = skin.id;
-    this.emit();
   }
 
   private applyBackground(skin: Skin): void {
