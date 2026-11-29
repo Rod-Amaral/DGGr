@@ -88,6 +88,7 @@ async function pickDevice() {
       `Refusing to run on ${serial || 'no device'}: only emulators, or a phone set aside for testing with --serial <serial> --test-device (this uninstalls the app and drives it).`,
     );
   }
+  if (!list().includes(serial) && !startedEmulator) throw new Error(`${serial} is not connected (adb devices).`);
   const booted = await waitFor(() => shell('getprop sys.boot_completed') === '1', 180000, 2000);
   if (!booted) throw new Error('The emulator did not finish booting.');
 }
@@ -316,7 +317,10 @@ async function main() {
     }, 8000),
     notificationTitles(),
   );
-  await R("b.prefs.set('notifyMentionsTaggedOnly', true); c.taggedNicks.set('friendb', 'green'); return true");
+  // A reconnect while away (the server's `ME null`) can reset the simulated login: set it again.
+  await R(
+    "c.setUser({ nick: 'AndroidTester', roles: ['USER'], features: [], createdDate: '2020-01-01T00:00:00Z' }); c.applySettings(false); b.prefs.set('notifyMentionsTaggedOnly', true); c.taggedNicks.set('friendb', 'green'); return true",
+  );
   await inject(`MSG ${user('StrangerB', { data: 'AndroidTester hi' })}`);
   await inject(`MSG ${user('FriendB', { data: 'AndroidTester hi' })}`);
   await waitFor(() => notificationTitles().includes('FriendB mentioned you'), 15000);

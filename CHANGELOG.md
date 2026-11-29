@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-11-29
+
 ### Added
 
 - `npm run android:selftest`: end-to-end checks of the Android app in an emulator (guest only), including a screen off/on stress test.
