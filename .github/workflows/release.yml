@@ -30,7 +30,7 @@ jobs:
       - run: node node_modules/electron/install.js
       - run: npm run check
       - run: npx electron-builder ${{ matrix.args }} --publish never
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dggr-${{ matrix.os }}
           path: |
@@ -83,7 +83,7 @@ jobs:
           test -f "$apk" || { echo "::error::no signed APK (check the signing secrets)"; exit 1; }
           mkdir -p out
           cp "$apk" "out/DGGr-${version}-android.apk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dggr-android
           path: out/*.apk
