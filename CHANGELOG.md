@@ -4,6 +4,12 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.3.2] - 2026-11-29
+
+### Summary
+
+- Try twelve new skins in Settings, with light and dark palettes for six ChatGPT-inspired accent colours.
+
 ### Added
 
 - Twelve ChatGPT-inspired skins with light and dark options for blue, green, yellow, pink, orange and purple.
