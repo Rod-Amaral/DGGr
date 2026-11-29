@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-11-29
+
 ### Fixed
 
 - Android: tapping a mention or whisper notification after Android had closed the app now opens that conversation. Before, the app started without it.
