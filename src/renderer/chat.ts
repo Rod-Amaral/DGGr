@@ -15,6 +15,7 @@ import {
 } from './core/commands';
 import { DggEmoteProvider } from './core/emotes/dgg-provider';
 import { EmoteRegistry } from './core/emotes/registry';
+import { SkinEmoteProvider, SkinManager } from './ui/skins';
 import { FlairRegistry, parseFlairs } from './core/flairs';
 import { parsePollFlags, parseQuestionAndTime } from './core/poll-parse';
 import { isObject, type MsgData, type UserData } from './core/protocol';
@@ -116,6 +117,7 @@ export class Chat implements RenderContext {
 
   // UI
   readonly layout: LayoutView;
+  readonly skins: SkinManager;
   readonly mainWindow: ChatWindow;
   readonly input: ChatInput;
   readonly autocomplete: Autocomplete;
@@ -132,6 +134,9 @@ export class Chat implements RenderContext {
   ) {
     this.api = new Api((req) => bridge.http(req));
     this.source = new DggSource(bridge.ws);
+    // Skin emotes first: providers added later win, so destiny.gg's emotes keep their codes.
+    const skinEmotes = new SkinEmoteProvider();
+    this.emotes.addProvider(skinEmotes);
     this.emotes.addProvider(
       new DggEmoteProvider(this.api, () => ({ base: this.config.cdn, cacheKey: this.config.cacheKey })),
     );
@@ -139,6 +144,7 @@ export class Chat implements RenderContext {
     this.loadCachedSettings();
 
     this.layout = new LayoutView(root);
+    this.skins = new SkinManager(this, skinEmotes);
     this.focus = new UserFocus(this);
     this.mainWindow = new ChatWindow(MAIN, 'destiny.gg', this.num('maxlines'), undefined, 'main');
     this.addWindow(MAIN, this.mainWindow);
@@ -207,6 +213,7 @@ export class Chat implements RenderContext {
 
   async start(): Promise<void> {
     this.status('Welcome to chat!');
+    void this.skins.load();
     this.source.beforeConnect = async () => {
       const previousKey = this.config.cacheKey;
       try {
@@ -227,6 +234,7 @@ export class Chat implements RenderContext {
     this.bridge.onMenuCommand((command) => {
       if (command === 'reconnect') this.reconnect();
       else if (command === 'open-settings') this.menus.toggle('settings');
+      else if (command === 'open-skins') this.menus.get('skins')?.show();
       else if (command === 'focus-input') this.input.focus();
       else if (command === 'feedback') this.openFeedback();
     });
@@ -282,6 +290,16 @@ export class Chat implements RenderContext {
     // website, so their rules (name colours, emote sizes, animations) win
     // over the app's defaults at equal specificity.
     document.head.appendChild(link);
+  }
+
+  /** The skin in use changed its emotes. */
+  onSkinEmotesChanged(): void {
+    const before = new Set(this.emotes.prefixes);
+    this.emotes.setProviderEmotes('skin', this.skins.emoteProvider.emotes);
+    const now = new Set(this.emotes.prefixes);
+    for (const p of before) if (!now.has(p)) this.autocomplete.remove(p);
+    this.refreshEmoteAutocomplete();
+    this.menus?.get('emotes')?.invalidate();
   }
 
   refreshEmoteAutocomplete(): void {

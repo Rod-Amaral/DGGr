@@ -100,8 +100,11 @@ export class EmoteMenu extends Menu {
         ),
       );
     }
+    // The skin's own emotes (only this user sees them as images).
+    const skinEmotes = new Set(reg.all.filter((e) => e.provider === 'skin').map((e) => e.prefix));
+    section('Skin emotes', [...skinEmotes], false);
     for (const tier of reg.tiers) {
-      const prefixes = reg.prefixesForTier(tier);
+      const prefixes = reg.prefixesForTier(tier).filter((p) => !skinEmotes.has(p));
       section(
         tier === 0 ? 'All users' : `Tier ${tier} subscribers`,
         prefixes,

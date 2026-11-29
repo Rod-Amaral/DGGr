@@ -4,7 +4,7 @@ Planned work, roughly in priority order. Move items to `CHANGELOG.md` when they 
 
 ## Next
 
-- **Custom emotes.** A local emote provider (e.g. an `emotes/` folder in the user-data directory, or URLs listed in settings). Users can add their own emotes, override dgg ones, or hide them. Builds on `EmoteProvider` (`render: 'image'`, or CSS for animated effects). Needs a small management UI in Settings.
+- **Custom emotes in skins.** Skins already carry emotes (`skin.emotes`, the `skin` emote provider; see [SKINS.md](SKINS.md)), and Default has the DGGr emote. Next: adding your own emotes in the Skin emotes section, and changing or hiding destiny.gg's (the `skin` provider then has to win over destiny.gg's for chosen codes). Waiting for review before it's built.
 - **Emote behaviour changes.** Per-emote options: disable an animation, change size, alias, show as text. Stored as app-only settings, never synced to the dgg profile.
 - **Android app** (prototype in [ANDROID.md](ANDROID.md)):
   - phase 2: in-app sign-in, notifications with an optional "stay connected" mode, uploads (file picker, "share to DGGr"), long-press message actions, checking a login key before saving it;

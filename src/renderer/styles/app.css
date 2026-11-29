@@ -26,6 +26,16 @@
   --highlight-bar: #e0a028;
   --whisper-bg: #221a2e;
   --historical-bg: #1a1c20;
+  /* Also themeable by skins (src/renderer/core/skins/model.ts keeps the same defaults). */
+  --name: #dbdde3;
+  --on-accent: #ffffff;
+  --nsfw: #ff2020;
+  --nsfl: #f2e600;
+  --spoiler: #8e9bff;
+  --scrollbar: #33363c;
+  --info-text: #9fb4d6;
+  --error-text: #f08080;
+  --command-text: #c6a7ff;
   --radius: 6px;
   --font: 'Roboto', 'Segoe UI', system-ui, -apple-system, Helvetica, 'Trebuchet MS', Verdana, sans-serif;
 }
@@ -93,11 +103,11 @@ a {
   height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #33363c;
+  background: var(--scrollbar);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #474b53;
+  background: var(--border-strong);
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -282,7 +292,7 @@ a {
 .msg-chat .user {
   font-weight: 500;
   cursor: pointer;
-  color: #dbdde3;
+  color: var(--name);
 }
 .msg-chat .user:hover {
   text-decoration: underline;
@@ -323,15 +333,15 @@ a {
 /* Same meaning as the official client: NSFW is red, NSFL is yellow. */
 .msg-chat .nsfw-link {
   border-style: dashed;
-  border-color: transparent transparent #ff2020 transparent;
+  border-color: transparent transparent var(--nsfw) transparent;
 }
 .msg-chat .nsfl-link {
   border-style: dashed;
-  border-color: transparent transparent #f2e600 transparent;
+  border-color: transparent transparent var(--nsfl) transparent;
 }
 .msg-chat .spoilers-link {
   border-style: dashed;
-  border-color: transparent transparent #8e9bff transparent;
+  border-color: transparent transparent var(--spoiler) transparent;
 }
 .embed-button {
   display: inline-flex;
@@ -496,18 +506,18 @@ a {
   color: var(--text-muted);
 }
 .msg-info .text {
-  color: #9fb4d6;
+  color: var(--info-text);
   white-space: pre-wrap;
 }
 .msg-error .text {
-  color: #f08080;
+  color: var(--error-text);
 }
 .msg-error .text a {
   color: #ffb4b4;
   text-decoration: underline;
 }
 .msg-command .text {
-  color: #c6a7ff;
+  color: var(--command-text);
 }
 .msg-status .text::before,
 .msg-info .text::before,
@@ -1289,7 +1299,7 @@ a {
   border: 0;
   border-radius: 999px;
   background: var(--accent-strong);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 0.85em;
   font-weight: 600;
 }
@@ -1344,7 +1354,7 @@ a {
 }
 .autocomplete-entry.active {
   background: var(--accent-strong);
-  color: #fff;
+  color: var(--on-accent);
 }
 .autocomplete-entry__emote {
   display: inline-flex;
@@ -1373,7 +1383,7 @@ a {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: calc(var(--radius) + 2px);
   background: var(--bg-panel);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
   overflow: hidden;
@@ -1470,7 +1480,7 @@ a {
 .btn-primary {
   border-color: var(--accent-strong);
   background: var(--accent-strong);
-  color: #fff;
+  color: var(--on-accent);
 }
 .btn-row {
   display: flex;
@@ -1728,7 +1738,7 @@ a {
   padding: 0 6px;
   border-radius: 8px;
   background: var(--accent-strong);
-  color: #fff;
+  color: var(--on-accent);
 }
 .conversation__preview {
   overflow: hidden;
@@ -1952,4 +1962,282 @@ a {
   display: flex;
   gap: 8px;
   justify-content: center;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Skins                                                                     */
+/* ------------------------------------------------------------------------ */
+
+/* Background layer behind the chat (image, texture or digital rain), made by
+   ui/skins.ts and styled by the skin's generated CSS (core/skins/css.ts). */
+#skin-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+#skin-bg .skin-bg-art,
+#skin-bg .skin-rain {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#skin-bg .skin-rain {
+  opacity: 0.3;
+}
+#app {
+  position: relative;
+  z-index: 1;
+}
+
+.skin-menu .chat-menu-inner {
+  padding-bottom: 12px;
+}
+.skin-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px;
+}
+.skin-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--radius) + 2px);
+  background: var(--bg-raised);
+  text-align: left;
+}
+.skin-card:hover {
+  border-color: var(--text-muted);
+}
+.skin-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.skin-card-preview {
+  position: relative;
+  height: 52px;
+  padding: 6px 8px;
+  border-bottom: 1px solid;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+.skin-card-line {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.skin-card-accent {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 14px;
+  height: 6px;
+  border-radius: 3px;
+}
+.skin-card-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 8px;
+  font-size: 0.9em;
+  color: var(--text-strong);
+}
+.skin-card-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skin-card-badge {
+  flex: none;
+  font-size: 0.8em;
+  color: var(--text-muted);
+}
+.skin-card.active .skin-card-badge {
+  color: var(--accent);
+}
+.skin-actions {
+  margin: 10px 0 4px;
+}
+.skin-note {
+  margin: 6px 0;
+}
+.skin-name-row p {
+  margin: 8px 0;
+}
+.skin-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 10px 0 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.skin-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.85em;
+}
+.skin-chip:hover {
+  background: var(--bg-hover);
+}
+.skin-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-strong);
+  color: var(--on-accent);
+}
+.skin-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.skin-heading {
+  margin: 12px 0 2px;
+  font-size: 0.75em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--text-muted);
+}
+.skin-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 3px 0;
+}
+.skin-row + .skin-row {
+  border-top: 1px solid var(--border);
+}
+.skin-row.sub {
+  padding-left: 14px;
+  border-top: 0;
+  min-height: 30px;
+}
+.skin-row-label {
+  min-width: 0;
+}
+.skin-row-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* A colour row keeps its picker, hex field and reset together (narrow phones). */
+.skin-row-controls:has(> .skin-color) {
+  flex: none;
+  flex-wrap: nowrap;
+}
+.skin-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.skin-color input[type='color'] {
+  width: 30px;
+  height: 26px;
+  padding: 0 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--bg-input);
+  cursor: pointer;
+}
+.form-control.skin-hex {
+  width: 92px;
+  padding: 3px 6px;
+  font-family: monospace;
+  font-size: 0.9em;
+}
+.form-control.skin-hex.invalid {
+  border-color: var(--danger);
+}
+.skin-icon-btn {
+  display: inline-flex;
+  padding: 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+}
+.skin-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+.skin-icon-btn .icon {
+  width: 14px;
+  height: 14px;
+}
+.skin-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: min(220px, 55vw);
+}
+.skin-slider input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+.skin-slider-value {
+  min-width: 42px;
+  text-align: right;
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+.form-control.skin-select,
+.form-control.skin-effect {
+  width: auto;
+  min-width: 120px;
+  padding: 3px 6px;
+}
+.skin-name-preview {
+  font-weight: 500;
+  color: var(--name);
+}
+.skin-name-row-item + .skin-name-row-item,
+.skin-name-row-item + p {
+  border-top: 1px solid var(--border);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.skin-add-user .form-control {
+  flex: 1;
+}
+.skin-icon-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.skin-tint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.85em;
+  color: var(--text-muted);
+}
+.skin-emote-img {
+  display: inline-block;
+  background: center / contain no-repeat;
+}
+.skin-reset {
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.setting.skin-pick {
+  cursor: default;
+}
+.setting.skin-pick select {
+  flex: 1;
 }

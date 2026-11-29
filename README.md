@@ -36,6 +36,7 @@ Get the latest version from [**Releases**](https://github.com/Rod-Amaral/DGGr/re
 
 - **Uploads:** an upload button next to the emotes and whispers buttons. It uploads an image, video or file to femboy.beauty (default), Imgur or Litterbox, and pastes the link into your message. For Litterbox you choose how long the file is kept.
 - **Notifications:** for mentions and whispers. You can limit them to people you've tagged (`/tag`).
+- **Skins:** change colours, the background (image, texture or digital rain), name colours and effects (yours, tagged people's, anyone's), icons, font and animations. Comes with **Default** and **Matrix**. Make your own, and export/import them between your devices. See [docs/SKINS.md](docs/SKINS.md).
 
 **Desktop:**
 
@@ -89,6 +90,7 @@ Tests never log in and never send messages to destiny.gg chat. See [AGENTS.md](A
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | how the app is built, extension points            |
 | [docs/ANDROID.md](docs/ANDROID.md)           | the Android app: architecture, building, releases |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md)         | destiny.gg chat protocol, API, emote CSS contract |
+| [docs/SKINS.md](docs/SKINS.md)               | skins: format, safety, storage                    |
 | [docs/TESTING.md](docs/TESTING.md)           | unit tests, desktop and Android self-tests, Linux |
 | [docs/RELEASING.md](docs/RELEASING.md)       | versioning, packaging, release checklist          |
 | [docs/ROADMAP.md](docs/ROADMAP.md)           | what's next                                       |

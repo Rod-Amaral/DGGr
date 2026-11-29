@@ -15,7 +15,7 @@
 // builds open (MainActivity).
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 
@@ -143,6 +143,32 @@ function evaluate(body) {
         params: { expression, awaitPromise: true, returnByValue: true },
       }),
     );
+  });
+}
+
+/**
+ * Screenshot of the app's own page (not the phone's screen), when
+ * DGG_ANDROID_SHOTS names a folder. Only the app page is captured.
+ */
+function pageShot(name) {
+  const dir = process.env.DGG_ANDROID_SHOTS;
+  if (!dir) return Promise.resolve();
+  const id = ++msgId;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(), 10000);
+    const onMessage = (raw) => {
+      const msg = JSON.parse(raw);
+      if (msg.id !== id) return;
+      clearTimeout(timer);
+      ws.off('message', onMessage);
+      if (msg.result?.data) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, `${name}.png`), Buffer.from(msg.result.data, 'base64'));
+      }
+      resolve();
+    };
+    ws.on('message', onMessage);
+    ws.send(JSON.stringify({ id, method: 'Page.captureScreenshot', params: { format: 'png' } }));
   });
 }
 
@@ -367,8 +393,47 @@ async function main() {
     await waitFor(() => R("return c.getActiveWindow().name === 'coldwhisperer'"), 20000),
   );
 
-  // Settings survive a restart (AGENTS.md rule 12).
+  // The bottom toolbar must end above Android's navigation bar (3-button or gesture).
+  const bars = await R(
+    "const v = (n) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(n)) || 0; const r = document.getElementById('chat-tools-wrap').getBoundingClientRect(); return { inset: v('--safe-area-inset-bottom'), toolsBottom: Math.round(r.bottom), height: window.innerHeight }",
+  );
+  check(
+    'the toolbar sits above the navigation bar',
+    bars.inset > 0 && bars.toolsBottom <= bars.height - bars.inset + 1,
+    bars,
+  );
+
+  // Skins: built-ins, Matrix, and a user's own skin stored by the native side.
   pid = await connectPage();
+  await waitFor(() => R('return c.skins.isLoaded'), 10000);
+  check(
+    'skins: Default (with the DGGr emote) and Matrix are built in',
+    await R(
+      "const ids = c.skins.all.map((s) => s.id); return ids.includes('default') && ids.includes('matrix') && c.emotes.get('DGGr')?.provider === 'skin'",
+    ),
+  );
+  await R("c.menus.get('skins').show(); return true");
+  await wait(500);
+  await pageShot('skins-default');
+  await R("document.querySelector('[data-menu=skins] .skin-card[data-skin=matrix]').click(); return true");
+  await wait(1200);
+  const matrix = await R(
+    "return { bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(), rain: !!document.querySelector('#skin-bg canvas.skin-rain') }",
+  );
+  check('skins: Matrix turns the chat black with digital rain', matrix.bg === '#000000' && matrix.rain, matrix);
+  await pageShot('skins-matrix-menu');
+  await R("c.menus.get('skins').hide(); return true");
+  await wait(1500);
+  await pageShot('skins-matrix-chat');
+  const mySkin = await R(
+    "c.skins.update((s) => { s.colors.accent = '#123456'; }); await new Promise((r) => setTimeout(r, 500)); return c.skins.active.id",
+  );
+  const stored = await R(
+    `return (await b.skins.list()).map((t) => JSON.parse(t)).some((s) => s.id === ${JSON.stringify(mySkin)} && s.colors.accent === '#123456')`,
+  );
+  check('skins: editing Matrix makes a copy, stored on the phone', /^skin-/.test(mySkin) && stored, mySkin);
+
+  // Settings survive a restart (AGENTS.md rule 12).
   await R("b.prefs.setUploadHost('litterbox'); b.prefs.setLitterboxExpiry('24h'); return true");
   shell(`am force-stop ${APP}`);
   pid = await launch();
@@ -380,6 +445,23 @@ async function main() {
       prefs.closeToTray === true &&
       prefs.notifyMentionsTaggedOnly === true,
     prefs,
+  );
+  await waitFor(() => R('return c.skins.isLoaded'), 10000);
+  const skinAfter = await R(
+    "return { id: c.skins.active.id, accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() }",
+  );
+  check(
+    'skins: the skin in use and its changes survive a restart',
+    skinAfter.id === mySkin && skinAfter.accent === '#123456',
+    skinAfter,
+  );
+  // Leave the test device on the Default skin, without the test skin.
+  await R(`await c.skins.remove(${JSON.stringify(mySkin)}); return true`);
+  check(
+    'skins: deleting a skin removes it from the phone',
+    await R(
+      `return c.skins.active.id === 'default' && !(await b.skins.list()).some((t) => t.includes(${JSON.stringify(mySkin)}))`,
+    ),
   );
 }
 

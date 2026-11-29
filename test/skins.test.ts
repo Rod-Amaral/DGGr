@@ -1,0 +1,212 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { BUILTIN_SKINS, builtinSkin } from '../src/renderer/core/skins/builtins';
+import { skinCss } from '../src/renderer/core/skins/css';
+import {
+  bytesToDataUrl,
+  cleanText,
+  color,
+  COLORS,
+  emptySkin,
+  imageDataUrl,
+  newSkinId,
+  parseSkin,
+  parseSkinText,
+  serializeSkin,
+  toRgbHex,
+  uniqueName,
+} from '../src/renderer/core/skins/model';
+import { MAX_IMAGE_BYTES, skinFileName, sniffImageMime } from '../src/shared/skin-files';
+import { loadPrefs } from '../src/android/prefs';
+
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const png = (size = 64) => Uint8Array.from({ length: size }, (_, i) => PNG_HEAD[i] ?? 0);
+const pngUrl = (size = 64) => (bytesToDataUrl(png(size), 'background') as { url: string }).url;
+
+describe('skin colours', () => {
+  it('match the app stylesheet’s own values', () => {
+    const css = readFileSync(join(__dirname, '../src/renderer/styles/app.css'), 'utf8');
+    const root = css.slice(css.indexOf(':root {'), css.indexOf('}', css.indexOf(':root {')));
+    for (const c of COLORS) {
+      const m = new RegExp(`--${c.key}:\\s*(#[0-9a-f]+);`, 'i').exec(root);
+      expect(m?.[1]?.toLowerCase(), c.key).toBe(c.def);
+    }
+  });
+
+  it('accepts hex colours only', () => {
+    expect(color('#ABC')).toBe('#abc');
+    expect(color(' #112233cc ')).toBe('#112233cc');
+    for (const bad of ['red', '#12', '#1234567', 'rgb(0,0,0)', '#fff;}', 'url(x)', 3]) expect(color(bad)).toBeNull();
+    expect(toRgbHex('#abc')).toBe('#aabbcc');
+    expect(toRgbHex('#11223344')).toBe('#112233');
+  });
+});
+
+describe('images in skins', () => {
+  it('identifies image types by their bytes', () => {
+    expect(sniffImageMime(png())).toBe('image/png');
+    expect(sniffImageMime(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))).toBe('image/jpeg');
+    expect(sniffImageMime(new TextEncoder().encode('GIF89a'))).toBe('image/gif');
+    expect(sniffImageMime(new TextEncoder().encode('RIFF\0\0\0\0WEBPVP8 '))).toBe('image/webp');
+    expect(sniffImageMime(new TextEncoder().encode('<svg onload=alert(1)>'))).toBeNull();
+  });
+
+  it('only takes data: URLs whose bytes match their type, within the size limit', () => {
+    expect(imageDataUrl(pngUrl(), 'icon')).toBe(pngUrl());
+    expect(imageDataUrl(pngUrl().replace('image/png', 'image/gif'), 'icon')).toBeNull();
+    expect(imageDataUrl('data:image/svg+xml;base64,PHN2Zz4=', 'icon')).toBeNull();
+    expect(imageDataUrl('https://example.com/a.png', 'icon')).toBeNull();
+    expect(imageDataUrl(`${pngUrl()}")`, 'icon')).toBeNull();
+    const big = pngUrl(MAX_IMAGE_BYTES.icon + 1);
+    expect(imageDataUrl(big, 'icon')).toBeNull();
+    expect(imageDataUrl(big, 'background')).toBe(big);
+    expect(bytesToDataUrl(new TextEncoder().encode('not an image'), 'icon')).toHaveProperty('error');
+  });
+});
+
+describe('parseSkin', () => {
+  it('rejects files that aren’t skins', () => {
+    expect(parseSkinText('nope').ok).toBe(false);
+    expect(parseSkin({ name: 'x' }).ok).toBe(false);
+    expect(parseSkin([]).ok).toBe(false);
+  });
+
+  it('round-trips the built-in skins unchanged', () => {
+    for (const skin of BUILTIN_SKINS) {
+      const parsed = parseSkinText(serializeSkin(skin));
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        expect(parsed.dropped).toEqual([]);
+        expect(parsed.skin).toEqual(skin);
+      }
+    }
+  });
+
+  it('drops bad values and keeps the good ones', () => {
+    const r = parseSkin({
+      format: 'dggr-skin',
+      version: 99,
+      id: '../../evil',
+      name: '  Mine\u0000\u202e  ',
+      colors: { bg: '#000', text: 'red', nope: '#fff' },
+      background: { kind: 'image', image: 'https://example.com/a.png', opacity: 500, blur: -3, rainSpeed: 'warp' },
+      names: {
+        everyone: { color: '#fff', effect: 'rainbow' },
+        groups: { tier5: { effect: 'rainbow', halo: '#ffffffb3' }, tier9: { color: '#fff' } },
+        self: { color: 'blue' },
+        users: { 'bad"]{}': { color: '#fff' }, Good_Nick: { effect: 'glow' }, ok_nick: {} },
+      },
+      icons: { smile: { image: pngUrl(), tint: 'yes' }, notanicon: { image: pngUrl() } },
+      text: { font: 'mono', size: 3, radius: 'x' },
+      motion: { message: 'explode', menu: 'scale', respectReducedMotion: 0 },
+      emotes: [
+        { prefix: 'Good', image: pngUrl(), width: 500, height: 1 },
+        { prefix: 'Good', image: pngUrl() },
+        { prefix: 'has space', image: pngUrl() },
+      ],
+      extra: 'ignored',
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const s = r.skin;
+    expect(s.id).toBe('');
+    expect(s.name).toBe('Mine');
+    expect(s.colors).toEqual({ bg: '#000' });
+    expect(s.background.kind).toBe('none');
+    expect(s.background.image).toBeNull();
+    expect(s.background.opacity).toBe(100);
+    expect(s.background.blur).toBe(0);
+    expect(s.background.rainSpeed).toBe('normal');
+    expect(s.names.everyone).toEqual({ color: '#fff', color2: null, effect: 'rainbow', halo: null });
+    expect(s.names.self).toBeNull();
+    expect(Object.keys(s.names.users)).toEqual(['good_nick']);
+    expect(s.names.groups).toEqual({ tier5: { color: null, color2: null, effect: 'rainbow', halo: '#ffffffb3' } });
+    expect(s.icons).toEqual({ smile: { image: pngUrl(), tint: false } });
+    expect(s.text).toEqual({ font: 'mono', size: 11, radius: 6 });
+    expect(s.motion).toEqual({ message: 'none', menu: 'scale', respectReducedMotion: true });
+    expect(s.emotes).toEqual([{ prefix: 'Good', image: pngUrl(), width: 112, height: 8 }]);
+    expect(r.dropped.length).toBeGreaterThanOrEqual(7);
+    expect('extra' in s).toBe(false);
+  });
+});
+
+describe('skinCss', () => {
+  it('is empty for the Default skin (the app as it is)', () => {
+    expect(skinCss(emptySkin('x', 'x'))).toBe('');
+    expect(skinCss(builtinSkin('default')!)).toBe('');
+  });
+
+  it('turns Matrix into colour variables, a font, name styles, rain and animations', () => {
+    const css = skinCss(builtinSkin('matrix')!);
+    expect(css).toContain('--bg: #000000');
+    expect(css).toContain('--font: ');
+    expect(css).toContain('--radius: 0px');
+    expect(css).toContain('.msg-chat > .user');
+    expect(css).toContain('#skin-bg .skin-rain');
+    expect(css).toContain('@keyframes dggr-msg-typein');
+    expect(css).toContain('prefers-reduced-motion');
+  });
+
+  it('styles Matrix names by subscriber tier, moderators, Destiny and MrMouton', () => {
+    const css = skinCss(builtinSkin('matrix')!);
+    const rule = (sel: string) => {
+      const i = css.indexOf(sel);
+      return i < 0 ? '' : css.slice(i, css.indexOf('}', i));
+    };
+    expect(rule('.user.flair13')).toContain('color: #1fae4b');
+    expect(rule('.user.flair1,')).toContain('color: #ff9a1f');
+    expect(rule('.user.flair3,')).toContain('dggr-name-breathe');
+    expect(rule('.user.flair42')).toMatch(/dggr-name-slide[\s\S]*drop-shadow\(0 0 1.5px #ffffff73\)/);
+    expect(rule('.msg-chat.moderator')).toContain('--dggr-c2: #ffffff');
+    expect(rule('[data-username="destiny"]')).toContain('--dggr-c2: #e0141e');
+    expect(rule('[data-username="mrmouton"]')).toMatch(/color: #ffc531[\s\S]*drop-shadow\(0 0 1.5px #ffd97099\)/);
+    // Later rules win: tiers < moderators < chosen people.
+    expect(css.indexOf('.msg-chat.moderator')).toBeGreaterThan(css.indexOf('.user.flair42'));
+    expect(css.indexOf('[data-username="destiny"]')).toBeGreaterThan(css.indexOf('.msg-chat.moderator'));
+    expect(css).toContain('@keyframes dggr-name-breathe');
+  });
+
+  it('only ever writes checked values', () => {
+    const skin = emptySkin('x', 'Evil } * { display: none');
+    skin.names.users['good_nick'] = { color: '#ff00ff', color2: '#00ff00', effect: 'gradient', halo: null };
+    skin.icons.smile = { image: pngUrl(), tint: true };
+    skin.background = { ...skin.background, kind: 'image', image: pngUrl(), blur: 4 };
+    const css = skinCss(skin);
+    expect(css).toContain('.msg-chat[data-username="good_nick"] > .user');
+    expect(css).toContain('mask: url("data:image/png;base64,');
+    expect(css).not.toContain('Evil');
+    // Without images (the start-up cache).
+    expect(skinCss(skin, { images: false })).not.toContain('data:image');
+    // Balanced braces: nothing can close a rule early.
+    expect(css.split('{').length).toBe(css.split('}').length);
+  });
+});
+
+describe('skin helpers', () => {
+  it('makes safe file names', () => {
+    expect(skinFileName('My skin')).toBe('My skin.dggr-skin.json');
+    expect(skinFileName('../../etc/passwd')).toBe('etcpasswd.dggr-skin.json');
+    expect(skinFileName('<>:"|?*')).toBe('skin.dggr-skin.json');
+  });
+
+  it('picks unique names and ids', () => {
+    expect(uniqueName('Matrix', ['Default', 'Matrix'])).toBe('Matrix 2');
+    expect(uniqueName('matrix copy', ['Matrix copy', 'matrix copy 2'])).toBe('matrix copy 3');
+    expect(uniqueName('', [])).toBe('My skin');
+    const id = newSkinId(['skin-a']);
+    expect(id).toMatch(/^skin-[a-z0-9]+$/);
+  });
+
+  it('cleans names', () => {
+    expect(cleanText('a\nb\u202ec', 10)).toBe('abc');
+    expect(cleanText('x'.repeat(50), 40)).toHaveLength(40);
+  });
+
+  it('Android remembers a valid skin choice only', () => {
+    const store = (v: unknown) => ({ getItem: () => JSON.stringify(v), setItem: () => {} });
+    expect(loadPrefs(store({})).skin).toBe('default');
+    expect(loadPrefs(store({ skin: 'skin-abc123' })).skin).toBe('skin-abc123');
+    expect(loadPrefs(store({ skin: '../x' })).skin).toBe('default');
+  });
+});

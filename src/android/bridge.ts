@@ -11,12 +11,15 @@ import type {
   HttpResponse,
   MenuCommand,
   NotificationKind,
+  SkinFilePick,
+  SkinImagePick,
   WsEvent,
 } from '../shared/ipc';
 import { DEFAULT_CONFIG, parseClientConfig } from '../main/client-config';
 import { extractUploadLinks } from '../main/upload-links';
 import { litterboxExpiry, uploadHost, type LitterboxExpiry, type UploadHostId } from '../shared/uploads';
 import { DggNative } from './native';
+import { MAX_IMAGE_BYTES, SKIN_ID_RE, skinFileName, sniffImageMime, type SkinImageKind } from '../shared/skin-files';
 import { showLoginDialog } from './login-dialog';
 import { loadPrefs, savePrefs } from './prefs';
 
@@ -177,6 +180,9 @@ export function createAndroidBridge(): DesktopBridge {
       },
       setUploadHost: (id: UploadHostId) => setPrefs({ ...prefs, uploadHost: uploadHost(id).id }),
       setLitterboxExpiry: (id: LitterboxExpiry) => setPrefs({ ...prefs, litterboxExpiry: litterboxExpiry(id) }),
+      setSkin: (id: string) => {
+        if (typeof id === 'string' && SKIN_ID_RE.test(id) && id !== prefs.skin) setPrefs({ ...prefs, skin: id });
+      },
       onChanged: (listener: (p: AppPrefs) => void) => prefsChanged.on(listener),
     },
     upload: {
@@ -212,6 +218,42 @@ export function createAndroidBridge(): DesktopBridge {
           });
       },
       onLinks: (listener: (urls: string[]) => void) => uploadLinks.on(listener),
+    },
+    skins: {
+      list: async () => (await DggNative.skinsList().catch(() => ({ items: [] }))).items ?? [],
+      save: async (id: string, json: string) =>
+        (await DggNative.skinsSave({ id: String(id), json: String(json) }).catch(() => ({ ok: false }))).ok === true,
+      remove: async (id: string) => {
+        await DggNative.skinsRemove({ id: String(id) }).catch(() => {});
+      },
+      exportFile: async (fileName: string, json: string) =>
+        (await DggNative.skinsExport({ fileName: skinFileName(fileName), json: String(json) }).catch(() => ({
+          saved: false,
+        }))).saved === true,
+      importFile: async (): Promise<SkinFilePick> => {
+        try {
+          const r = await DggNative.skinsImport();
+          if (r.error) return { error: r.error };
+          if (typeof r.text === 'string') return { text: r.text };
+        } catch {
+          return { error: 'Couldn’t read that file.' };
+        }
+        return { cancelled: true };
+      },
+      pickImage: async (kind: SkinImageKind): Promise<SkinImagePick> => {
+        try {
+          // Larger images are shrunk by the chat side (which also drops their metadata).
+          const r = await DggNative.pickImage({ maxBytes: Math.max(MAX_IMAGE_BYTES[kind], 20 * 1024 * 1024) });
+          if (r.error) return { error: r.error };
+          if (!r.base64) return { cancelled: true };
+          const head = Uint8Array.from(atob(r.base64.slice(0, 24)), (c) => c.charCodeAt(0));
+          const mime = sniffImageMime(head);
+          if (!mime) return { error: 'That file isn’t a PNG, JPEG, WebP or GIF image.' };
+          return { dataUrl: `data:${mime};base64,${r.base64}`, name: r.name ?? 'image' };
+        } catch {
+          return { error: 'Couldn’t read that image.' };
+        }
+      },
     },
   };
 }

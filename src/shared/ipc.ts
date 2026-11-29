@@ -3,6 +3,7 @@
 // process goes through `DesktopBridge`, exposed by the preload as
 // `window.dggDesktop`.
 
+import type { SkinImageKind } from './skin-files';
 import type { LitterboxExpiry, UploadHostId } from './uploads';
 
 export const IPC = {
@@ -41,6 +42,13 @@ export const IPC = {
   uploadLinks: 'dgg:upload-links',
   phoneLoginOpen: 'dgg:phone-login-open',
   phoneLoginCode: 'dgg:phone-login-code',
+  prefsSetSkin: 'dgg:prefs-set-skin',
+  skinsList: 'dgg:skins-list',
+  skinsSave: 'dgg:skins-save',
+  skinsRemove: 'dgg:skins-remove',
+  skinsExport: 'dgg:skins-export',
+  skinsImport: 'dgg:skins-import',
+  skinsPickImage: 'dgg:skins-pick-image',
 } as const;
 
 /** Events the main process forwards from the chat websocket. */
@@ -118,6 +126,8 @@ export interface AppPrefs {
   uploadHost: UploadHostId;
   /** How long Litterbox keeps uploads. */
   litterboxExpiry: LitterboxExpiry;
+  /** Id of the skin in use (built-in or the user's own). */
+  skin: string;
 }
 
 export type AppPrefKey =
@@ -129,7 +139,14 @@ export type AppPrefKey =
   | 'notifyWhispersTaggedOnly';
 
 /** Commands the app menu sends to the renderer. */
-export type MenuCommand = 'reload-chat' | 'reconnect' | 'focus-input' | 'open-settings' | 'toggle-compact' | 'feedback';
+export type MenuCommand =
+  'reload-chat' | 'reconnect' | 'focus-input' | 'open-settings' | 'open-skins' | 'toggle-compact' | 'feedback';
+
+/** An image the user picked for a skin: a data: URL of a checked image type and size. */
+export type SkinImagePick = { cancelled: true } | { error: string } | { dataUrl: string; name: string };
+
+/** A skin file the user picked to import: its text, or why it couldn't be read. */
+export type SkinFilePick = { cancelled: true } | { error: string } | { text: string };
 
 export interface DesktopBridge {
   ws: {
@@ -167,6 +184,7 @@ export interface DesktopBridge {
     set(key: AppPrefKey, value: boolean): void;
     setUploadHost(id: UploadHostId): void;
     setLitterboxExpiry(id: LitterboxExpiry): void;
+    setSkin(id: string): void;
     onChanged(listener: (prefs: AppPrefs) => void): () => void;
   };
   upload: {
@@ -174,5 +192,22 @@ export interface DesktopBridge {
     open(): void;
     /** Links from a finished upload, to put into the chat input. */
     onLinks(listener: (urls: string[]) => void): () => void;
+  };
+  /**
+   * The user's own skins, kept as files on the device (desktop: the app's data
+   * folder; Android: the app's private files). The renderer validates every
+   * skin it reads (core/skins/model.ts); this side checks ids and sizes.
+   */
+  skins: {
+    /** The saved skin files' text. */
+    list(): Promise<string[]>;
+    save(id: string, json: string): Promise<boolean>;
+    remove(id: string): Promise<void>;
+    /** Save dialog for a skin file; false if cancelled or failed. */
+    exportFile(fileName: string, json: string): Promise<boolean>;
+    /** Open dialog for a skin file. */
+    importFile(): Promise<SkinFilePick>;
+    /** Pick an image for a background, icon or emote. */
+    pickImage(kind: SkinImageKind): Promise<SkinImagePick>;
   };
 }

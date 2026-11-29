@@ -13,6 +13,7 @@ import android.content.pm.PackageInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
+import android.util.Base64;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 
@@ -27,6 +28,7 @@ import androidx.core.content.ContextCompat;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -38,8 +40,14 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanner;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -571,6 +579,224 @@ public class DggNativePlugin extends Plugin {
     public void storageClear(PluginCall call) {
         webStorage().edit().clear().commit();
         call.resolve();
+    }
+
+    // ------------------------------------------------------------------- skins
+
+    /*
+     * The user's skins (src/renderer/core/skins): one JSON file per skin in the
+     * app's private files. Same limits as src/shared/skin-files.ts. The web
+     * side validates every skin it reads; this side checks ids and sizes.
+     */
+    private static final Pattern SKIN_ID = Pattern.compile("^[a-z0-9][a-z0-9-]{0,39}$");
+    private static final Pattern EXPORT_NAME = Pattern.compile("^[\\p{L}\\p{N} _.-]{1,90}$");
+    private static final int MAX_SKIN_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_SKINS = 100;
+    private static final int MAX_PICKED_IMAGE_BYTES = 20 * 1024 * 1024;
+
+    private File skinsDir() {
+        return new File(getContext().getFilesDir(), "skins");
+    }
+
+    private static boolean looksLikeSkin(String json) {
+        return json != null && json.length() <= MAX_SKIN_BYTES && json.contains("\"dggr-skin\"");
+    }
+
+    /** Reads at most `max` bytes; null if the stream is longer. */
+    @Nullable
+    private static byte[] readLimited(InputStream in, int max) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[64 * 1024];
+        int n;
+        while ((n = in.read(buf)) != -1) {
+            if (out.size() + n > max) return null;
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    @PluginMethod
+    public void skinsList(PluginCall call) {
+        JSArray items = new JSArray();
+        File[] files = skinsDir().listFiles();
+        int count = 0;
+        if (files != null) {
+            for (File f : files) {
+                String name = f.getName();
+                if (count >= MAX_SKINS || !name.endsWith(".json")) continue;
+                if (!SKIN_ID.matcher(name.substring(0, name.length() - 5)).matches()) continue;
+                if (f.length() > MAX_SKIN_BYTES) continue;
+                try (InputStream in = new FileInputStream(f)) {
+                    byte[] bytes = readLimited(in, MAX_SKIN_BYTES);
+                    if (bytes == null) continue;
+                    String text = new String(bytes, StandardCharsets.UTF_8);
+                    if (!looksLikeSkin(text)) continue;
+                    items.put(text);
+                    count++;
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        JSObject r = new JSObject();
+        r.put("items", items);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void skinsSave(PluginCall call) {
+        String id = call.getString("id", "");
+        String json = call.getString("json");
+        JSObject r = new JSObject();
+        r.put("ok", false);
+        if (id == null || !SKIN_ID.matcher(id).matches() || !looksLikeSkin(json)) {
+            call.resolve(r);
+            return;
+        }
+        File dir = skinsDir();
+        File file = new File(dir, id + ".json");
+        File[] existing = dir.listFiles();
+        if (!file.exists() && existing != null && existing.length >= MAX_SKINS) {
+            call.resolve(r);
+            return;
+        }
+        // Written at once and atomically: a user's change (AGENTS.md rule 12).
+        File tmp = new File(dir, id + ".json.tmp");
+        try {
+            if (!dir.exists() && !dir.mkdirs()) throw new IOException("mkdirs");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(json.getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            if (!tmp.renameTo(file)) throw new IOException("rename");
+            r.put("ok", true);
+        } catch (IOException e) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+        }
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void skinsRemove(PluginCall call) {
+        String id = call.getString("id", "");
+        if (id != null && SKIN_ID.matcher(id).matches()) {
+            //noinspection ResultOfMethodCallIgnored
+            new File(skinsDir(), id + ".json").delete();
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void skinsExport(PluginCall call) {
+        String json = call.getString("json");
+        if (!looksLikeSkin(json)) {
+            JSObject r = new JSObject();
+            r.put("saved", false);
+            call.resolve(r);
+            return;
+        }
+        String name = call.getString("fileName", "skin.dggr-skin.json");
+        if (name == null || !EXPORT_NAME.matcher(name).matches()) name = "skin.dggr-skin.json";
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, name);
+        pickerOpen = true;
+        startActivityForResult(call, intent, "skinExportPicked");
+    }
+
+    @ActivityCallback
+    private void skinExportPicked(PluginCall call, ActivityResult result) {
+        pickerOpen = false;
+        if (call == null) return;
+        JSObject r = new JSObject();
+        r.put("saved", false);
+        Intent data = result.getData();
+        if (result.getResultCode() == Activity.RESULT_OK && data != null && data.getData() != null) {
+            try (OutputStream out = getContext().getContentResolver().openOutputStream(data.getData(), "wt")) {
+                if (out == null) throw new IOException("no stream");
+                out.write(call.getString("json", "").getBytes(StandardCharsets.UTF_8));
+                r.put("saved", true);
+            } catch (IOException ignored) {
+            }
+        }
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void skinsImport(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        // .json files are labelled differently by different file managers.
+        intent.setType("*/*");
+        pickerOpen = true;
+        startActivityForResult(call, intent, "skinImportPicked");
+    }
+
+    @ActivityCallback
+    private void skinImportPicked(PluginCall call, ActivityResult result) {
+        pickerOpen = false;
+        if (call == null) return;
+        JSObject r = new JSObject();
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null || data.getData() == null) {
+            r.put("cancelled", true);
+            call.resolve(r);
+            return;
+        }
+        try (InputStream in = getContext().getContentResolver().openInputStream(data.getData())) {
+            if (in == null) throw new IOException("no stream");
+            byte[] bytes = readLimited(in, MAX_SKIN_BYTES);
+            if (bytes == null) r.put("error", "That file is too big to be a skin.");
+            else r.put("text", new String(bytes, StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            r.put("error", "Couldn't read that file.");
+        }
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void pickImage(PluginCall call) {
+        Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+        pick.setType("image/*");
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/png", "image/jpeg", "image/webp", "image/gif"});
+        pickerOpen = true;
+        startActivityForResult(call, Intent.createChooser(pick, "Choose an image"), "imagePicked");
+    }
+
+    @ActivityCallback
+    private void imagePicked(PluginCall call, ActivityResult result) {
+        pickerOpen = false;
+        if (call == null) return;
+        JSObject r = new JSObject();
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null || data.getData() == null) {
+            r.put("cancelled", true);
+            call.resolve(r);
+            return;
+        }
+        Uri uri = data.getData();
+        int max = Math.min(MAX_PICKED_IMAGE_BYTES, Math.max(1, call.getInt("maxBytes", MAX_PICKED_IMAGE_BYTES)));
+        ContentResolver resolver = getContext().getContentResolver();
+        String name = "image";
+        try (Cursor c = resolver.query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
+        } catch (Exception ignored) {
+        }
+        try (InputStream in = resolver.openInputStream(uri)) {
+            if (in == null) throw new IOException("no stream");
+            byte[] bytes = readLimited(in, max);
+            if (bytes == null) {
+                r.put("error", "That image is too big.");
+            } else {
+                r.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP));
+                r.put("name", name.replace('\r', '_').replace('\n', '_'));
+            }
+        } catch (IOException e) {
+            r.put("error", "Couldn't read that image.");
+        }
+        call.resolve(r);
     }
 
     // -------------------------------------------------------------------- misc

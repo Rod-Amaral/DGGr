@@ -18,7 +18,8 @@ The Android app reuses the chat client unchanged. Only the platform layer is new
   - the chat websocket, sending `Origin: https://www.destiny.gg` and only the right cookies (the login key wins over `sid`, as in `auth-cookies.ts`);
   - HTTP limited to the same `ALLOWED_HOSTS` as `src/main/http-proxy.ts`;
   - the login (`setLoginKey`, `setSessionCookies`, `logout`, `savedLogin`);
-  - opening links in the browser.
+  - opening links in the browser;
+  - the user's skins (`skinsList`/`skinsSave`/`skinsRemove`, files in the app's private storage) and the system pickers for exporting, importing and choosing skin images (see [SKINS.md](SKINS.md)).
 
   `DggCookieJar.java` is the destiny.gg-only cookie store. Cookies with an expiry are kept in app-private storage; session cookies stay in memory only.
 

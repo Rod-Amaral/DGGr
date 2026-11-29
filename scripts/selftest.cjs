@@ -997,6 +997,305 @@ module.exports = function selftest(ctx) {
     pw.close();
     await waitFor(() => !ctx.getPhoneLoginWindow(), 3000);
 
+    // --- skins ---------------------------------------------------------------
+    {
+      const skinNow = Date.now();
+      const skinMsg = (nick, data, ts) =>
+        sim(
+          `MSG ${JSON.stringify({ id: 990000 + nick.length, nick, roles: [], features: [], createdDate: '2020-01-01T00:00:00Z', watching: null, subscription: null, patreonMember: false, photo: 'buddy', timestamp: ts, data })}`,
+        );
+      const css = (sel, prop) =>
+        R(
+          `const e = document.querySelector(${JSON.stringify(sel)}); return e ? getComputedStyle(e).getPropertyValue(${JSON.stringify(prop)}).trim() : null`,
+        );
+      const rootVar = (name) =>
+        R(`return getComputedStyle(document.documentElement).getPropertyValue('--${name}').trim()`);
+      const skinsDir = path.join(app.getPath('userData'), 'skins');
+
+      await waitFor(() => R('return c.skins.isLoaded'), 5000);
+      const list = await R('return c.skins.all.map((s) => s.id)');
+      check(
+        'skins: Default and Matrix are built in, Default is in use',
+        list[0] === 'default' && list.includes('matrix') && (await R('return c.skins.active.id')) === 'default',
+        list,
+      );
+
+      // The Default skin's DGGr emote (the app icon), drawn from the skin's image.
+      check(
+        'skins: Default has the DGGr emote',
+        await R("const e = c.emotes.get('DGGr'); return !!e && e.provider === 'skin' && e.render === 'image'"),
+      );
+      await skinMsg('SkinTester', 'look DGGr here', skinNow);
+      const dggrEmote = await waitFor(
+        () =>
+          R(`const e = [...document.querySelectorAll('.chat-lines .emote[data-emote="DGGr"]')].pop();
+             return !!e && getComputedStyle(e).backgroundImage.startsWith('url("data:image/png') && parseFloat(getComputedStyle(e).width) === 32;`),
+        5000,
+      );
+      check('skins: DGGr shows as the app icon in chat', dggrEmote);
+      await R("document.querySelector('[data-tool=emotes]').click(); return true");
+      await wait(400);
+      check(
+        'skins: the emote picker lists skin emotes in their own section',
+        await R(`return [...document.querySelectorAll('[data-menu=emotes] .emote-section')].some((s) =>
+          /Skin emotes/.test(s.querySelector('.emote-section-title').textContent) && !!s.querySelector('[data-emote="DGGr"], .emote.DGGr'))`),
+      );
+      await R("document.querySelector('[data-tool=emotes]').click(); return true");
+
+      // Settings › Skin › Customize opens the editor.
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+      await wait(300);
+      check(
+        'skins: Settings lists the skins',
+        await R(
+          "const s = document.querySelector('[data-menu=settings] select[name=app-skin]'); return !!s && s.value === 'default' && [...s.options].some((o) => o.value === 'matrix')",
+        ),
+      );
+      await R(
+        "[...document.querySelectorAll('[data-menu=settings] button')].find((b) => /Customize skins/.test(b.textContent)).click(); return true",
+      );
+      await wait(300);
+      check(
+        'skins: the Skins menu opens from Settings',
+        await R(
+          "const m = document.querySelector('[data-menu=skins]'); return !!m && !m.hidden && document.querySelector('[data-menu=settings]').hidden && m.querySelectorAll('.skin-card').length >= 2",
+        ),
+      );
+      await shot(wc, '8-skins-default');
+
+      // Switch to Matrix by its card.
+      await R("document.querySelector('[data-menu=skins] .skin-card[data-skin=matrix]').click(); return true");
+      await wait(500);
+      const matrix = {
+        active: await R('return c.skins.active.id'),
+        bg: await rootVar('bg'),
+        font: await css('body', 'font-family'),
+        rain: await R("const cv = document.querySelector('#skin-bg canvas.skin-rain'); return !!cv && cv.width > 0"),
+        dggr: await R("return c.emotes.has('DGGr')"),
+        name: await css('.chat-lines .msg-chat[data-username="skintester"] > .user', 'color'),
+      };
+      check(
+        'skins: Matrix makes the chat green on black, monospace, with digital rain',
+        matrix.active === 'matrix' &&
+          matrix.bg === '#000000' &&
+          /monospace/.test(matrix.font) &&
+          matrix.rain &&
+          matrix.name === 'rgb(93, 255, 143)',
+        matrix,
+      );
+      check('skins: Matrix has no DGGr emote (only Default does)', matrix.dggr === false);
+      // Matrix name styles by tier/role/person, and their animations really run.
+      const flairMsg = (nick, features, ts) =>
+        sim(
+          `MSG ${JSON.stringify({ id: 991000 + nick.length, nick, roles: [], features, createdDate: '2020-01-01T00:00:00Z', watching: null, subscription: null, patreonMember: false, photo: 'buddy', timestamp: ts, data: 'hi' })}`,
+        );
+      await flairMsg('TierOneSub', ['subscriber', 'flair13'], skinNow + 2);
+      await flairMsg('TierTwoSub', ['subscriber', 'flair1'], skinNow + 3);
+      await flairMsg('TierFiveSub', ['subscriber', 'flair42'], skinNow + 4);
+      await flairMsg('SomeMod', ['moderator', 'flair3'], skinNow + 5);
+      await flairMsg('Destiny', ['admin', 'flair12'], skinNow + 6);
+      await flairMsg('MrMouton', ['moderator', 'flair42'], skinNow + 7);
+      await wait(300);
+      const nameStyle = (nick) =>
+        R(`const e = [...document.querySelectorAll('.chat-lines .msg-chat[data-username="${nick}"] > .user')].pop(); if (!e) return null;
+           const s = getComputedStyle(e); return { color: s.color, fill: s.webkitTextFillColor, bgPos: s.backgroundPosition, filter: s.filter }`);
+      const sample = async () => ({
+        t1: await nameStyle('tieronesub'),
+        t2: await nameStyle('tiertwosub'),
+        t5: await nameStyle('tierfivesub'),
+        mod: await nameStyle('somemod'),
+        destiny: await nameStyle('destiny'),
+        mouton: await nameStyle('mrmouton'),
+      });
+      const a = await sample();
+      await wait(1100);
+      const b = await sample();
+      check(
+        'skins: Matrix colours tier 1 darker green and tier 2 orange',
+        a.t1?.color === 'rgb(31, 174, 75)' && a.t2?.color === 'rgb(255, 154, 31)',
+        { t1: a.t1?.color, t2: a.t2?.color },
+      );
+      check(
+        'skins: Matrix tier 5 rainbow moves and has a white glow',
+        a.t5?.fill === 'rgba(0, 0, 0, 0)' && a.t5.bgPos !== b.t5?.bgPos && /drop-shadow/.test(a.t5.filter),
+        { a: a.t5, b: b.t5?.bgPos },
+      );
+      check(
+        'skins: Matrix moderators and Destiny pulse slowly between colours',
+        a.mod?.color !== b.mod?.color && a.destiny?.color !== b.destiny?.color,
+        { mod: [a.mod?.color, b.mod?.color], destiny: [a.destiny?.color, b.destiny?.color] },
+      );
+      check(
+        'skins: Matrix MrMouton is gold with a glow (his own style wins over moderator)',
+        a.mouton?.color === 'rgb(255, 197, 49)' && /drop-shadow/.test(a.mouton.filter),
+        a.mouton,
+      );
+      await skinMsg('SkinTester', 'wake up', skinNow + 1);
+      check(
+        'skins: new messages get the skin’s animation (Matrix: type in)',
+        await waitFor(
+          () =>
+            R(
+              "const m = [...document.querySelectorAll('.chat-lines .msg-chat')].pop(); return m.classList.contains('skin-enter') || /dggr-msg-typein/.test(getComputedStyle(m).animationName)",
+            ),
+          1500,
+          50,
+        ),
+      );
+      await shot(wc, '9-skins-matrix');
+      await R("document.querySelector('[data-menu=skins] .menu-close').click(); return true");
+      await wait(1200);
+      await shot(wc, '9b-skins-matrix-chat');
+      await R("c.menus.get('skins').show(); return true");
+      await wait(200);
+
+      // Editing a built-in skin makes a copy, saved as a file.
+      await R(`const t = document.querySelector('[data-menu=skins] [data-section=colors]'); t.click(); return true`);
+      await wait(200);
+      await R(
+        `const i = document.querySelector('[data-menu=skins] input[name=color-accent]'); i.value = '#ff00aa'; i.dispatchEvent(new Event('change')); return true`,
+      );
+      await wait(400);
+      const copy = await R(
+        'const s = c.skins.active; return { id: s.id, name: s.name, base: s.base, accent: s.colors.accent }',
+      );
+      const copyFile = path.join(skinsDir, `${copy.id}.json`);
+      check(
+        'skins: changing a built-in skin edits a copy, saved on the device',
+        /^skin-/.test(copy.id) &&
+          copy.name === 'Matrix copy' &&
+          copy.base === 'matrix' &&
+          copy.accent === '#ff00aa' &&
+          (await rootVar('accent')) === '#ff00aa' &&
+          fs.existsSync(copyFile) &&
+          JSON.parse(fs.readFileSync(copyFile, 'utf8')).colors.accent === '#ff00aa',
+        copy,
+      );
+      check(
+        'skins: built-in Matrix itself is unchanged',
+        await R("return c.skins.get('matrix').colors.accent === '#00ff41'"),
+      );
+      check(
+        'skins: the skin in use is saved as a preference',
+        await waitFor(() => settings().skin === copy.id, 3000),
+        settings().skin,
+      );
+
+      // Names: one person, with an effect.
+      await R(
+        `c.skins.update((s) => { s.names.users.skintester = { color: '#ff00ff', color2: null, effect: 'rainbow', halo: null }; }); return true`,
+      );
+      await wait(200);
+      const named = {
+        fill: await css('.chat-lines .msg-chat[data-username="skintester"] > .user', '-webkit-text-fill-color'),
+        anim: await css('.chat-lines .msg-chat[data-username="skintester"] > .user', 'animation-name'),
+        other: await css('.chat-lines .msg-chat[data-username="skintester"] > .ctrl', 'color'),
+      };
+      check(
+        'skins: a chosen person’s name gets the rainbow effect',
+        named.fill === 'rgba(0, 0, 0, 0)' && named.anim === 'dggr-name-slide',
+        named,
+      );
+
+      // Icons and a background image (images made in the page; real pick dialogs can't be automated).
+      await R(`const cv = document.createElement('canvas'); cv.width = 24; cv.height = 24; const g = cv.getContext('2d'); g.fillStyle = '#f0f'; g.fillRect(4, 4, 16, 16);
+        const png = cv.toDataURL('image/png');
+        c.skins.update((s) => { s.icons.smile = { image: png, tint: false }; s.background = { ...s.background, kind: 'image', image: png, fit: 'tile', opacity: 50 }; });
+        return true`);
+      await wait(300);
+      check(
+        'skins: an icon can be replaced by an image',
+        (await css('#chat-tools-wrap svg.icon[data-icon=smile]', 'background-image'))?.startsWith(
+          'url("data:image/png',
+        ),
+      );
+      check(
+        'skins: a background image shows behind the chat',
+        (await css('#skin-bg .skin-bg-art', 'background-image'))?.startsWith('url("data:image/png') &&
+          (await css('#skin-bg .skin-bg-art', 'opacity')) === '0.5' &&
+          !(await R("return !!document.querySelector('#skin-bg canvas')")),
+      );
+      await R(`c.skins.update((s) => { s.background.kind = 'texture'; s.background.texture = 'grid'; }); return true`);
+      await wait(200);
+      check(
+        'skins: textures are drawn by CSS',
+        /linear-gradient/.test(await css('#skin-bg .skin-bg-art', 'background-image')),
+      );
+      await shot(wc, '10-skins-edited');
+      for (const tab of ['names', 'background', 'icons', 'text']) {
+        await R(`document.querySelector('[data-menu=skins] [data-section=${tab}]').click(); return true`);
+        await wait(250);
+        await shot(wc, `10-skins-tab-${tab}`);
+      }
+
+      // Export → import gives the same skin under a new id.
+      const roundTrip = await R(`const before = c.skins.active; const text = JSON.stringify(before);
+        const r = await c.skins.importText(text); if (r.error) return r;
+        return { newId: r.skin.id !== before.id, same: JSON.stringify({ ...r.skin, id: 0, name: 0 }) === JSON.stringify({ ...before, id: 0, name: 0 }), name: r.skin.name, active: c.skins.active.id === r.skin.id, dropped: r.dropped.length }`);
+      check(
+        'skins: an exported skin imports as an identical new skin',
+        roundTrip.newId && roundTrip.same && roundTrip.active && roundTrip.dropped === 0,
+        roundTrip,
+      );
+
+      // A hostile skin file: bad values are dropped, nothing reaches the CSS.
+      const hostile = await R(`const r = await c.skins.importText(JSON.stringify({
+          format: 'dggr-skin', version: 1, name: 'Evil<script>',
+          colors: { bg: 'red; } body { display: none', accent: 'url(https://example.com/x)', text: '#123456' },
+          background: { kind: 'image', image: 'https://example.com/a.png' },
+          names: { users: { 'a"]{}*{color:red': { color: '#fff' }, ok_nick: { color: 'expression(alert(1))', effect: 'glow' } } },
+          icons: { smile: { image: 'data:image/png;base64,PHN2Zz48L3N2Zz4=' }, bogus: { image: 'x' } },
+          emotes: [{ prefix: 'Bad Emote', image: 'x' }],
+          text: { font: 'Comic Sans; } *{', size: 9999 },
+        }));
+        if (r.error) return { error: r.error };
+        const style = document.getElementById('skin-style').textContent;
+        return { dropped: r.dropped.length, name: r.skin.name, bgKind: r.skin.background.kind, size: r.skin.text.size, font: r.skin.text.font,
+          text: r.skin.colors.text, badInCss: /example\\.com|display: none|expression|script|\\]\\{\\}/.test(style), okNick: r.skin.names.users.ok_nick, id: r.skin.id }`);
+      check(
+        'skins: a hostile skin file is cleaned (bad values dropped, nothing unsafe in the CSS)',
+        hostile.dropped >= 6 &&
+          hostile.bgKind === 'none' &&
+          hostile.size === 22 &&
+          hostile.font === 'default' &&
+          hostile.text === '#123456' &&
+          !hostile.badInCss &&
+          hostile.okNick?.color === null &&
+          hostile.okNick?.effect === 'glow',
+        hostile,
+      );
+
+      // Delete the imported skins again; their files go too.
+      const imported = await R(
+        "return c.skins.all.filter((s) => !['default', 'matrix', " +
+          JSON.stringify(copy.id) +
+          '].includes(s.id)).map((s) => s.id)',
+      );
+      for (const id of imported) await R(`await c.skins.remove(${JSON.stringify(id)}); return true`);
+      check(
+        'skins: deleting a skin removes its file',
+        imported.length === 2 && imported.every((id) => !fs.existsSync(path.join(skinsDir, `${id}.json`))),
+        imported,
+      );
+
+      // Back to Default from Settings.
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+      await wait(300);
+      await R(
+        "const s = document.querySelector('[data-menu=settings] select[name=app-skin]'); s.value = 'default'; s.dispatchEvent(new Event('change')); return true",
+      );
+      await wait(400);
+      check(
+        'skins: switching back to Default restores the app’s look',
+        (await R('return c.skins.active.id')) === 'default' &&
+          (await rootVar('bg')) === '#111214' &&
+          !(await R("return !!document.querySelector('#skin-bg canvas')")) &&
+          (await css('#chat-tools-wrap svg.icon[data-icon=smile]', 'background-image')) === 'none' &&
+          (await R("return c.emotes.has('DGGr')")),
+      );
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+    }
+
     // --- security --------------------------------------------------------------
     const blocked = await R("return (await window.dggDesktop.http({ url: 'https://example.com/' })).body");
     check('HTTP proxy refuses non-allowlisted hosts', blocked === 'blocked', blocked);
@@ -1076,6 +1375,25 @@ function restartPhase(ctx, phase) {
           notifyWhispers: onDisk.notifyWhispers,
         },
       );
+      // A skin of the user's own, in use: its file and the choice must survive.
+      await waitFor(() => R('return c.skins.isLoaded'), 5000);
+      const mySkin = await R(
+        "const s = await c.skins.create(); c.skins.update((x) => { x.colors.accent = '#123456'; x.names.self = { color: '#abcdef', color2: null, effect: 'glow' }; }); return s.id",
+      );
+      await waitFor(() => settings().skin === mySkin, 5000);
+      const skinOnDisk = JSON.parse(
+        fs.readFileSync(path.join(app.getPath('userData'), 'window-settings.json'), 'utf8'),
+      ).skin;
+      const skinFile = path.join(app.getPath('userData'), 'skins', `${mySkin}.json`);
+      await waitFor(
+        () => fs.existsSync(skinFile) && JSON.parse(fs.readFileSync(skinFile, 'utf8')).colors.accent === '#123456',
+        3000,
+      );
+      check(
+        'the chosen skin and its file are written to disk at once',
+        skinOnDisk === mySkin && JSON.parse(fs.readFileSync(skinFile, 'utf8')).colors.accent === '#123456',
+        { skinOnDisk, mySkin },
+      );
       // Quit like the user would (File/tray "Quit"): must exit, not hide to the tray.
       app.quit();
       setTimeout(() => {
@@ -1111,6 +1429,19 @@ function restartPhase(ctx, phase) {
       prefs.litterboxExpiry,
     );
     check('chat setting survived the restart', (await R("return c.settings.get('showtime')")) === true);
+    await waitFor(() => R('return c.skins.isLoaded'), 5000);
+    const skinAfter = await R(
+      "const s = c.skins.active; return { id: s.id, accent: s.colors.accent, self: s.names.self && s.names.self.effect, css: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() }",
+    );
+    check(
+      'the skin in use and its changes survived the restart',
+      skinAfter.id === settings().skin &&
+        /^skin-/.test(skinAfter.id) &&
+        skinAfter.accent === '#123456' &&
+        skinAfter.self === 'glow' &&
+        skinAfter.css === '#123456',
+      skinAfter,
+    );
     await R("document.querySelector('[data-tool=settings]').click(); return true");
     await waitFor(
       () => R("return document.querySelector('[data-menu=settings] select[name=app-uploadHost]').value === 'imgur'"),

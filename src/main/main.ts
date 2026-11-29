@@ -47,6 +47,8 @@ import {
 import { setupUploadSession, UPLOAD_PARTITION, uploadContents, UploadWindow } from './upload-window';
 import { isPlausibleLoginKey, LOGIN_KEY_COOKIE, LOGIN_KEY_PAGE, verifyLoginKey } from './login-key';
 import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
+import { exportSkinFile, importSkinFile, pickSkinImage, SkinStore } from './skin-store';
+import { SKIN_ID_RE } from '../shared/skin-files';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -113,6 +115,8 @@ interface WindowSettings {
   trayHintShown: boolean;
   uploadHost: UploadHostId;
   litterboxExpiry: LitterboxExpiry;
+  /** Skin in use (its id; the renderer falls back to Default if it's gone). */
+  skin: string;
 }
 
 const DEFAULT_SETTINGS: WindowSettings = {
@@ -130,6 +134,7 @@ const DEFAULT_SETTINGS: WindowSettings = {
   trayHintShown: false,
   uploadHost: DEFAULT_UPLOAD_HOST,
   litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
+  skin: 'default',
 };
 
 let settings: WindowSettings = { ...DEFAULT_SETTINGS };
@@ -143,6 +148,7 @@ function loadSettings(): void {
     if (raw && typeof raw === 'object') settings = { ...DEFAULT_SETTINGS, ...(raw as Partial<WindowSettings>) };
     settings.uploadHost = uploadHost(settings.uploadHost).id;
     settings.litterboxExpiry = litterboxExpiry(settings.litterboxExpiry);
+    if (typeof settings.skin !== 'string' || !SKIN_ID_RE.test(settings.skin)) settings.skin = DEFAULT_SETTINGS.skin;
   } catch {
     settings = { ...DEFAULT_SETTINGS };
   }
@@ -645,6 +651,7 @@ function appPrefs(): AppPrefs {
     canStartAtLogin: canStartAtLogin(),
     uploadHost: settings.uploadHost,
     litterboxExpiry: settings.litterboxExpiry,
+    skin: settings.skin,
   };
 }
 
@@ -692,6 +699,16 @@ function setLitterboxExpiry(id: unknown): void {
   buildMenu();
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
 }
+
+function setSkin(id: unknown): void {
+  if (typeof id !== 'string' || !SKIN_ID_RE.test(id) || id === settings.skin) return;
+  settings.skin = id;
+  saveSettingsNow(); // a user preference: on disk right away, so it survives any kind of exit
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.prefsChanged, appPrefs());
+}
+
+/** The user's skins: files in <userData>/skins (see skin-store.ts). */
+const skinStore = (): SkinStore => new SkinStore(path.join(app.getPath('userData'), 'skins'));
 
 // ---------------------------------------------------------------------------
 // Uploads: the chosen file host in its own window; its link goes into the input
@@ -1167,6 +1184,23 @@ function registerIpc(): void {
   ipcMain.on(IPC.uploadOpen, (event) => fromChatUi(event) && openUpload());
   ipcMain.on(IPC.prefsSetUploadHost, (event, id: unknown) => fromChatUi(event) && setUploadHost(id));
   ipcMain.on(IPC.prefsSetLitterboxExpiry, (event, id: unknown) => fromChatUi(event) && setLitterboxExpiry(id));
+  ipcMain.on(IPC.prefsSetSkin, (event, id: unknown) => fromChatUi(event) && setSkin(id));
+  ipcMain.handle(IPC.skinsList, (event) => (fromChatUi(event) ? skinStore().list() : []));
+  ipcMain.handle(IPC.skinsSave, (event, id: unknown, json: unknown) =>
+    fromChatUi(event) ? skinStore().save(id, json) : false,
+  );
+  ipcMain.handle(IPC.skinsRemove, (event, id: unknown) => {
+    if (fromChatUi(event)) skinStore().remove(id);
+  });
+  ipcMain.handle(IPC.skinsExport, (event, fileName: unknown, json: unknown) =>
+    fromChatUi(event) && mainWindow ? exportSkinFile(mainWindow, fileName, json) : false,
+  );
+  ipcMain.handle(IPC.skinsImport, (event) =>
+    fromChatUi(event) && mainWindow ? importSkinFile(mainWindow) : { cancelled: true },
+  );
+  ipcMain.handle(IPC.skinsPickImage, (event, kind: unknown) =>
+    fromChatUi(event) && mainWindow ? pickSkinImage(mainWindow, kind) : { cancelled: true },
+  );
   ipcMain.on(IPC.setUnread, (event, count: unknown) => {
     if (!fromChatUi(event) || typeof count !== 'number' || !Number.isFinite(count)) return;
     const n = Math.max(0, Math.floor(count));
@@ -1290,6 +1324,7 @@ function buildMenu(): void {
       label: 'View',
       submenu: [
         { label: 'Chat Settings', accelerator: 'CmdOrCtrl+,', click: () => sendMenuCommand('open-settings') },
+        { label: 'Skins…', click: () => sendMenuCommand('open-skins') },
         { label: 'Reconnect', accelerator: 'CmdOrCtrl+Shift+R', click: () => sendMenuCommand('reconnect') },
         {
           label: 'Reload App',

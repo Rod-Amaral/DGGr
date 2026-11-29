@@ -3,6 +3,7 @@ import { EmoteMenu } from './emote-menu';
 import { EmoteTooltip } from './emote-tooltip';
 import { EventActionMenu, MessageActionMenu } from './actions';
 import { SettingsMenu } from './settings-menu';
+import { SkinMenu } from './skin-menu';
 import { UserInfoMenu } from './user-info';
 import { UserListMenu } from './user-list';
 import { WhisperMenu } from './whisper-menu';
@@ -12,6 +13,7 @@ export { Menu, closeMenus } from './base';
 
 interface MenuMap {
   settings: SettingsMenu;
+  skins: SkinMenu;
   emotes: EmoteMenu;
   'emote-tooltip': EmoteTooltip;
   users: UserListMenu;
@@ -27,6 +29,7 @@ export class MenuManager {
   constructor(chat: Chat) {
     const b = chat.layout.buttons;
     this.menus.set('settings', new SettingsMenu(chat, b.settings));
+    this.menus.set('skins', new SkinMenu(chat));
     this.menus.set('emotes', new EmoteMenu(chat, b.emotes));
     this.menus.set('emote-tooltip', new EmoteTooltip(chat));
     this.menus.set('users', new UserListMenu(chat, b.users));

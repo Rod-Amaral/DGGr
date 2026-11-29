@@ -7,10 +7,14 @@ html.platform-android {
 }
 
 /* Fill the visible area (the keyboard shrinks it: interactive-widget=resizes-content)
-   and keep clear of the status bar, notch and gesture bar (viewport-fit=cover). */
+   and keep clear of the status bar, notch and navigation bar (viewport-fit=cover).
+   Insets: the larger of the WebView's env() value and the --safe-area-inset-*
+   variables Capacitor's SystemBars sets from the native insets
+   (insetsHandling "css"). Some Android 15 phones give the page env() = 0 while
+   the 3-button navigation bar covers its bottom, so env() alone isn't enough. */
 html.platform-android #app.chat {
   height: 100dvh;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  padding: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)) max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px)) 0 max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
 }
 html.platform-android body:not(.pref-fontscale) {
   font-size: 15px;
@@ -18,7 +22,7 @@ html.platform-android body:not(.pref-fontscale) {
 
 /* --- input bar: 16px text (no zoom on focus), 44px+ touch targets ----------- */
 html.platform-android #chat-input-frame {
-  padding: 6px 8px calc(4px + env(safe-area-inset-bottom));
+  padding: 6px 8px calc(4px + max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)));
 }
 html.platform-android #chat-input-control {
   min-height: 44px;
@@ -75,7 +79,7 @@ html.platform-android .chat-menu.docked {
   max-height: 78%;
   border-width: 1px 0 0;
   border-radius: 18px 18px 0 0;
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
 }
 html.platform-android .chat-menu.docked::before {
   content: '';
@@ -141,7 +145,7 @@ html.platform-android .login-card .link-btn {
   width: 100%;
   max-height: 92%;
   overflow-y: auto;
-  padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+  padding: 18px 18px calc(18px + max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)));
   border-top: 1px solid var(--border-strong);
   border-radius: 18px 18px 0 0;
   background: var(--bg-panel);

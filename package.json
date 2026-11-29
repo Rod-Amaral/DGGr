@@ -40,7 +40,8 @@
     "android:apk": "npm run android:web && node scripts/android-gradle.mjs assembleDebug",
     "android:release": "npm run android:web && node scripts/android-gradle.mjs assembleRelease",
     "android:icons": "electron scripts/android-icons.js",
-    "android:selftest": "npm run android:apk && node scripts/android-selftest.mjs"
+    "android:selftest": "npm run android:apk && node scripts/android-selftest.mjs",
+    "emote:dggr": "electron scripts/make-dggr-emote.js"
   },
   "build": {
     "appId": "dggr.desktop.app",

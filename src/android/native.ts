@@ -61,6 +61,22 @@ export interface DggNativePlugin {
   storageRemove(options: { key: string }): Promise<void>;
   storageClear(): Promise<void>;
 
+  /** The user's skins: files in the app's private storage (ids and sizes checked natively). */
+  skinsList(): Promise<{ items: string[] }>;
+  skinsSave(options: { id: string; json: string }): Promise<{ ok: boolean }>;
+  skinsRemove(options: { id: string }): Promise<void>;
+  /** System "save as" for a skin file. */
+  skinsExport(options: { fileName: string; json: string }): Promise<{ saved: boolean }>;
+  /** System file picker for a skin file: its text. */
+  skinsImport(): Promise<{ cancelled?: boolean; error?: string; text?: string }>;
+  /** System image picker: the file as base64 (up to maxBytes). */
+  pickImage(options: { maxBytes: number }): Promise<{
+    cancelled?: boolean;
+    error?: string;
+    base64?: string;
+    name?: string;
+  }>;
+
   /** Opens an http(s) link in the user's browser. */
   openUrl(options: { url: string }): Promise<void>;
   appInfo(): Promise<{ version: string; webView: string }>;

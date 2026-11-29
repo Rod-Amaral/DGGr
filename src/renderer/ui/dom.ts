@@ -112,6 +112,8 @@ export function icon(name: keyof typeof ICON_PATHS | string, cls = 'icon'): SVGS
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('class', cls);
   svg.setAttribute('aria-hidden', 'true');
+  // Skins can replace an icon by name (core/skins/css.ts).
+  svg.setAttribute('data-icon', name);
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
   svg.setAttribute('stroke-width', '2');

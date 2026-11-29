@@ -4,6 +4,25 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- **Skins**, on desktop and Android. **Settings › Skin** picks one; **Customize skins…** (desktop: also **View › Skins…**) opens the editor. A skin can change:
+  - colours: chat, menus and bars, accent and links, highlights, status lines, NSFW/NSFL underlines;
+  - the background: an image, a texture or digital rain;
+  - names: yours, tagged people's, each subscriber tier's, moderators', everyone's, or chosen people's, each with a colour, an effect (rainbow, glow, pulse, slow colour pulse, shimmer, gradient) and an optional glow around the letters;
+  - toolbar and menu icons;
+  - font, text size, corners, and message and menu animations;
+  - skin emotes: everyone using DGGr with a skin that has the emote sees it.
+- **Built-in skins:**
+  - **Default**: the usual look, plus a **DGGr** emote (the app icon).
+  - **Matrix**: green on black, monospace, digital rain.
+- Built-in skins don't change: editing one makes your own copy. Your skins are saved on the device, and **Export**/**Import** moves them between devices and platforms as a `.dggr-skin.json` file. See [docs/SKINS.md](docs/SKINS.md).
+
+### Fixed
+
+- **Android:** on some Android 15 phones (AGM G3) the navigation bar covered DGGr's bottom toolbar. The app now also takes the navigation bar's size from the system directly.
+- **Skins:** the rainbow and shimmer name effects now move. Before, the colour override that beats destiny.gg's flair styles also froze the animation.
+
 ## [3.0.1] - 2026-11-29
 
 ### Fixed

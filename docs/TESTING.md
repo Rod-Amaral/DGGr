@@ -29,7 +29,10 @@ It checks:
 - background behaviour: no service by default and reconnecting on return, or the "Stay connected" service;
 - notifications and the tagged-only filter;
 - a screen off/on stress loop: the crash regression from `ForegroundServiceDidNotStartInTimeException`;
+- skins: the built-ins, Matrix with its rain, a skin copy stored by the native side, and the skin in use surviving a restart;
 - settings surviving a restart.
+
+With `DGG_ANDROID_SHOTS=<folder>`, it saves screenshots of the app's page there. They show only the app's page, not the phone screen, and leave out the digital-rain canvas.
 
 It refuses to run on a real phone, because it uninstalls the app. The exception is a phone set aside for testing, named explicitly with `--serial <serial> --test-device`. Like the desktop self-test, it never sends anything to chat and never logs in.
 
@@ -42,13 +45,20 @@ What it covers:
 - **Live server:** connection, `HISTORY`/`NAMES`, config scraping, emote/flair JSON and CSS actually drawing, the user list.
 - **Simulated server frames,** injected locally with `chat.source.dispatchRaw()` while disconnected so live traffic can't interfere: combos, links/mentions, greentext, continuation, mute/censor, broadcast, sub/donation cards and event bar, pin, polls, whispers, errors, death, sub-only, own vs. mentioned highlighting, flair name colours.
 - **Commands, input, autocomplete, history,** and all menus and cards (including the rustlesearch history), focus, whisper tabs, links → browser.
+- **Skins:**
+  - the built-ins and the DGGr emote;
+  - the editor from Settings, switching to Matrix;
+  - editing a built-in (makes a copy, saved as a file);
+  - name effects, icon and background images, textures;
+  - export → import round trip, a hostile skin file being cleaned, deleting;
+  - switching back to Default.
 - **Reconnect,** cookie scope, the login window (providers, _Remember me_, Twitch prompt), the session-cookie dialog, cookie-login rejection, proxy allowlist, no Node in the renderer.
 
 It never sends anything to destiny.gg except guest reads. Hooks used by the test (`hooks.openExternal`, `hooks.messageBox`) are stubbed, so no browser tabs or dialogs open.
 
 ### Restart test
 
-After the full run, `npm run selftest` launches the app twice with one shared profile. The first launch (`DGG_SELFTEST_PHASE=restart-1`) saves a login key and a temporary session cookie, then quits through the normal quit path. The second (`restart-2`) checks that the key survived and the temporary cookie didn't, that the app knows a key is saved, and that an unaccepted key is reported with the login prompt.
+After the full run, `npm run selftest` launches the app twice with one shared profile. The first launch (`DGG_SELFTEST_PHASE=restart-1`) saves a login key and a temporary session cookie, then quits through the normal quit path. The second (`restart-2`) checks that the key survived and the temporary cookie didn't, that the app knows a key is saved, and that an unaccepted key is reported with the login prompt. It also checks the preferences, a chat setting, and a skin of the user's own (its file and the choice to use it).
 
 ### Adding a check
 

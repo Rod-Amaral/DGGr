@@ -4,6 +4,7 @@
 // login doesn't exist on Android, so it's always off.
 
 import type { AppPrefs } from '../shared/ipc';
+import { SKIN_ID_RE } from '../shared/skin-files';
 import { DEFAULT_LITTERBOX_EXPIRY, litterboxExpiry, uploadHost } from '../shared/uploads';
 
 export const PREFS_KEY = 'dggr.android.prefs';
@@ -19,6 +20,7 @@ export const DEFAULT_ANDROID_PREFS: AppPrefs = {
   canStartAtLogin: false,
   uploadHost: 'femboy',
   litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
+  skin: 'default',
 };
 
 interface StorageLike {
@@ -40,6 +42,7 @@ export function loadPrefs(storage: StorageLike): AppPrefs {
       notifyWhispersTaggedOnly: bool(saved.notifyWhispersTaggedOnly, false),
       uploadHost: uploadHost(saved.uploadHost).id,
       litterboxExpiry: litterboxExpiry(saved.litterboxExpiry),
+      skin: typeof saved.skin === 'string' && SKIN_ID_RE.test(saved.skin) ? saved.skin : DEFAULT_ANDROID_PREFS.skin,
     };
   } catch {
     return { ...DEFAULT_ANDROID_PREFS };

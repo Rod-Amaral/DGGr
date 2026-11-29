@@ -91,6 +91,7 @@ export class SettingsMenu extends Menu {
   private uploadSelect!: HTMLSelectElement;
   private expirySelect!: HTMLSelectElement;
   private expiryRow!: HTMLElement;
+  private skinSelect!: HTMLSelectElement;
 
   constructor(chat: Chat, button: HTMLElement) {
     super(chat, 'settings', 'Settings', { button, className: 'settings-menu' });
@@ -99,10 +100,33 @@ export class SettingsMenu extends Menu {
       for (const field of section.fields) box.append(this.field(field));
       this.body.append(box);
     }
+    this.body.append(this.buildSkinSection());
     this.body.append(this.buildAppSection());
     this.account = h('div', { class: 'settings-account' });
     this.body.append(h('section', { class: 'settings-section' }, h('h4', null, 'Account & app'), this.account));
     chat.bridge.prefs.onChanged((prefs) => this.applyPrefs(prefs));
+  }
+
+  /** Which skin the app uses, and the way into the skin editor. */
+  private buildSkinSection(): HTMLElement {
+    this.skinSelect = h('select', { name: 'app-skin', class: 'form-control', 'aria-label': 'Skin' });
+    this.skinSelect.addEventListener('change', () => this.chat.skins.activate(this.skinSelect.value));
+    const edit = h('button', { class: 'btn', type: 'button' }, 'Customize skins…');
+    edit.title = 'Change colours, background, names, icons and more, or import a skin';
+    edit.addEventListener('click', () => this.chat.menus.get('skins')?.show());
+    this.chat.skins.onChange(() => this.fillSkins());
+    return h(
+      'section',
+      { class: 'settings-section' },
+      h('h4', null, 'Skin'),
+      h('div', { class: 'setting skin-pick' }, this.skinSelect, edit),
+    );
+  }
+
+  private fillSkins(): void {
+    const skins = this.chat.skins;
+    this.skinSelect.replaceChildren(...skins.all.map((s) => h('option', { value: s.id }, s.name)));
+    this.skinSelect.value = skins.active.id;
   }
 
   /** App-only options, kept by the main process (not synced to destiny.gg). */
@@ -296,6 +320,7 @@ export class SettingsMenu extends Menu {
 
   protected override onShow(): void {
     void this.chat.bridge.prefs.get().then((prefs) => this.applyPrefs(prefs));
+    this.fillSkins();
     this.refresh();
   }
 

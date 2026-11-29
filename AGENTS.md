@@ -6,7 +6,7 @@ Instructions for AI coding agents (Claude Code and others) working in this repos
 
 A desktop app (Electron) that is its **own destiny.gg chat client**. It talks directly to `wss://chat.destiny.gg/ws` and the destiny.gg API with the user's login. It must not go back to wrapping the website's `/embed/chat`. Upcoming goals, in [docs/ROADMAP.md](docs/ROADMAP.md): custom emotes, changing emote behaviour, and messages from other chats (Twitch, Kick).
 
-Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before structural changes. Read [docs/PROTOCOL.md](docs/PROTOCOL.md) before touching anything that talks to destiny.gg.
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before structural changes. Read [docs/PROTOCOL.md](docs/PROTOCOL.md) before touching anything that talks to destiny.gg. Read [docs/SKINS.md](docs/SKINS.md) before changing skins: a skin is untrusted data and must stay validated data, never CSS or HTML.
 
 ## Commands
 

@@ -68,6 +68,10 @@ interface EmoteProvider {
 - `setDisabled(prefixes)` hides emotes, which then render as plain text.
 - Tier/Patreon permissions come from `minimumSubTier`/`patreonOnly`, enforced by `canUse`/`usableBy`, for both rendering and autocomplete.
 
+### Skins
+
+`core/skins/` holds the skin format, its validation (`parseSkin`) and the CSS it generates (`skinCss`), all pure and unit-tested. `ui/skins.ts` applies the skin in use: its stylesheet, the background layer and the skin emote provider. `ui/menus/skin-menu.ts` is the editor. Skins are data, never CSS, so imported files can't inject anything. See [SKINS.md](SKINS.md).
+
 ### Message sources (other chats)
 
 `DggSource` is one implementation of a transport-backed event source. To add another chat (Twitch IRC, Kick, …), the plan is to implement a source that produces the same normalized events: user + text + timestamp + origin. Then add a source/origin field to `ChatMessage` so lines can be labelled and styled. See [ROADMAP.md](ROADMAP.md).

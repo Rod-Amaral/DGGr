@@ -10,6 +10,7 @@ import {
   type NotificationKind,
   type WsEvent,
 } from '../shared/ipc';
+import type { SkinImageKind } from '../shared/skin-files';
 import type { LitterboxExpiry, UploadHostId } from '../shared/uploads';
 
 function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
@@ -67,6 +68,7 @@ const bridge: DesktopBridge = {
     set: (key: AppPrefKey, value: boolean) => ipcRenderer.send(IPC.prefsSet, String(key), value === true),
     setUploadHost: (id: UploadHostId) => ipcRenderer.send(IPC.prefsSetUploadHost, String(id)),
     setLitterboxExpiry: (id: LitterboxExpiry) => ipcRenderer.send(IPC.prefsSetLitterboxExpiry, String(id)),
+    setSkin: (id: string) => ipcRenderer.send(IPC.prefsSetSkin, String(id)),
     onChanged: (listener: (prefs: AppPrefs) => void) => subscribe<AppPrefs>(IPC.prefsChanged, listener),
   },
   upload: {
@@ -75,6 +77,14 @@ const bridge: DesktopBridge = {
       subscribe<unknown>(IPC.uploadLinks, (urls) => {
         if (Array.isArray(urls)) listener(urls.filter((u): u is string => typeof u === 'string'));
       }),
+  },
+  skins: {
+    list: () => ipcRenderer.invoke(IPC.skinsList),
+    save: (id: string, json: string) => ipcRenderer.invoke(IPC.skinsSave, String(id), String(json)),
+    remove: (id: string) => ipcRenderer.invoke(IPC.skinsRemove, String(id)),
+    exportFile: (fileName: string, json: string) => ipcRenderer.invoke(IPC.skinsExport, String(fileName), String(json)),
+    importFile: () => ipcRenderer.invoke(IPC.skinsImport),
+    pickImage: (kind: SkinImageKind) => ipcRenderer.invoke(IPC.skinsPickImage, String(kind)),
   },
 };
 
