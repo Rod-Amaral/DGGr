@@ -87,6 +87,10 @@ Checked so far, in the emulator (Android 17, 1080×2400):
 
 **Not checked, because it needs an account:** logging in with a key or cookies, sending messages and whispers.
 
+### Releases
+
+The release workflow (`.github/workflows/release.yml`, job `android`) builds `DGGr-X.Y.Z-android.apk` on every version tag and attaches it to the draft release with the desktop installers. It's a **debug-signed** APK. Each build machine has its own debug key, so Android won't update an installed copy that was signed by a different machine (a local build, or an older CI build). Uninstall first in that case. A fixed release-signing key (kept as a GitHub secret) would remove that step.
+
 ## What's missing
 
 Next phases, in [ROADMAP.md](ROADMAP.md):

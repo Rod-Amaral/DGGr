@@ -4,6 +4,10 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- The release workflow also builds the Android APK (`DGGr-X.Y.Z-android.apk`) and attaches it to the draft release.
+
 ## [2.6.0] - 2026-11-29
 
 ### Added

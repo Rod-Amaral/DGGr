@@ -12,7 +12,7 @@ Versions follow [SemVer](https://semver.org): **major** for breaking changes to 
 6. Build the packages:
    - Windows: `npm run dist:win` → `dist/DGGr-X.Y.Z-win-x64.exe` (installer) and `-portable.exe`.
    - Linux: `npm run dist:linux:wsl` (from Windows) or `npm run dist:linux` (on Linux) → AppImage, deb, tar.gz.
-   - macOS: on a Mac, `npm run dist:mac`. Or push the tag to GitHub, where `.github/workflows/release.yml` builds all three and uploads them as artifacts.
+   - macOS: on a Mac, `npm run dist:mac`. Or push the tag to GitHub, where `.github/workflows/release.yml` builds all three, plus the Android APK (`DGGr-X.Y.Z-android.apk`, debug-signed), and attaches them to a draft release.
 7. Smoke-test the Windows installer: install it, launch it, confirm it connects and that you stay logged in after a restart.
 8. Logged-in checks (the user does these; Claude has no account):
    - Send a message; it must not be faded/struck through.
