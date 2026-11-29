@@ -70,6 +70,7 @@ const LABELS: Record<string, string> = {
 
 export class SkinMenu extends Menu {
   private section: SkinSection = 'colors';
+  private editorVisit = 0;
   private cards: HTMLElement;
   private actions: HTMLElement;
   private note: HTMLElement;
@@ -88,6 +89,7 @@ export class SkinMenu extends Menu {
     for (const [id, label] of SECTIONS) {
       const tab = h('button', { class: 'skin-chip', type: 'button', role: 'tab', dataset: { section: id } }, label);
       tab.addEventListener('click', () => {
+        this.skins.discardPreview();
         this.section = id;
         this.render();
       });
@@ -101,6 +103,11 @@ export class SkinMenu extends Menu {
 
   protected override onShow(): void {
     this.render();
+  }
+
+  protected override onHide(): void {
+    this.editorVisit += 1;
+    this.skins.discardPreview();
   }
 
   private get skins() {
@@ -601,13 +608,20 @@ export class SkinMenu extends Menu {
   }
 
   private async pickImage(kind: SkinImageKind, done: (url: string) => void): Promise<void> {
+    const skin = this.skin;
+    const selection = this.skins.selectionRevision;
+    const visit = this.editorVisit;
+    const isCurrent = () =>
+      this.visible && this.editorVisit === visit && this.skins.selectionRevision === selection && this.skin === skin;
     const pick = await this.chat.bridge.skins.pickImage(kind);
+    if (!isCurrent()) return;
     if ('cancelled' in pick) return;
     if ('error' in pick) {
       this.say(pick.error);
       return;
     }
     const prepared = await prepareSkinImage(pick.dataUrl, kind);
+    if (!isCurrent()) return;
     if ('error' in prepared) {
       this.say(prepared.error);
       return;
@@ -620,16 +634,16 @@ export class SkinMenu extends Menu {
     key: string,
     label: string,
     sample: string,
-    style: NameStyle | null,
+    read: (skin: Skin) => NameStyle | null | undefined,
     set: (s: Skin, v: NameStyle | null) => void,
     removable = false,
   ): HTMLElement {
-    const current: NameStyle = style ?? { color: null, color2: null, effect: 'none', halo: null };
+    const fallback: NameStyle = { color: null, color2: null, effect: 'none', halo: null };
+    const current = read(this.skin) ?? fallback;
     const update = (patch: Partial<NameStyle>, save = true, redraw = false) =>
       this.change(
         (s) => {
-          const next = { ...current, ...patch };
-          Object.assign(current, patch);
+          const next = { ...(read(s) ?? fallback), ...patch };
           set(s, next.color === null && next.effect === 'none' && !next.halo ? null : next);
         },
         save,
@@ -700,19 +714,36 @@ export class SkinMenu extends Menu {
   }
 
   private namesSection(): HTMLElement[] {
-    const n = this.skin.names;
     const me = this.chat.user.displayName || 'You';
     const out: HTMLElement[] = [
-      this.nameStyleRow('self', 'Your name', me, n.self, (s, v) => void (s.names.self = v)),
-      this.nameStyleRow('tagged', 'People you tagged', 'tagged', n.tagged, (s, v) => void (s.names.tagged = v)),
-      this.nameStyleRow('everyone', 'Everyone else', 'everyone', n.everyone, (s, v) => void (s.names.everyone = v)),
+      this.nameStyleRow(
+        'self',
+        'Your name',
+        me,
+        (s) => s.names.self,
+        (s, v) => void (s.names.self = v),
+      ),
+      this.nameStyleRow(
+        'tagged',
+        'People you tagged',
+        'tagged',
+        (s) => s.names.tagged,
+        (s, v) => void (s.names.tagged = v),
+      ),
+      this.nameStyleRow(
+        'everyone',
+        'Everyone else',
+        'everyone',
+        (s) => s.names.everyone,
+        (s, v) => void (s.names.everyone = v),
+      ),
       this.heading('Subscribers and moderators'),
       ...NAME_GROUPS.map((g) =>
         this.nameStyleRow(
           `group:${g.key}`,
           g.label,
           g.key === 'mods' ? 'mod' : g.key.replace('tier', 'tier '),
-          n.groups[g.key] ?? null,
+          (s) => s.names.groups[g.key],
           (s, v) => {
             if (v) s.names.groups[g.key] = v;
             else delete s.names.groups[g.key];
@@ -726,14 +757,14 @@ export class SkinMenu extends Menu {
       ),
       this.heading('Chosen people'),
     ];
-    for (const [nick, style] of Object.entries(n.users)) {
+    for (const nick of Object.keys(this.skin.names.users)) {
       const shown = this.chat.users?.get(nick)?.displayName ?? nick;
       out.push(
         this.nameStyleRow(
           `user:${nick}`,
           shown,
           shown,
-          style,
+          (s) => s.names.users[nick],
           (s, v) => {
             if (v) s.names.users[nick] = v;
             else delete s.names.users[nick];

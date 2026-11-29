@@ -115,7 +115,7 @@ export class Chat implements RenderContext {
   private readonly settingsSync: SettingsSync;
   private busyStalk = false;
   private busyMentions = false;
-  private cssLinks = new Map<string, HTMLLinkElement>();
+  private cssLinks = new Map<string, { loaded?: HTMLLinkElement; pending?: HTMLLinkElement }>();
 
   // UI
   readonly layout: LayoutView;
@@ -152,6 +152,12 @@ export class Chat implements RenderContext {
     this.updates = new UpdateChecker(this);
     this.focus = new UserFocus(this);
     this.mainWindow = new ChatWindow(MAIN, 'destiny.gg', this.num('maxlines'), undefined, 'main');
+    this.mainWindow.on('remove', (removed) => {
+      if (!this.unresolved.length) return;
+      // A future echo must be rendered if its optimistic line has already scrolled out.
+      const discarded = new Set(removed);
+      this.unresolved = this.unresolved.filter((message) => !discarded.has(message));
+    });
     this.addWindow(MAIN, this.mainWindow);
     this.autocomplete = new Autocomplete(this);
     this.input = new ChatInput(this);
@@ -239,6 +245,8 @@ export class Chat implements RenderContext {
         previousKey !== this.config.cacheKey
       ) {
         await this.loadEmotesAndFlairs();
+      } else {
+        this.loadAssetStylesheets();
       }
       return this.config.wsUrl;
     };
@@ -272,16 +280,13 @@ export class Chat implements RenderContext {
   async loadEmotesAndFlairs(): Promise<void> {
     const before = new Set(this.emotes.prefixes);
     await this.emotes.loadAll();
-    for (const provider of this.emotes.getProviders()) {
-      provider.stylesheets().forEach((url, i) => this.loadCss(url, `${provider.id}-${i}`));
-    }
+    this.loadAssetStylesheets();
     const now = new Set(this.emotes.prefixes);
     for (const p of before) if (!now.has(p)) this.autocomplete.remove(p);
     this.refreshEmoteAutocomplete();
 
     const flairBase = `${this.config.cdn}/flairs`;
     const key = encodeURIComponent(this.config.cacheKey);
-    this.loadCss(`${flairBase}/flairs.css?_=${key}`, 'flairs');
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         const flairs = parseFlairs(await this.api.getJson(`${flairBase}/flairs.json?_=${key}`, false));
@@ -298,17 +303,44 @@ export class Chat implements RenderContext {
     this.menus.get('users')?.redraw();
   }
 
+  private loadAssetStylesheets(): void {
+    for (const provider of this.emotes.getProviders()) {
+      provider.stylesheets().forEach((url, i) => this.loadCss(url, `${provider.id}-${i}`));
+    }
+    this.loadCss(`${this.config.cdn}/flairs/flairs.css?_=${encodeURIComponent(this.config.cacheKey)}`, 'flairs');
+  }
+
   /** Adds a stylesheet; replaces the previous one with the same key once loaded. */
   loadCss(url: string, key: string): void {
-    if (this.cssLinks.get(key)?.href === new URL(url, location.href).href) return;
+    const href = new URL(url, location.href).href;
+    const { loaded, pending } = this.cssLinks.get(key) ?? {};
+    if (pending?.href === href) return;
+    pending?.remove();
+    if (loaded?.href === href) {
+      this.cssLinks.set(key, { loaded });
+      return;
+    }
     const link = h('link', { rel: 'stylesheet', href: url, dataset: { chatCss: key } }) as HTMLLinkElement;
-    this.cssLinks.set(key, link);
-    const removeStale = () => {
-      if (this.cssLinks.get(key) !== link) return;
-      document.querySelectorAll(`link[data-chat-css="${CSS.escape(key)}"]`).forEach((el) => el !== link && el.remove());
-    };
-    link.addEventListener('load', removeStale, { once: true });
-    link.addEventListener('error', removeStale, { once: true });
+    const request = { loaded, pending: link };
+    this.cssLinks.set(key, request);
+    link.addEventListener(
+      'load',
+      () => {
+        if (this.cssLinks.get(key) !== request) return;
+        loaded?.remove();
+        this.cssLinks.set(key, { loaded: link });
+      },
+      { once: true },
+    );
+    link.addEventListener(
+      'error',
+      () => {
+        // Keep the last good sheet and leave this URL eligible for a reconnect retry.
+        link.remove();
+        if (this.cssLinks.get(key) === request) this.cssLinks.set(key, { loaded });
+      },
+      { once: true },
+    );
     // Remote emote/flair styles load after the app's own sheet, as on the
     // website, so their rules (name colours, emote sizes, animations) win
     // over the app's defaults at equal specificity.

@@ -2,6 +2,7 @@ import WebSocket from 'ws';
 import type { WsEvent } from '../shared/ipc';
 
 const ORIGIN = 'https://www.destiny.gg';
+const HEARTBEAT_MS = 30_000;
 
 export function isAllowedSocketUrl(raw: string): boolean {
   try {
@@ -24,6 +25,7 @@ export function isAllowedSocketUrl(raw: string): boolean {
  */
 export class DggSocket {
   private socket: WebSocket | null = null;
+  private heartbeat: NodeJS.Timeout | null = null;
   private generation = 0;
 
   constructor(
@@ -31,6 +33,7 @@ export class DggSocket {
     private readonly cookieHeader: () => Promise<string>,
     private readonly userAgent: () => string,
     private readonly allowUrl: (url: string) => boolean = isAllowedSocketUrl,
+    private readonly heartbeatMs: number = HEARTBEAT_MS,
   ) {}
 
   async connect(url: string): Promise<void> {
@@ -65,7 +68,11 @@ export class DggSocket {
     this.socket = socket;
 
     const live = () => generation === this.generation;
-    socket.on('open', () => live() && this.emit({ type: 'open' }));
+    socket.on('open', () => {
+      if (!live()) return;
+      this.startHeartbeat(socket);
+      this.emit({ type: 'open' });
+    });
     socket.on('message', (data, isBinary) => {
       if (!live() || isBinary) return;
       this.emit({ type: 'message', data: data.toString() });
@@ -73,6 +80,7 @@ export class DggSocket {
     socket.on('error', (err) => live() && this.emit({ type: 'error', message: String(err?.message ?? err) }));
     socket.on('close', (code, reason) => {
       if (!live()) return;
+      this.stopHeartbeat();
       this.socket = null;
       this.emit({ type: 'close', code, reason: reason.toString() });
     });
@@ -94,6 +102,7 @@ export class DggSocket {
 
   /** Close quietly: no further events from the old socket reach the renderer. */
   private drop(): void {
+    this.stopHeartbeat();
     const old = this.socket;
     this.socket = null;
     if (old) {
@@ -106,5 +115,29 @@ export class DggSocket {
         /* ignore */
       }
     }
+  }
+
+  private startHeartbeat(socket: WebSocket): void {
+    // Unlike the web client, desktop probes the transport too, as Android does.
+    // A lost network path can leave TCP open without delivering a close event.
+    let awaitingPong = false;
+    socket.on('pong', () => {
+      awaitingPong = false;
+    });
+    this.heartbeat = setInterval(() => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      if (awaitingPong) {
+        socket.terminate();
+        return;
+      }
+      awaitingPong = true;
+      socket.ping();
+    }, this.heartbeatMs).unref();
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeat === null) return;
+    clearInterval(this.heartbeat);
+    this.heartbeat = null;
   }
 }

@@ -17,6 +17,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Editing chat settings after a failed profile read retries the sync. Reopening a link preview after a connection error retries it as well.
 - Switching skins uses the selected skin’s custom emote artwork and dimensions. Delete confirmation applies to the selected skin, and a failed deletion leaves the skin available to try again.
 - Android keeps deleted drafts and settings sync markers from reappearing after an interrupted WebView shutdown.
+- Desktop chat reconnects when a network interruption leaves the socket silently stalled, and clock adjustments no longer affect retry timing.
+- Reconnecting retries failed emote and flair stylesheets while keeping the last working styles.
+- Browsing sent messages keeps the oldest entry visible and updates the character counter. Pending message echoes are cleared when their lines leave scrollback.
+- Rapid skin switches keep the latest selection. The editor saves only committed colour and slider changes, and discards image picks from a previous skin or editor session.
+- Reopening the Litterbox upload window applies the latest file expiry setting.
 
 ## [3.3.2] - 2026-11-29
 

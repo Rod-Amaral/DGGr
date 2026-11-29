@@ -45,7 +45,7 @@ What it covers:
 - **Live server:** connection, `HISTORY`/`NAMES`, config scraping, emote/flair JSON and CSS actually drawing, the user list.
 - **Simulated server frames,** injected locally with `chat.source.dispatchRaw()` while disconnected so live traffic can't interfere: combos, links/mentions, greentext, continuation, mute/censor, broadcast, sub/donation cards and event bar, pin, polls, whispers, errors, death, sub-only, own vs. mentioned highlighting, flair name colours.
 - **Commands, input, autocomplete, history,** and all menus and cards (including the rustlesearch history), focus, whisper tabs, links → browser.
-- **Longer sessions:** scroll back during message bursts, switch chat tabs, replay reconnect history and catch up once chat goes idle. Complete text in a multiline draft, edit settings through a failed profile read, and reopen a failed link preview.
+- **Longer sessions:** scroll back during message bursts, switch chat tabs, replay reconnect history and catch up once chat goes idle. Complete text in a multiline draft, browse sent messages and recover the draft, and replay delayed echoes after trimming scrollback. Edit settings through a failed profile read, reopen a failed link preview and reuse a Litterbox window after changing its expiry.
 - **Skins:**
   - the built-ins and the DGGr emote;
   - the editor from Settings, switching to Matrix;
@@ -53,8 +53,9 @@ What it covers:
   - name effects, icon and background images, textures;
   - export → import round trip, a hostile skin file being cleaned, deleting;
   - switching between imported skins that share a custom emote code, and switching skins during a delete confirmation;
+  - rapid skin switches and reopening the editor while an image picker is pending, plus keeping a built-in intact if saving its first edit fails;
   - switching back to Default.
-- **Reconnect,** cookie scope, the login window (providers, _Remember me_, Twitch prompt), the session-cookie dialog, cookie-login rejection, proxy allowlist, no Node in the renderer.
+- **Reconnect,** including automatic recovery from an abnormal close and retrying failed emote and flair stylesheets, cookie scope, the login window (providers, _Remember me_, Twitch prompt), the session-cookie dialog, cookie-login rejection, proxy allowlist, no Node in the renderer.
 
 It never sends anything to destiny.gg except guest reads. Hooks used by the test (`hooks.openExternal`, `hooks.messageBox`) are stubbed, so no browser tabs or dialogs open.
 

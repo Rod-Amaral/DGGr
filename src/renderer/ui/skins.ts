@@ -51,6 +51,7 @@ export class SkinManager {
   private pendingSkins = new Set<Skin>();
   private deletingSkins = new Set<string>();
   private current: Skin = cloneSkin(BUILTIN_SKINS[0]!);
+  private preview: Skin | null = null;
   private builtinEdit: BuiltinEdit | null = null;
   private selectionId = 0;
   private readonly style: HTMLStyleElement;
@@ -99,7 +100,9 @@ export class SkinManager {
     } catch {
       /* no cache */
     }
-    this.reducedMotion?.addEventListener('change', () => this.applyBackground(this.builtinEdit?.draft ?? this.current));
+    this.reducedMotion?.addEventListener('change', () =>
+      this.applyBackground(this.preview ?? this.builtinEdit?.draft ?? this.current),
+    );
     this.watchNewMessages();
   }
 
@@ -129,10 +132,9 @@ export class SkinManager {
     }
     this.userSkins = skins.sort((a, b) => a.name.localeCompare(b.name));
     this.loaded = true;
+    // Both skin pickers change this manager directly. Read the preference at startup only,
+    // so a delayed preference broadcast can't move the selection back during an edit.
     this.activate(prefs?.skin ?? DEFAULT_SKIN_ID, false);
-    this.chat.bridge.prefs.onChanged((p) => {
-      if (p.skin !== this.current.id) this.activate(p.skin, false);
-    });
   }
 
   get isLoaded(): boolean {
@@ -141,6 +143,10 @@ export class SkinManager {
 
   get active(): Skin {
     return this.current;
+  }
+
+  get selectionRevision(): number {
+    return this.selectionId;
   }
 
   get all(): Skin[] {
@@ -173,6 +179,7 @@ export class SkinManager {
   activate(id: string, save = true): void {
     const skin = this.get(id) ?? this.get(DEFAULT_SKIN_ID)!;
     this.selectionId += 1;
+    this.preview = null;
     this.builtinEdit = null;
     // Built-ins are shared objects: use a copy, so nothing can change them.
     this.current = this.isBuiltin(skin.id) ? cloneSkin(skin) : skin;
@@ -294,6 +301,12 @@ export class SkinManager {
   // Editing
   // -------------------------------------------------------------------------
 
+  discardPreview(): void {
+    if (!this.preview) return;
+    this.preview = null;
+    this.apply(this.builtinEdit?.draft ?? this.current);
+  }
+
   /**
    * Changes the skin in use. A built-in's first edit previews a copy and
    * selects it only once the file has been written.
@@ -301,15 +314,22 @@ export class SkinManager {
   async update(change: (skin: Skin) => void, save = true): Promise<SkinEditResult> {
     const current = this.current;
     if (this.deletingSkins.has(current.id)) return { ok: false };
+    if (!save) {
+      // Picker input is provisional. Keep it out of the active skin, cache and any later save.
+      const preview = (this.preview ??= cloneSkin(this.builtinEdit?.draft ?? current));
+      change(preview);
+      this.apply(preview);
+      return { ok: true };
+    }
+    this.preview = null;
     if (!this.isBuiltin(current.id)) {
       change(current);
       this.apply();
-      return { ok: !save || (await this.persist(current)) };
+      return { ok: await this.persist(current) };
     }
     const edit = (this.builtinEdit ??= { draft: this.copyOf(current, `${current.name} copy`), next: null });
     change(edit.draft);
     this.apply(edit.draft);
-    if (!save) return { ok: true };
     edit.next = cloneSkin(edit.draft);
     if (!edit.write) {
       this.pendingSkins.add(edit.draft);
@@ -330,7 +350,10 @@ export class SkinManager {
     }
     this.pendingSkins.delete(edit.draft);
     const stillEditing = this.builtinEdit === edit;
-    if (stillEditing) this.builtinEdit = null;
+    if (stillEditing) {
+      this.builtinEdit = null;
+      this.preview = null;
+    }
     if (saved) {
       this.userSkins.push(saved);
       if (stillEditing) {

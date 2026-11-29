@@ -153,7 +153,7 @@ export class DggSource extends Emitter<SourceEvents> {
         break;
       case 'open':
         this.connected = true;
-        this.connectedAt = Date.now();
+        this.connectedAt = performance.now();
         this.emit('OPEN', undefined);
         break;
       case 'message':
@@ -171,7 +171,8 @@ export class DggSource extends Emitter<SourceEvents> {
   private markClosed(): boolean {
     this.phase = 'closed';
     this.connected = false;
-    const stable = this.connectedAt !== null && Date.now() - this.connectedAt >= STABLE_CONNECTION_MS;
+    // Measure elapsed time so clock corrections cannot affect reconnect backoff.
+    const stable = this.connectedAt !== null && performance.now() - this.connectedAt >= STABLE_CONNECTION_MS;
     this.connectedAt = null;
     if (stable) this.retryAttempts = 0;
     return stable;

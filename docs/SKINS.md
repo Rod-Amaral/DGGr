@@ -34,6 +34,8 @@ The first three accent skins are also available.
 
 Built-in skins never change. The first finished edit to one makes a copy ("Matrix copy"), which becomes the skin in use once its file is saved. **Reset to …** in each section puts that section back the way the built-in skin it came from has it.
 
+Dragging a colour or slider control previews the change. Finishing the edit saves it. Leaving the section or closing the editor ends the preview. Switching skins or closing the editor while an image picker is open discards its result.
+
 ## What a skin can change
 
 | Section         | Options                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |

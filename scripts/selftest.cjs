@@ -215,6 +215,65 @@ module.exports = function selftest(ctx) {
         }
       `),
     );
+    const stylesheetRetry = await R(`
+      const bridge = c.bridge;
+      const loadCss = c.loadCss;
+      const loadAssets = c.loadEmotesAndFlairs;
+      const keys = ['dgg-0', 'flairs'];
+      const links = (key) => [...document.querySelectorAll('link[data-chat-css="selftest-' + key + '"]')];
+      const cssUrl = (key, version) => '/styles/app.css?selftest=' + key + '-' + version;
+      let metadataLoads = 0;
+      try {
+        const old = keys.map((key) => {
+          loadCss.call(c, cssUrl(key, 'old'), 'selftest-' + key);
+          const [link] = links(key);
+          link.dispatchEvent(new Event('load'));
+          return link;
+        });
+        const superseded = keys.map((key) => {
+          loadCss.call(c, cssUrl(key, 'superseded'), 'selftest-' + key);
+          return links(key).at(-1);
+        });
+        const failed = keys.map((key) => {
+          loadCss.call(c, cssUrl(key, 'new'), 'selftest-' + key);
+          const link = links(key).at(-1);
+          link.dispatchEvent(new Event('error'));
+          return link;
+        });
+        superseded.forEach((link) => link.dispatchEvent(new Event('load')));
+        const fallback = old.every((link) => link.isConnected) &&
+          [...failed, ...superseded].every((link) => !link.isConnected);
+        c.bridge = { ...bridge, clientConfig: async () => ({ ...c.config }) };
+        c.loadEmotesAndFlairs = async () => { metadataLoads += 1; };
+        c.loadCss = (_url, key) => {
+          if (keys.includes(key)) loadCss.call(c, cssUrl(key, 'new'), 'selftest-' + key);
+        };
+        await c.source.beforeConnect(() => true);
+        const retried = keys.map((key) => links(key).find((link) => link.href.endsWith(key + '-new')));
+        retried.forEach((link) => link?.dispatchEvent(new Event('load')));
+        const installed = keys.every((key, i) => retried[i] && failed[i] !== retried[i] &&
+          links(key).length === 1 && links(key)[0] === retried[i]);
+        await c.source.beforeConnect(() => true);
+        const noDuplicate = keys.every((key, i) => links(key).length === 1 && links(key)[0] === retried[i]);
+        return { fallback, installed, noDuplicate, metadataLoads };
+      } finally {
+        c.bridge = bridge;
+        c.loadCss = loadCss;
+        c.loadEmotesAndFlairs = loadAssets;
+        keys.forEach((key) => {
+          links(key).forEach((link) => link.remove());
+          c.cssLinks.delete('selftest-' + key);
+        });
+      }
+    `);
+    check(
+      'reconnect retries failed emote and flair stylesheets while keeping the last working styles',
+      stylesheetRetry.fallback &&
+        stylesheetRetry.installed &&
+        stylesheetRetry.noDuplicate &&
+        stylesheetRetry.metadataLoads === 0,
+      stylesheetRetry,
+    );
     const emote = await R('return c.emotes.all.find(e => e.minimumSubTier === 0 && !e.patreonOnly).prefix');
     const now = Date.now();
     const user = (nick, extra = {}) => ({
@@ -525,6 +584,22 @@ module.exports = function selftest(ctx) {
       `c.input.history.add('history one'); c.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); return true`,
     );
     check('Up arrow recalls input history', (await R('return c.input.el.value')) === 'history one');
+    const historyCounter = await R(`
+      const input = c.input.el;
+      const counter = c.layout.charCount;
+      const press = (key) => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      c.input.history.add('x'.repeat(430));
+      c.input.setValue('Unsent draft');
+      press('ArrowUp');
+      const recalled = input.value.length === 430 && !counter.hidden && counter.textContent === '82';
+      press('ArrowDown');
+      return { recalled, restored: input.value === 'Unsent draft' && counter.hidden };
+    `);
+    check(
+      'input history refreshes the character counter when recalling and restoring a draft',
+      historyCounter.recalled && historyCounter.restored,
+      historyCounter,
+    );
     await R("c.input.setValue(''); return true");
 
     // --- menus --------------------------------------------------------------
@@ -729,6 +804,9 @@ module.exports = function selftest(ctx) {
       const originalMessages = [...main.messages];
       const inbox = c.api.inbox;
       const getSettings = c.api.getSettings;
+      const send = c.source.send;
+      const isConnected = c.source.isConnected;
+      const addHistory = c.input.history.add;
       const settingsKeys = ['chat.settings', 'chat.settings.synced', 'chat.settings.pending'];
       const storedSettings = settingsKeys.map((key) => localStorage.getItem(key));
       const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -778,10 +856,34 @@ module.exports = function selftest(ctx) {
         await pause(350);
         const caughtUp = main.pinned && main.messages.length === main.maxlines &&
           main.lines.childElementCount === main.maxlines && main.lastmessage.message === 'Scrollback message 181';
-        return { incoming, replay, profileReload, tabs, caughtUp, retained: main.messages.length };
+        const retained = main.messages.length;
+
+        // Keep all sends local while simulating messages lost during a series of network interruptions.
+        c.source.send = () => true;
+        c.source.isConnected = () => true;
+        c.input.history.add = () => {};
+        const sender = { nick: 'ScrollbackReader', id: 903842 };
+        c.setUser(sender);
+        main.maxlines = 4;
+        let lateEchoes = true;
+        let pendingReleased = true;
+        for (let i = 0; i < 4; i += 1) {
+          const text = 'A late echo ' + i;
+          c.send(text);
+          const local = main.lastmessage;
+          for (let j = 0; j < 5; j += 1) c.source.dispatchRaw(frame());
+          await pause(350);
+          pendingReleased &&= !local.el.isConnected && !c.unresolved.includes(local);
+          c.source.dispatchRaw('MSG ' + JSON.stringify({ ...sender, data: text, timestamp: ${now} + 12000 + i }));
+          lateEchoes &&= main.lastmessage.message === text && main.lastmessage.el.isConnected;
+        }
+        return { incoming, replay, profileReload, tabs, caughtUp, retained, pendingReleased, lateEchoes };
       } finally {
         c.api.inbox = inbox;
         c.api.getSettings = getSettings;
+        c.source.send = send;
+        c.source.isConnected = isConnected;
+        c.input.history.add = addHistory;
         c.setUser(null);
         settingsKeys.forEach((key, i) => storedSettings[i] === null ? localStorage.removeItem(key) : localStorage.setItem(key, storedSettings[i]));
         c.removeWindow('scrollbackbuddy');
@@ -802,6 +904,11 @@ module.exports = function selftest(ctx) {
     );
     check('returning from a whisper tab keeps the reader at the same spot', scrollback.tabs, scrollback);
     check('catching up trims scrollback even when chat is idle', scrollback.caughtUp, scrollback);
+    check(
+      'scrollback releases trimmed pending lines and displays late echoes',
+      scrollback.pendingReleased && scrollback.lateEchoes,
+      scrollback,
+    );
 
     // Links open in the system browser
     opened.length = 0;
@@ -939,6 +1046,17 @@ module.exports = function selftest(ctx) {
       25000,
     );
     check('Litterbox page opens with the chosen expiry selected', picked);
+    await R("window.dggDesktop.prefs.setLitterboxExpiry('72h'); return true");
+    await waitFor(() => settings().litterboxExpiry === '72h', 3000);
+    await R("document.querySelector('[data-tool=upload]').click(); return true");
+    const updatedExpiry = await waitFor(
+      () =>
+        lw2 &&
+        getUploadWindow() === lw2 &&
+        lw2.webContents.executeJavaScript("document.querySelector('[name=time]')?.value === '72h'"),
+      3000,
+    );
+    check('reopening the same Litterbox window applies the changed expiry', updatedExpiry);
     if (lw2 && !lw2.isDestroyed()) lw2.close();
     await waitFor(() => !getUploadWindow(), 3000);
     await R(
@@ -1084,6 +1202,22 @@ module.exports = function selftest(ctx) {
       30000,
     );
     check('reconnect works', reconnected);
+    const priorSession = await R('return c.source.connectedAt');
+    const scheduledRetry = await R(`
+      let delay = 0;
+      const unbind = c.source.on('CLOSE', (ms) => { delay = ms; });
+      c.source.onTransport({ type: 'close', code: 1006, reason: '' });
+      unbind();
+      return !c.source.isConnected() && delay > 0;
+    `);
+    check(
+      'an unexpected transport close reconnects without user input',
+      scheduledRetry &&
+        (await waitFor(
+          () => R(`return c.source.isConnected() && c.source.connectedAt > ${JSON.stringify(priorSession)}`),
+          30000,
+        )),
+    );
 
     // --- cookies reach the websocket -----------------------------------------
     await dggSession().cookies.set({
@@ -1580,6 +1714,37 @@ module.exports = function selftest(ctx) {
           }
         `),
       );
+      check(
+        'skins: previewing a name colour and failing to save it leaves the built-in untouched',
+        await R(`
+          const editor = c.menus.get('skins');
+          const persist = c.skins.persist;
+          c.skins.persist = async () => false;
+          const menu = document.querySelector('[data-menu=skins]');
+          menu.querySelector('[data-section=names]').click();
+          const active = c.skins.active;
+          const original = active.names.everyone.color;
+          const previewColour = () => getComputedStyle(menu.querySelector('.skin-name-preview[data-name-key=everyone]')).color;
+          const originalPreview = previewColour();
+          try {
+            const picker = menu.querySelector('[name=name-color-everyone-picker]');
+            picker.value = '#123456';
+            picker.dispatchEvent(new Event('input'));
+            const previewIsProvisional = previewColour() === 'rgb(18, 52, 86)' && active.names.everyone.color === original;
+            menu.querySelector('.menu-close').click();
+            editor.show();
+            const previewClearedOnClose = previewColour() === originalPreview;
+            const hex = menu.querySelector('[name=name-color-everyone]');
+            hex.value = '#abcdef';
+            hex.dispatchEvent(new Event('change'));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            return previewIsProvisional && previewClearedOnClose && c.skins.active === active && previewColour() === originalPreview &&
+              active.names.everyone.color === original && menu.querySelector('[name=name-color-everyone]').value === original;
+          } finally {
+            c.skins.persist = persist;
+          }
+        `),
+      );
 
       // Editing a built-in skin makes a copy, saved as a file.
       await R(`const t = document.querySelector('[data-menu=skins] [data-section=colors]'); t.click(); return true`);
@@ -1611,6 +1776,59 @@ module.exports = function selftest(ctx) {
         'skins: the skin in use is saved as a preference',
         await waitFor(() => settings().skin === copy.id, 3000),
         settings().skin,
+      );
+
+      check(
+        'skins: switching skins or reopening the editor cancels an old image pick, while edits keep it open',
+        await R(`
+          const bridge = c.bridge;
+          const editor = c.menus.get('skins');
+          const selected = c.skins.active.id;
+          const background = { ...c.skins.active.background };
+          const accent = c.skins.active.colors.accent;
+          const pickImage = editor.pickImage;
+          let pending;
+          editor.pickImage = (...args) => (pending = pickImage.apply(editor, args));
+          const dataUrl = document.createElement('canvas').toDataURL('image/png');
+          const chooseSkin = (id) => editor.el.querySelector('[data-skin="' + id + '"]').click();
+          const chooseImage = async (interact) => {
+            let resolvePick;
+            const pick = new Promise((resolve) => { resolvePick = resolve; });
+            c.bridge = { ...bridge, skins: { ...bridge.skins, pickImage: () => pick } };
+            pending = null;
+            editor.el.querySelector('[data-section=background]').click();
+            editor.el.querySelector('[data-name=bg-kind] [data-value=image]').click();
+            if (!pending) throw new Error('The background picker did not open');
+            await interact();
+            resolvePick({ dataUrl, name: 'background.png' });
+            await pending;
+            const kind = c.skins.active.background.kind;
+            if (kind !== background.kind) await c.skins.update((skin) => (skin.background = { ...background }));
+            return kind;
+          };
+          try {
+            const switched = await chooseImage(async () => {
+              chooseSkin('matrix');
+              chooseSkin(selected);
+              await bridge.prefs.get();
+            });
+            const reopened = await chooseImage(() => {
+              editor.el.querySelector('.menu-close').click();
+              editor.show();
+            });
+            const edited = await chooseImage(() => c.skins.update((skin) => (skin.colors.accent = '#332211')));
+            return switched === 'rain' && reopened === 'rain' && edited === 'image' &&
+              c.skins.active.id === selected && c.skins.active.colors.accent === '#332211';
+          } finally {
+            editor.pickImage = pickImage;
+            c.bridge = bridge;
+            if (c.skins.active.id !== selected) c.skins.activate(selected);
+            await c.skins.update((skin) => {
+              skin.background = background;
+              skin.colors.accent = accent;
+            });
+          }
+        `),
       );
 
       // Names: one person, with an effect.
