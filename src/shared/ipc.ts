@@ -28,6 +28,7 @@ export const IPC = {
   focusWindow: 'dgg:focus-window',
   setUnread: 'dgg:set-unread',
   appInfo: 'dgg:app-info',
+  windowShown: 'dgg:window-shown',
   menuCommand: 'dgg:menu-command',
   cookieSubmit: 'dgg:cookie-login',
   cookieCancel: 'dgg:cookie-cancel',
@@ -92,6 +93,8 @@ export interface AppInfo {
   platform: string;
   electron: string;
   chrome: string;
+  /** Whether the native chat window is on screen, including on Android. */
+  visible: boolean;
 }
 
 export type NotificationKind = 'mention' | 'whisper';
@@ -181,6 +184,8 @@ export interface DesktopBridge {
   focusWindow(): void;
   setUnread(count: number): void;
   appInfo(): Promise<AppInfo>;
+  /** The chat has returned from the tray, a minimized window, or the Android background. */
+  onWindowShown(listener: () => void): () => void;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
   /** Show a desktop notification (the main process applies the user's prefs). */
   notify(notification: DesktopNotification): void;

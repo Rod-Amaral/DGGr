@@ -4,6 +4,16 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Three built-in skins inspired by ChatGPT’s light and dark themes and accent colours: Paper Mint, Blue Hour and Plum Ink.
+- The background picker now keeps animated WebP and animated PNG files moving, alongside GIFs.
+
+### Changed
+
+- Older skins open with defaults for newer features. Exporting a skin writes the current file format, including when you have just imported an older export.
+- DGGr checks for updates when you reopen the chat window, return to the Android app, or open Settings. Each release gets one pop-up across all of these checks. Its download link stays in Settings.
+
 ## [3.2.1] - 2026-11-29
 
 ### Summary

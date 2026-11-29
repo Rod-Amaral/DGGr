@@ -104,6 +104,8 @@ public class DggNativePlugin extends Plugin {
     private volatile boolean paused = false;
     /** Our own file picker is open: leaving for it isn't "going to the background". */
     private volatile boolean pickerOpen = false;
+    /** null until the first resume; an activity can be covered even when the chat connection stays open. */
+    private volatile Boolean visible = null;
 
     private final Object wsLock = new Object();
     private WebSocket socket;
@@ -601,7 +603,8 @@ public class DggNativePlugin extends Plugin {
     }
 
     private static boolean looksLikeSkin(String json) {
-        return json != null && json.length() <= MAX_SKIN_BYTES && json.contains("\"dggr-skin\"");
+        return json != null && json.length() <= MAX_SKIN_BYTES && json.contains("\"dggr-skin\"")
+            && json.getBytes(StandardCharsets.UTF_8).length <= MAX_SKIN_BYTES;
     }
 
     /** Reads at most `max` bytes; null if the stream is longer. */
@@ -762,7 +765,7 @@ public class DggNativePlugin extends Plugin {
         Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
         pick.setType("image/*");
         pick.addCategory(Intent.CATEGORY_OPENABLE);
-        pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/png", "image/jpeg", "image/webp", "image/gif"});
+        pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/png", "image/apng", "image/jpeg", "image/webp", "image/gif"});
         pickerOpen = true;
         startActivityForResult(call, Intent.createChooser(pick, "Choose an image"), "imagePicked");
     }
@@ -837,6 +840,7 @@ public class DggNativePlugin extends Plugin {
         }
         r.put("version", version);
         r.put("webView", webView);
+        r.put("visible", Boolean.TRUE.equals(visible));
         call.resolve(r);
     }
 
@@ -952,6 +956,7 @@ public class DggNativePlugin extends Plugin {
     @Override
     protected void handleOnPause() {
         super.handleOnPause();
+        visible = false;
         if (pickerOpen) return;
         if (stayConnected) {
             ChatConnectionService.start(getContext());
@@ -976,12 +981,15 @@ public class DggNativePlugin extends Plugin {
     @Override
     protected void handleOnResume() {
         super.handleOnResume();
+        boolean reopened = Boolean.FALSE.equals(visible);
+        visible = true;
         ChatConnectionService.stop(getContext());
         boolean wasPaused = paused;
         paused = false;
         JSObject e = new JSObject();
         e.put("active", true);
         e.put("wasPaused", wasPaused);
+        e.put("reopened", reopened);
         notifyListeners("appState", e);
     }
 

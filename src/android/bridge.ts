@@ -45,6 +45,7 @@ export function createAndroidBridge(): DesktopBridge {
   const authChanged = emitter<void>();
   const prefsChanged = emitter<AppPrefs>();
   const menuCommands = emitter<MenuCommand>();
+  const windowShown = emitter<void>();
   const uploadLinks = emitter<string[]>();
   let uploading = false;
   // Status lines in the chat (the upload has no window of its own on Android).
@@ -69,6 +70,7 @@ export function createAndroidBridge(): DesktopBridge {
   void DggNative.setBackgroundMode({ stayConnected: prefs.closeToTray });
   void DggNative.addListener('appState', (e) => {
     appActive = e.active;
+    if (e.active && e.reopened) windowShown.emit();
     const chat = window.__dggChat;
     if (!chat) return;
     if (!e.active) {
@@ -150,9 +152,10 @@ export function createAndroidBridge(): DesktopBridge {
     focusWindow: () => {},
     setUnread: () => {},
     appInfo: async (): Promise<AppInfo> => {
-      const info = await DggNative.appInfo().catch(() => ({ version: '', webView: '' }));
-      return { version: info.version, platform: 'android', electron: '', chrome: info.webView };
+      const info = await DggNative.appInfo().catch(() => ({ version: '', webView: '', visible: false }));
+      return { version: info.version, platform: 'android', electron: '', chrome: info.webView, visible: info.visible };
     },
+    onWindowShown: (listener: () => void) => windowShown.on(listener),
     onMenuCommand: (listener: (command: MenuCommand) => void) => menuCommands.on(listener),
     // Only while staying connected in the background, and only for what the user turned on (off by default).
     notify: (n) => {

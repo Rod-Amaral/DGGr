@@ -593,6 +593,20 @@ function createMainWindow(startHidden = false): void {
   });
 
   const wc = win.webContents;
+  // With backgroundThrottling off, the renderer sees a visible page even in the tray.
+  let awaitingReturn = startHidden;
+  const hidden = () => {
+    awaitingReturn = true;
+  };
+  const shown = () => {
+    if (!awaitingReturn || !win.isVisible() || win.isMinimized()) return;
+    awaitingReturn = false;
+    wc.send(IPC.windowShown);
+  };
+  win.on('hide', hidden);
+  win.on('minimize', hidden);
+  win.on('show', shown);
+  win.on('restore', shown);
   wc.on('did-finish-load', () => wc.setZoomFactor(settings.zoomFactor));
   wc.on('zoom-changed', (_e, direction) => setZoom(settings.zoomFactor + (direction === 'in' ? 0.1 : -0.1)));
   wc.on('before-input-event', (event, input) => {
@@ -1241,12 +1255,16 @@ function registerIpc(): void {
   ipcMain.on(IPC.prefsSet, (event, key: unknown, value: unknown) => {
     if (fromChatUi(event) && typeof key === 'string' && typeof value === 'boolean') setPref(key as AppPrefKey, value);
   });
-  ipcMain.handle(IPC.appInfo, () => ({
-    version: app.getVersion(),
-    platform: process.platform,
-    electron: process.versions.electron,
-    chrome: process.versions.chrome,
-  }));
+  ipcMain.handle(IPC.appInfo, (event) => {
+    if (!fromChatUi(event) || !mainWindow) throw new Error('App info is only available to the chat window.');
+    return {
+      version: app.getVersion(),
+      platform: process.platform,
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      visible: mainWindow.isVisible() && !mainWindow.isMinimized(),
+    };
+  });
 
   ipcMain.handle(IPC.cookieSubmit, async (event, payload: { sid?: unknown; rememberme?: unknown } | undefined) => {
     if (!cookieWindow || event.sender !== cookieWindow.webContents) return { ok: false, error: 'Not allowed.' };

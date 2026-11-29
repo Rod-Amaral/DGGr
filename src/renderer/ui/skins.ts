@@ -11,6 +11,7 @@ import { skinCss } from '../core/skins/css';
 import { cloneSkin, newSkinId, parseSkinText, serializeSkin, uniqueName, type Skin } from '../core/skins/model';
 import { skinFileName } from '../../shared/skin-files';
 import { h } from './dom';
+import { stillBackground } from './skin-images';
 import { DigitalRain } from './skin-rain';
 
 /** Small copy of the last skin's CSS (without images), applied before the skins load: no flash of the default look. */
@@ -52,6 +53,9 @@ export class SkinManager {
   private selectionId = 0;
   private readonly style: HTMLStyleElement;
   private readonly layer: HTMLElement;
+  private readonly art = h('div', { class: 'skin-bg-art' });
+  private stillSource: string | null = null;
+  private stillUrl: string | null = null;
   private rain: DigitalRain | null = null;
   private listeners = new Set<() => void>();
   private loaded = false;
@@ -65,7 +69,7 @@ export class SkinManager {
     // After every other stylesheet in <head> at this point; remote emote/flair
     // sheets added later are beaten by specificity / !important where it matters.
     document.head.append(this.style);
-    this.layer = h('div', { id: 'skin-bg', 'aria-hidden': 'true' }, h('div', { class: 'skin-bg-art' }));
+    this.layer = h('div', { id: 'skin-bg', 'aria-hidden': 'true' }, this.art);
     document.body.prepend(this.layer);
     try {
       const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null') as { css?: unknown } | null;
@@ -167,13 +171,29 @@ export class SkinManager {
 
   private applyBackground(skin: Skin): void {
     const bg = skin.background;
+    const still = skin.motion.respectReducedMotion && !!this.reducedMotion?.matches;
+    const image = still && bg.kind === 'image' && /^data:image\/(gif|png|webp);/.test(bg.image ?? '') ? bg.image : null;
+    if (image !== this.stillSource) {
+      this.stillSource = image;
+      this.art.style.backgroundImage = image ? 'none' : '';
+      if (this.stillUrl) URL.revokeObjectURL(this.stillUrl);
+      this.stillUrl = null;
+      if (image) {
+        void stillBackground(image)
+          .then((blob) => {
+            if (!blob || this.stillSource !== image || this.stillUrl) return;
+            this.stillUrl = URL.createObjectURL(blob);
+            this.art.style.backgroundImage = `url("${this.stillUrl}")`;
+          })
+          .catch(() => {}); // If decoding fails, leave the plain chat background.
+      }
+    }
     if (bg.kind !== 'rain') {
       this.rain?.destroy();
       this.rain = null;
       return;
     }
     this.rain ??= new DigitalRain(this.layer);
-    const still = skin.motion.respectReducedMotion && !!this.reducedMotion?.matches;
     this.rain.configure(bg.rainColor, bg.rainSpeed, still);
   }
 
@@ -341,8 +361,10 @@ export class SkinManager {
   async importText(text: string): Promise<{ skin: Skin; dropped: string[] } | { error: string }> {
     const parsed = parseSkinText(text);
     if (!parsed.ok) return { error: parsed.error };
-    const skin = this.identifyNewSkin(parsed.skin, parsed.skin.name);
-    if (skin.base && !this.isBuiltin(skin.base)) skin.base = null;
+    const skin = parsed.skin;
+    // Built-in exports carry their original id and a null base. Keep their reset target when assigning the copy's id.
+    if (!skin.base || !this.isBuiltin(skin.base)) skin.base = this.isBuiltin(skin.id) ? skin.id : null;
+    this.identifyNewSkin(skin, skin.name);
     if (!(await this.addAndUse(skin))) return { error: `Couldn’t save the skin “${skin.name}” on this device.` };
     return { skin, dropped: parsed.dropped };
   }

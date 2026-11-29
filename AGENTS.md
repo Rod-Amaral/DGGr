@@ -52,6 +52,8 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
     - **Testing:**
       - Desktop: add the new setting or preference to the restart test in `scripts/selftest.cjs` (`restart-1` changes it, `restart-2` checks it survived).
       - Android: add it to the restart check in `scripts/android-selftest.mjs` (force-stop and relaunch).
+13. **Every released skin format stays readable.** Use the same migration and validation for saved skins and imported exports on desktop and Android. Preserve the user's choices and embedded media. Give missing features defaults that keep the old appearance and behaviour. Document any conversion in `docs/SKINS.md`. Save and export using the current format, including immediately after importing an older file.
+    - Keep fixed example exports from every released format in `test/fixtures/skins/`, including earlier variants when a release added fields under the same version. When changing the format, keep the old fixtures, add a new example and run every fixture through import → current export → reimport in unit tests. Check the preserved choices, defaults, current version and stable second export.
 
 ## Definition of done
 

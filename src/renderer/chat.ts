@@ -220,6 +220,7 @@ export class Chat implements RenderContext {
   async start(): Promise<void> {
     this.status('Welcome to chat!');
     void this.skins.load();
+    this.bridge.onWindowShown(() => void this.updates.check());
     this.updates.start();
     this.source.beforeConnect = async (isCurrent) => {
       const previousKey = this.config.cacheKey;

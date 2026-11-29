@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Chat } from '../src/renderer/chat';
-import { emptySkin, serializeSkin } from '../src/renderer/core/skins/model';
+import { emptySkin, parseSkinText, serializeSkin, SKIN_VERSION } from '../src/renderer/core/skins/model';
 import { SkinEmoteProvider, SkinManager } from '../src/renderer/ui/skins';
+import { MAX_IMAGE_BYTES, MAX_SKIN_FILE_BYTES, skinFileName } from '../src/shared/skin-files';
+import firstExport from './fixtures/skins/v1-3.1.0.dggr-skin.json';
+import laterExport from './fixtures/skins/v1-3.1.2.dggr-skin.json';
+import v2Export from './fixtures/skins/v2.dggr-skin.json';
 
-function setup() {
+function setup(stored: { id: string; json: string } | null = null) {
   vi.stubGlobal('document', {
     createElement: () => ({ appendChild() {}, setAttribute() {} }),
     head: { append() {} },
@@ -18,22 +22,24 @@ function setup() {
     },
   );
   const save = vi.fn<(id: string, json: string) => Promise<boolean>>().mockResolvedValue(true);
+  const exportFile = vi.fn<(name: string, json: string) => Promise<boolean>>().mockResolvedValue(true);
   const setSkin = vi.fn();
   const error = vi.fn();
   const chat = {
     layout: { output: {} },
-    bridge: { skins: { save }, prefs: { setSkin, set: vi.fn() } },
+    bridge: {
+      skins: { save, exportFile, list: async () => (stored ? [stored.json] : []) },
+      prefs: { setSkin, set: vi.fn(), get: async () => ({ skin: stored?.id }), onChanged: vi.fn() },
+    },
     onSkinEmotesChanged: vi.fn(),
     error,
   } as unknown as Chat;
-  return { skins: new SkinManager(chat, new SkinEmoteProvider()), save, setSkin, error };
+  return { skins: new SkinManager(chat, new SkinEmoteProvider()), save, exportFile, setSkin, error };
 }
 
-describe('selecting newly saved skins', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
+afterEach(() => vi.unstubAllGlobals());
 
+describe('selecting newly saved skins', () => {
   it.each(['create', 'duplicate', 'import'] as const)(
     'keeps the previous skin when a %s write fails',
     async (action) => {
@@ -108,5 +114,101 @@ describe('selecting newly saved skins', () => {
     expect(skins.get(saved!.id)).toBe(saved);
     expect(skins.active.id).toBe('teto');
     expect(setSkin).toHaveBeenCalledExactlyOnceWith('teto');
+  });
+});
+
+// The v1 files came from the serializers in the two release tags. Keep the originals when adding new fixtures.
+const skinExports = [firstExport, laterExport, v2Export];
+
+describe('skin file compatibility', () => {
+  it('keeps a test export for every file format', () => {
+    expect(new Set(skinExports.map((skin) => skin.version))).toEqual(
+      new Set(Array.from({ length: SKIN_VERSION }, (_, i) => i + 1)),
+    );
+  });
+
+  it('fits a v1 export just below the byte limit after adding new defaults', () => {
+    const prefix = 'data:image/gif;base64,';
+    const gif = Buffer.from(firstExport.background.image.slice(prefix.length), 'base64');
+    // Pad a real GIF with complete one-byte comment extensions before its trailer.
+    const comment = Buffer.from([0x21, 0xfe, 1, 0x41, 0]);
+    function gifOfAtMost(bytes: number): string {
+      const comments = Buffer.alloc(Math.floor((bytes - gif.length) / comment.length) * comment.length, comment);
+      return prefix + Buffer.concat([gif.subarray(0, -1), comments, gif.subarray(-1)]).toString('base64');
+    }
+    const image = gifOfAtMost(MAX_IMAGE_BYTES.emote);
+    const emotes = Array.from({ length: 12 }, (_, i) => ({ ...firstExport.emotes[0], prefix: `Dot${i}`, image }));
+    const legacy = { ...firstExport, author: '林'.repeat(40), emotes };
+    const last = emotes[emotes.length - 1];
+    last.image = prefix;
+    const space = MAX_SKIN_FILE_BYTES - Buffer.byteLength(JSON.stringify(legacy, null, 1));
+    last.image = gifOfAtMost(Math.floor(space / 4) * 3);
+    const json = JSON.stringify(legacy, null, 1);
+    expect(Buffer.byteLength(json)).toBeLessThanOrEqual(MAX_SKIN_FILE_BYTES);
+    const parsed = parseSkinText(json);
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.dropped).toEqual([]);
+    const formatted = JSON.stringify(parsed.skin, null, 1);
+    expect(formatted.length).toBeLessThan(MAX_SKIN_FILE_BYTES);
+    expect(Buffer.byteLength(formatted)).toBeGreaterThan(MAX_SKIN_FILE_BYTES);
+    const exported = serializeSkin(parsed.skin);
+    expect(Buffer.byteLength(exported)).toBeLessThanOrEqual(MAX_SKIN_FILE_BYTES);
+    expect(JSON.parse(exported)).toEqual(parsed.skin);
+  });
+
+  it('keeps the reset target when importing an export made from a built-in skin', async () => {
+    const { skins } = setup();
+    const imported = await skins.importText(
+      JSON.stringify({ ...firstExport, id: 'matrix', name: 'Matrix', base: null }),
+    );
+    if ('error' in imported) throw new Error(imported.error);
+    expect(imported.skin.id).not.toBe('matrix');
+    expect(imported.skin.base).toBe('matrix');
+    await skins.resetSection('colors');
+    expect(skins.active.colors).toEqual(skins.get('matrix')!.colors);
+  });
+
+  describe.each(skinExports)('$name', (legacy) => {
+    // v3.1.0 didn't store an emote preference. v3.1.2 could explicitly request images even in file format 1.
+    const expected = { ...legacy, version: SKIN_VERSION, text: { emotesAsText: null, ...legacy.text } };
+
+    it('keeps the current format through import, export, restart and a second import', async () => {
+      const { skins, save, exportFile } = setup();
+      const imported = await skins.importText(JSON.stringify(legacy));
+      if ('error' in imported) throw new Error(imported.error);
+      expect(imported.dropped).toEqual([]);
+      expect(imported.skin.id).not.toBe(legacy.id);
+      const copy = { ...expected, id: imported.skin.id };
+      expect(skins.active).toEqual(copy);
+      const [[savedId, savedJson]] = save.mock.calls;
+      expect(savedId).toBe(copy.id);
+      expect(JSON.parse(savedJson)).toEqual(copy);
+      expect(await skins.exportSkin(savedId)).toBe(true);
+      const [[filename, exportedJson]] = exportFile.mock.calls;
+      expect(filename).toBe(skinFileName(copy.name));
+      expect(exportedJson).toBe(savedJson);
+      const reopened = setup({ id: savedId, json: exportedJson });
+      await reopened.skins.load();
+      expect(await reopened.skins.exportSkin(savedId)).toBe(true);
+      expect(reopened.exportFile).toHaveBeenCalledExactlyOnceWith(filename, exportedJson);
+
+      const otherDevice = setup();
+      const reimported = await otherDevice.skins.importText(exportedJson);
+      if ('error' in reimported) throw new Error(reimported.error);
+      expect(reimported.dropped).toEqual([]);
+      expect(reimported.skin.id).not.toBe(savedId);
+      expect(await otherDevice.skins.exportSkin(reimported.skin.id)).toBe(true);
+      const [[secondFilename, secondJson]] = otherDevice.exportFile.mock.calls;
+      expect(secondFilename).toBe(filename);
+      expect(JSON.parse(secondJson)).toEqual({ ...JSON.parse(exportedJson), id: reimported.skin.id });
+    });
+
+    it('restores a previously installed skin by its original ID and exports the upgrade', async () => {
+      const { skins, exportFile } = setup({ id: legacy.id, json: JSON.stringify(legacy) });
+      await skins.load();
+      expect(skins.active).toEqual(expected);
+      expect(await skins.exportSkin(legacy.id)).toBe(true);
+      expect(JSON.parse(exportFile.mock.calls[0][1])).toEqual(expected);
+    });
   });
 });

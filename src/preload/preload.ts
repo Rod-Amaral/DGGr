@@ -52,6 +52,7 @@ const bridge: DesktopBridge = {
   focusWindow: () => ipcRenderer.send(IPC.focusWindow),
   setUnread: (count: number) => ipcRenderer.send(IPC.setUnread, Number(count)),
   appInfo: () => ipcRenderer.invoke(IPC.appInfo),
+  onWindowShown: (listener: () => void) => subscribe<void>(IPC.windowShown, listener),
   onMenuCommand: (listener: (command: MenuCommand) => void) => subscribe<MenuCommand>(IPC.menuCommand, listener),
   notify: (n: DesktopNotification) =>
     ipcRenderer.send(IPC.notify, {

@@ -17,6 +17,7 @@ interface Fake {
   prefs: Partial<AppPrefs>;
   response: () => Promise<HttpResponse>;
   version: string;
+  visible: boolean;
 }
 
 function setup(over: Partial<Fake> = {}) {
@@ -28,6 +29,7 @@ function setup(over: Partial<Fake> = {}) {
     prefs: { releaseNotified: '' },
     response: async () => ok({ tag_name: 'v9.0.0', body: '### Summary\n- Big new thing\n- Bug fixes' }),
     version: '3.1.2',
+    visible: true,
     ...over,
   };
   const bridge = {
@@ -35,7 +37,7 @@ function setup(over: Partial<Fake> = {}) {
       fake.requests.push(req);
       return fake.response();
     },
-    appInfo: async () => ({ version: fake.version, platform: 'test', electron: '', chrome: '' }),
+    appInfo: async () => ({ version: fake.version, platform: 'test', electron: '', chrome: '', visible: fake.visible }),
     prefs: {
       get: async () => fake.prefs as AppPrefs,
       setReleaseNotified: (tag: string) => {
@@ -96,6 +98,59 @@ describe('UpdateChecker', () => {
     expect(fake.shown).toEqual([]);
     expect(fake.notified).toEqual([]);
     expect(checker.latest?.tag).toBe('v9.0.0');
+  });
+
+  it('shares a lookup across simultaneous triggers and uses the window visibility when it finishes', async () => {
+    let finish!: (response: HttpResponse) => void;
+    const { fake, checker } = setup({ response: () => new Promise((resolve) => (finish = resolve)) });
+    const checks = [checker.check(), checker.check(), checker.check()];
+    expect(fake.requests).toHaveLength(1);
+    fake.visible = false;
+    finish(ok({ tag_name: 'v9.0.0' }));
+    await Promise.all(checks);
+    expect(checker.latest?.tag).toBe('v9.0.0');
+    expect(fake.notified).toEqual([]);
+    expect(fake.shown).toEqual([]);
+
+    const background = checker.check();
+    fake.visible = true;
+    const foreground = checker.check();
+    const settings = checker.check();
+    // The cached notice is shown while the shared network lookup is still in progress.
+    await vi.waitFor(() => expect(fake.shown).toEqual(['v9.0.0']));
+    expect(fake.requests).toHaveLength(2);
+    finish({ ok: false, status: 503, body: '', contentType: '' });
+    await Promise.all([background, foreground, settings]);
+    expect(fake.notified).toEqual(['v9.0.0']);
+    expect(checker.latest?.tag).toBe('v9.0.0');
+  });
+
+  it('queues only the latest release while hidden and remembers it across later checks and restarts', async () => {
+    let tag = 'v8.0.0';
+    const { fake, checker } = setup({ visible: false, response: async () => ok({ tag_name: tag }) });
+    await checker.check();
+    tag = 'v9.0.0';
+    await checker.check();
+    expect(fake.shown).toEqual([]);
+    expect(fake.prefs.releaseNotified).toBe('');
+    fake.visible = true;
+    await checker.check();
+    expect(fake.shown).toEqual(['v9.0.0']);
+
+    const restarted = setup({ prefs: { ...fake.prefs }, response: fake.response });
+    await restarted.checker.check();
+    expect(restarted.fake.shown).toEqual([]);
+    expect(restarted.checker.latest?.tag).toBe('v9.0.0');
+    // A stale preference snapshot or an older latest release must never repeat a notice.
+    fake.prefs.releaseNotified = '';
+    tag = 'v8.0.0';
+    await checker.check();
+    tag = 'v9.0.0';
+    await checker.check();
+    expect(fake.shown).toEqual(['v9.0.0']);
+    tag = 'v10.0.0';
+    await checker.check();
+    expect(fake.shown).toEqual(['v9.0.0', 'v10.0.0']);
   });
 
   it('an even newer release later: tells again', async () => {
@@ -170,17 +225,17 @@ describe('UpdateChecker', () => {
     expect(changes).not.toHaveBeenCalled();
   });
 
-  it('checks soon after start and then every 6 hours', () => {
+  it('checks soon after start and then every 6 hours', async () => {
     vi.useFakeTimers();
     try {
       const { fake, checker } = setup();
       checker.start();
       expect(fake.requests).toHaveLength(0);
-      vi.advanceTimersByTime(5_000);
+      await vi.advanceTimersByTimeAsync(5_000);
       expect(fake.requests).toHaveLength(1);
-      vi.advanceTimersByTime(6 * 60 * 60 * 1000);
+      await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
       expect(fake.requests).toHaveLength(2);
-      vi.advanceTimersByTime(6 * 60 * 60 * 1000);
+      await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
       expect(fake.requests).toHaveLength(3);
     } finally {
       vi.useRealTimers();

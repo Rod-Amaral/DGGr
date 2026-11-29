@@ -4,7 +4,7 @@
 // strict pattern, or an image data: URL with only base64 characters. The
 // effects and animations are DGGr's own (not destiny.gg's CSS, AGENTS.md rule 6).
 
-import { imageSource, isEmptyNameStyle, NAME_GROUPS, type NameStyle, type Skin } from './model';
+import { imageSource, isEmptyNameStyle, NAME_GROUPS, toRgbHex, type NameStyle, type Skin } from './model';
 
 /** The app's own font (app.css --font), for previews of skins that keep it. */
 export const APP_FONT_STACK =
@@ -187,6 +187,18 @@ export interface SkinCssOptions {
   images?: boolean;
 }
 
+/** Match browser-drawn controls to opaque menu panels. Translucent panels depend on the layer behind them. */
+function lightPanel(color: string | undefined): boolean {
+  if (!color || (color.length === 5 && !color.endsWith('f')) || (color.length === 9 && !color.endsWith('ff'))) {
+    return false;
+  }
+  const rgb = toRgbHex(color);
+  const red = parseInt(rgb.slice(1, 3), 16);
+  const green = parseInt(rgb.slice(3, 5), 16);
+  const blue = parseInt(rgb.slice(5, 7), 16);
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 150;
+}
+
 /** The skin as CSS text. Empty for a skin that changes nothing. */
 export function skinCss(skin: Skin, opts: SkinCssOptions = {}): string {
   const images = opts.images !== false;
@@ -195,6 +207,23 @@ export function skinCss(skin: Skin, opts: SkinCssOptions = {}): string {
 
   // Colours and text: the app stylesheet's own variables.
   const vars = Object.entries(skin.colors).map(([k, v]) => `--${k}: ${v}`);
+  if (lightPanel(skin.colors['bg-panel'])) {
+    // Several status colours are traditionally pale on dark. Set their light equivalents
+    // alongside the native controls, including when the user edits or exports this palette.
+    vars.push(
+      'color-scheme: light',
+      '--action-link: var(--link)',
+      '--action-error: var(--error-text)',
+      '--event-gold: var(--warn)',
+      '--combo-orange: #9b4d0d',
+      '--combo-rainbow: #a22c37, #78580e, #246a3e, #22659a, #773aa1',
+      '--broadcast-bg: var(--bg-panel)',
+      '--event-progress-bg: var(--bg-hover)',
+      '--event-remaining-bg: var(--bg-raised)',
+      '--scroll-notify-bg: var(--bg-raised)',
+      '--autocomplete-bg: var(--bg-panel)',
+    );
+  }
   if (skin.text.font !== 'default') vars.push(`--font: ${FONT_STACKS[skin.text.font]}`);
   if (skin.text.radius !== null) vars.push(`--radius: ${skin.text.radius}px`);
   css += block('html:root', vars);

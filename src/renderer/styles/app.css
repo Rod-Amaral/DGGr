@@ -165,7 +165,7 @@ a {
   padding: 5px 14px;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
-  background: rgba(23, 24, 27, 0.95);
+  background: var(--scroll-notify-bg, rgba(23, 24, 27, 0.95));
   color: var(--text-strong);
   font-size: 0.85em;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
@@ -350,7 +350,7 @@ a {
   padding: 1px 4px;
   border-radius: 4px;
   background: rgba(59, 130, 246, 0.18);
-  color: #cfe0ff;
+  color: var(--action-link, #cfe0ff);
 }
 .embed-button .icon {
   width: 14px;
@@ -540,7 +540,7 @@ a {
   color: var(--error-text);
 }
 .msg-error .text a {
-  color: #ffb4b4;
+  color: var(--action-error, #ffb4b4);
   text-decoration: underline;
 }
 .msg-command .text {
@@ -602,7 +602,7 @@ a {
 .spotlight-badge {
   display: inline-flex;
   vertical-align: middle;
-  color: #f5c542;
+  color: var(--event-gold, #f5c542);
   margin-right: 4px;
 }
 .spotlight-badge .icon {
@@ -657,17 +657,17 @@ a {
   color: var(--text-muted);
 }
 .chat-combo.x5 .count {
-  color: #ffd166;
+  color: var(--event-gold, #ffd166);
 }
 .chat-combo.x10 .count {
-  color: #ff9f43;
+  color: var(--combo-orange, #ff9f43);
 }
 .chat-combo.x20 .count {
-  color: #ff6b6b;
+  color: var(--action-error, #ff6b6b);
 }
 .chat-combo.x30 .count,
 .chat-combo.x50 .count {
-  background: linear-gradient(90deg, #ff6b6b, #ffd166, #6bff95, #6bc5ff, #c56bff);
+  background: linear-gradient(90deg, var(--combo-rainbow, #ff6b6b, #ffd166, #6bff95, #6bc5ff, #c56bff));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -746,7 +746,7 @@ a {
 }
 .tts-play.playing {
   border-color: var(--accent);
-  color: #cfe0ff;
+  color: var(--action-link, #cfe0ff);
 }
 .event-icon {
   flex: none;
@@ -819,10 +819,10 @@ a {
 }
 .msg-broadcast {
   border-left-color: #f08a24;
-  background: #2a2015;
+  background: var(--broadcast-bg, #2a2015);
 }
 .msg-broadcast .event-info {
-  color: #ffd8a8;
+  color: var(--event-gold, #ffd8a8);
 }
 .msg-event.rainbow-border {
   border-left-color: transparent;
@@ -920,7 +920,11 @@ a {
   align-items: center;
   gap: 6px;
   padding: 3px 10px 3px 6px;
-  background: linear-gradient(90deg, #2b2d33 var(--left), #17181b var(--left));
+  background: linear-gradient(
+    90deg,
+    var(--event-progress-bg, #2b2d33) var(--left),
+    var(--event-remaining-bg, #17181b) var(--left)
+  );
   color: var(--text-strong);
   font-size: 0.85em;
   white-space: nowrap;
@@ -1360,7 +1364,7 @@ a {
   overflow-x: auto;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background: rgba(28, 29, 33, 0.97);
+  background: var(--autocomplete-bg, rgba(28, 29, 33, 0.97));
   box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.35);
   scrollbar-width: none;
 }
@@ -1668,7 +1672,7 @@ a {
   background: var(--bg-hover);
 }
 .emote-favorite.favorited {
-  color: #f5c542;
+  color: var(--event-gold, #f5c542);
 }
 .emote-favorite.favorited .icon {
   fill: currentColor;
@@ -1857,11 +1861,11 @@ a {
 }
 .action-btn.active {
   border-color: var(--accent);
-  color: #cfe0ff;
+  color: var(--action-link, #cfe0ff);
 }
 .action-btn.mod {
   border-color: #5a2e2e;
-  color: #ffb4b4;
+  color: var(--action-error, #ffb4b4);
 }
 .action-btn .icon {
   width: 13px;
@@ -1913,7 +1917,7 @@ a {
   background: var(--bg-hover);
 }
 .menu-item.danger {
-  color: #ffb4b4;
+  color: var(--action-error, #ffb4b4);
 }
 .menu-item .icon {
   width: 15px;

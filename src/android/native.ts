@@ -52,7 +52,7 @@ export interface DggNativePlugin {
   /** The app went to the background (`active: false`) or came back. */
   addListener(
     event: 'appState',
-    listener: (e: { active: boolean; wasPaused?: boolean }) => void,
+    listener: (e: { active: boolean; wasPaused?: boolean; reopened?: boolean }) => void,
   ): Promise<PluginListenerHandle>;
 
   /** Durable copy of the web view's localStorage (src/android/storage.ts). */
@@ -79,7 +79,7 @@ export interface DggNativePlugin {
 
   /** Opens an http(s) link in the user's browser. */
   openUrl(options: { url: string }): Promise<void>;
-  appInfo(): Promise<{ version: string; webView: string }>;
+  appInfo(): Promise<{ version: string; webView: string; visible: boolean }>;
 }
 
 export const DggNative = registerPlugin<DggNativePlugin>('DggNative');

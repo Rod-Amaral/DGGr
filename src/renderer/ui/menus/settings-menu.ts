@@ -379,6 +379,7 @@ export class SettingsMenu extends Menu {
   }
 
   protected override onShow(): void {
+    void this.chat.updates.check();
     void this.chat.bridge.prefs.get().then((prefs) => this.applyPrefs(prefs));
     this.renderUpdate();
     this.fillSkins();

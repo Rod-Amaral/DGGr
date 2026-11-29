@@ -71,7 +71,9 @@ interface EmoteProvider {
 
 ### New-version notices
 
-`ui/update-check.ts` asks GitHub's latest release (`api.github.com`, allowlisted, no cookies) shortly after start and every 6 hours. `core/releases.ts` holds the pure parts: comparing versions, reading the release's `### Summary`, and deciding what to show (`updateDecision`). The pop-up shows once per release; `AppPrefs.releaseNotified` remembers which. The banner stays at the top of Settings while the app is older. The release link is built from the tag, never taken from the response.
+`ui/update-check.ts` checks GitHub for the latest release shortly after startup, every six hours, when the desktop window reopens or Android resumes, and when Settings opens. Overlapping checks share one request to the allowlisted `api.github.com` endpoint. `core/releases.ts` compares versions, reads the release summary and builds the release link from the tag.
+
+A release found while the app is hidden waits for the window to become visible. Showing the pop-up records its tag in `AppPrefs.releaseNotified`, so opening Settings, reopening the window or restarting DGGr can announce each release only once. The banner and download link stay in Settings while a newer release is available.
 
 ### Skins
 

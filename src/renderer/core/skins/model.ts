@@ -9,6 +9,7 @@
 
 import {
   MAX_IMAGE_BYTES,
+  MAX_SKIN_FILE_BYTES,
   SKIN_ID_RE,
   sniffImageMime,
   type ImageMime,
@@ -16,7 +17,7 @@ import {
 } from '../../../shared/skin-files';
 
 export const SKIN_FORMAT = 'dggr-skin';
-export const SKIN_VERSION = 1;
+export const SKIN_VERSION = 2;
 
 // ---------------------------------------------------------------------------
 // Colours: each one is a CSS variable of the app stylesheet (app.css :root).
@@ -241,7 +242,7 @@ export interface SkinEmote {
 
 export interface Skin {
   format: typeof SKIN_FORMAT;
-  version: number;
+  readonly version: typeof SKIN_VERSION;
   id: string;
   name: string;
   author: string;
@@ -364,7 +365,9 @@ function decodeHead(b64: string): Uint8Array {
  */
 export function imageDataUrl(v: unknown, kind: SkinImageKind): string | null {
   if (typeof v !== 'string') return null;
-  const m = DATA_URL_RE.exec(v);
+  // APNG shares PNG's signature. Use the same portable MIME that the file pickers write.
+  const url = kind === 'background' && v.startsWith('data:image/apng;') ? v.replace('image/apng', 'image/png') : v;
+  const m = DATA_URL_RE.exec(url);
   if (!m) return null;
   const [, mime, b64] = m;
   if (base64Bytes(b64!) > MAX_IMAGE_BYTES[kind]) return null;
@@ -373,7 +376,7 @@ export function imageDataUrl(v: unknown, kind: SkinImageKind): string | null {
   } catch {
     return null;
   }
-  return v;
+  return url;
 }
 
 /** Makes a data: URL from file bytes, after checking type and size. */
@@ -433,8 +436,10 @@ export function isEmptyNameStyle(s: NameStyle | null | undefined): boolean {
 export type ParseResult = { ok: true; skin: Skin; dropped: string[] } | { ok: false; error: string };
 
 /**
- * Validates a skin (parsed JSON). Bad or unknown values are dropped and
- * named in `dropped`; only a file that isn't a skin at all is an error.
+ * Imports and stored skins both pass through here. Start from the current
+ * format, so older files acquire defaults for fields they didn't store (e.g.
+ * v1 skins before emotesAsText). A renamed field needs its old meaning mapped
+ * here before validation. Untrusted values go through the same checks at every version.
  */
 export function parseSkin(raw: unknown): ParseResult {
   const o = obj(raw);
@@ -543,9 +548,11 @@ export function parseSkinText(text: string): ParseResult {
   return parseSkin(raw);
 }
 
-/** The file contents for a skin (also what's stored on the device). */
+/** Writes the current format. Even skins loaded from an older export have this shape after parsing. */
 export function serializeSkin(skin: Skin): string {
-  return JSON.stringify(skin, null, 1);
+  const formatted = JSON.stringify(skin, null, 1);
+  // A legacy export near the file limit can grow by a few bytes when it acquires new defaults or a longer id.
+  return new TextEncoder().encode(formatted).byteLength <= MAX_SKIN_FILE_BYTES ? formatted : JSON.stringify(skin);
 }
 
 /** A new random id that isn't taken. */
@@ -560,7 +567,11 @@ export function newSkinId(taken: Iterable<string>): string {
 /** "Name", or "Name 2", "Name 3"… if taken. */
 export function uniqueName(name: string, taken: Iterable<string>): string {
   const used = new Set([...taken].map((n) => n.toLowerCase()));
-  const base = cleanText(name, LIMITS.name - 3) || 'My skin';
+  const base = cleanText(name, LIMITS.name) || 'My skin';
   if (!used.has(base.toLowerCase())) return base;
-  for (let i = 2; ; i += 1) if (!used.has(`${base} ${i}`.toLowerCase())) return `${base} ${i}`;
+  for (let i = 2; ; i += 1) {
+    const suffix = ` ${i}`;
+    const candidate = cleanText(base, LIMITS.name - suffix.length) + suffix;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
 }

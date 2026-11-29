@@ -2,6 +2,7 @@
 // a copy (ui/skins.ts). All are DGGr's own designs; the Kasane Teto skin shows
 // the official illustration, loaded from kasaneteto.jp (ASSET_IMAGES in model.ts).
 
+import { ACCENT_SKINS } from './accent-skins';
 import { DGGR_EMOTE_IMAGE } from './dggr-emote';
 import { defaultBackground, emptySkin, type NameStyle, type Skin } from './model';
 import { TETO_EMOTES, TETO_USERS } from './skin-icons';
@@ -317,7 +318,12 @@ function tetoSkin(): Skin {
   return skin;
 }
 
-export const BUILTIN_SKINS: readonly Skin[] = [defaultSkin(), ...MATRIX_VARIANTS.map(matrixLike), tetoSkin()];
+export const BUILTIN_SKINS: readonly Skin[] = [
+  defaultSkin(),
+  ...MATRIX_VARIANTS.map(matrixLike),
+  tetoSkin(),
+  ...ACCENT_SKINS,
+];
 
 export function builtinSkin(id: string | null | undefined): Skin | undefined {
   return BUILTIN_SKINS.find((s) => s.id === id);

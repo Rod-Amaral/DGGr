@@ -18,7 +18,7 @@ import {
 } from '../shared/skin-files';
 
 function looksLikeSkin(json: string): boolean {
-  if (json.length > MAX_SKIN_FILE_BYTES) return false;
+  if (Buffer.byteLength(json, 'utf8') > MAX_SKIN_FILE_BYTES) return false;
   try {
     const o: unknown = JSON.parse(json);
     return !!o && typeof o === 'object' && (o as { format?: unknown }).format === 'dggr-skin';
@@ -128,7 +128,7 @@ export async function pickSkinImage(win: BrowserWindow, kind: unknown): Promise<
   const result = await dialog.showOpenDialog(win, {
     title: 'Choose an image',
     properties: ['openFile'],
-    filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+    filters: [{ name: 'Images', extensions: ['png', 'apng', 'jpg', 'jpeg', 'webp', 'gif'] }],
   });
   const file = result.filePaths[0];
   if (result.canceled || !file) return { cancelled: true };

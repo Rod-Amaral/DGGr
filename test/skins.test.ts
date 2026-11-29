@@ -188,8 +188,19 @@ describe('skinCss', () => {
 describe('built-in skins', () => {
   const ids = BUILTIN_SKINS.map((s) => s.id);
 
-  it('has Default, Matrix and its colour variants, and Kasane Teto', () => {
-    expect(ids).toEqual(['default', 'matrix', 'matrix-orange', 'matrix-blue', 'matrix-red', 'matrix-pink', 'teto']);
+  it('has Default, the Matrix variants, Kasane Teto and the accent skins', () => {
+    expect(ids).toEqual([
+      'default',
+      'matrix',
+      'matrix-orange',
+      'matrix-blue',
+      'matrix-red',
+      'matrix-pink',
+      'teto',
+      'paper-mint',
+      'blue-hour',
+      'plum-ink',
+    ]);
   });
 
   it('gives each Matrix variant its own hue, with name colours that stand out from it', () => {
@@ -247,6 +258,13 @@ describe('skin helpers', () => {
     expect(uniqueName('', [])).toBe('My skin');
     const id = newSkinId(['skin-a']);
     expect(id).toMatch(/^skin-[a-z0-9]+$/);
+  });
+
+  it('keeps a full-length imported name and makes room for the suffix only on a collision', () => {
+    const full = '🌲'.repeat(40);
+    expect(uniqueName(full, [])).toBe(full);
+    const taken = [full, ...Array.from({ length: 8 }, (_, i) => `${'🌲'.repeat(38)} ${i + 2}`)];
+    expect(uniqueName(full, taken)).toBe(`${'🌲'.repeat(37)} 10`);
   });
 
   it('cleans names', () => {

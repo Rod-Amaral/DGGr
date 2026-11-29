@@ -13,6 +13,12 @@ A skin changes how DGGr looks: colours, the background behind the chat, how name
 | Kasane Teto                       | Her colours (red, grey, black, brass) on a dark background, a rounded font, and her official Synthesizer V2 illustration (by 坂内若) behind the chat, loaded from kasaneteto.jp.                                                                                                                                                                                    |
 | Matrix                            | Green on black, monospace, square corners, digital rain behind the chat, messages that type in. Names: everyone green, tier 1 darker green, tier 2 orange, tier 3 deep purple slowly shifting, tier 4 green, tier 5 rainbow with a white glow, moderators pulsing white, Destiny pulsing deep red, MrMouton gold with a glow, your own name glowing. No DGGr emote. |
 
+Three more built-in skins take inspiration from ChatGPT’s light and dark appearances with a single accent colour:
+
+- **Paper Mint** pairs a warm paper background with dark ink and jade accents.
+- **Blue Hour** uses a navy background and sky-blue accents.
+- **Plum Ink** pairs dark plum with lavender.
+
 Built-in skins never change. The first finished edit to one makes a copy ("Matrix copy"), which becomes the skin in use once its file is saved. **Reset to …** in each section puts that section back the way the built-in skin it came from has it.
 
 ## What a skin can change
@@ -20,7 +26,7 @@ Built-in skins never change. The first finished edit to one makes a copy ("Matri
 | Section         | Options                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Colours         | Every colour variable of the app stylesheet (`COLORS` in `core/skins/model.ts`): chat, menus and bars, accent and links, highlights, status lines and NSFW/NSFL/spoiler underlines. `#rrggbbaa` for transparency.                                                                                                                                                                                                                                                                                                                                         |
-| Background      | None, an image (cover, fit, tile, centre; strength; blur), a CSS texture (dots, grid, stripes, checks, scanlines; colour, size, strength) or digital rain (colour, speed, strength).                                                                                                                                                                                                                                                                                                                                                                      |
+| Background      | None, a still or animated image (cover, fit, tile, centre; strength; blur), a texture (dots, grid, stripes, checks, scanlines; colour, size, strength) or digital rain (colour, speed, strength).                                                                                                                                                                                                                                                                                                                                                         |
 | Names and users | Your name, people you tagged, subscriber tiers 1–5, moderators and admins, everyone else (replaces destiny.gg's name colours), and chosen people by nick. Each: a colour, an effect (rainbow, glow, pulse, slow colour pulse, shimmer, two-colour gradient) and an optional glow around the letters. Later wins: everyone < tiers < moderators < tagged < you < chosen people, except that tagged and your own name never replace a tier's or moderator's effect (a tagged tier 5 sub stays rainbow). `test/skin-names.test.ts` checks every combination. |
 | Icons           | Toolbar and menu icons, replaced by an image, optionally tinted in the button colour.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Text and motion | Font (app default, system, monospace, serif, rounded), text size (or the chat setting), corners, emotes as images or text when the skin is picked (or leave the user's setting), new-message animation (fade, slide, type in), menu animation (fade, scale, slide), reduced motion.                                                                                                                                                                                                                                                                       |
@@ -33,7 +39,7 @@ A skin is one JSON file (`<name>.dggr-skin.json`), with images inside it as `dat
 ```json
 {
   "format": "dggr-skin",
-  "version": 1,
+  "version": 2,
   "id": "skin-ab12cd34",
   "name": "My skin",
   "author": "",
@@ -42,16 +48,23 @@ A skin is one JSON file (`<name>.dggr-skin.json`), with images inside it as `dat
   "background": { "kind": "rain", "rainColor": "#00ff41", "rainSpeed": "normal", "opacity": 28, "...": "…" },
   "names": {
     "everyone": null,
+    "groups": {},
     "tagged": null,
     "self": { "color": "#e6ffe9", "color2": null, "effect": "glow" },
     "users": {}
   },
   "icons": { "smile": { "image": "data:image/png;base64,…", "tint": false } },
-  "text": { "font": "mono", "size": null, "radius": 0 },
+  "text": { "font": "mono", "size": null, "radius": 0, "emotesAsText": null },
   "motion": { "message": "typein", "menu": "fade", "respectReducedMotion": true },
   "emotes": []
 }
 ```
+
+### Opening older skins
+
+Desktop and Android read every released skin format, both from device storage and through **Import**. They fill in missing options while keeping the choices recorded in the file. For example, a v1 export from DGGr 3.1.0 follows your current “Show emotes as text” setting. A later v1 export that explicitly chose text or images keeps that choice.
+
+Import makes a new copy. Saving or exporting writes the complete current format (v2), even if you export immediately after importing. The original export stays available. Fixed exports under `test/fixtures/skins/` exercise these conversions whenever the format changes.
 
 ## Safety
 
@@ -72,7 +85,9 @@ Skin files are shared between people, so a skin is **data, never CSS or HTML** (
 
 `skinCss()` (`core/skins/css.ts`) then builds the stylesheet from those checked values. It goes into a `<style>` element as text. The effects and animations are DGGr's own (rule 6).
 
-Images picked in the editor are redrawn on a canvas before they go into a skin (`ui/skin-images.ts`). This shrinks them and drops their metadata (EXIF/GPS, camera, author), so a shared skin doesn't leak where a photo was taken. GIFs are kept as they are, to stay animated.
+In **Customize skins → Background → Image or animation**, choose a GIF, animated WebP or animated PNG (`.apng` or `.png`). The picker preserves the frames and timing. With **Respect the system’s reduced motion setting** enabled, a system request for reduced motion shows a still frame. The embedded animation can use up to 3 MiB.
+
+The picker removes file-level metadata such as EXIF and comments from animated WebP and PNG backgrounds. GIFs keep their original bytes, which can include comments. The editor resizes static photos and redraws them on a canvas to strip camera and location metadata.
 
 ## Storage
 

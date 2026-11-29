@@ -1,0 +1,70 @@
+{
+ "format": "dggr-skin",
+ "version": 1,
+ "id": "skin-later",
+ "name": "Paper Lantern",
+ "author": "Example",
+ "base": "teto",
+ "colors": {
+  "bg": "#172d20",
+  "accent": "#cdaa67"
+ },
+ "background": {
+  "kind": "image",
+  "image": "asset:teto-sv2",
+  "fit": "contain",
+  "opacity": 26,
+  "blur": 0,
+  "texture": "dots",
+  "textureColor": "#ffffff",
+  "textureSize": 16,
+  "rainColor": "#00ff41",
+  "rainSpeed": "normal"
+ },
+ "names": {
+  "everyone": null,
+  "groups": {
+   "mods": {
+    "color": "#ace",
+    "color2": null,
+    "effect": "glow",
+    "halo": "#acceff80"
+   }
+  },
+  "tagged": null,
+  "self": null,
+  "users": {
+   "violet": {
+    "color": "#dcf",
+    "color2": "#98d",
+    "effect": "gradient",
+    "halo": null
+   }
+  }
+ },
+ "icons": {
+  "smile": {
+   "image": "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+   "tint": true
+  }
+ },
+ "text": {
+  "font": "serif",
+  "size": 16,
+  "radius": 0,
+  "emotesAsText": false
+ },
+ "motion": {
+  "message": "fade",
+  "menu": "slide",
+  "respectReducedMotion": false
+ },
+ "emotes": [
+  {
+   "prefix": "Lantern",
+   "image": "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+   "width": 24,
+   "height": 18
+  }
+ ]
+}

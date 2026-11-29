@@ -1,11 +1,18 @@
 // New DGGr releases: checks GitHub's latest release (through the allowlisted
-// proxy, no cookies) shortly after start and every few hours. A newer release
+// proxy, no cookies) on startup, periodically, when returning to the app, and when Settings opens. A newer release
 // shows a pop-up once (AppPrefs.releaseNotified remembers which), and a banner at
 // the top of Settings for as long as the app is older. Release text is shown as
 // plain text nodes only (AGENTS.md rule 2); the link is built from the tag.
 
 import type { Chat } from '../chat';
-import { LATEST_RELEASE_API, parseLatestRelease, updateDecision, type LatestRelease } from '../core/releases';
+import {
+  isNewer,
+  isReleaseTag,
+  LATEST_RELEASE_API,
+  parseLatestRelease,
+  updateDecision,
+  type LatestRelease,
+} from '../core/releases';
 import { autoFocus, h } from './dom';
 
 const FIRST_CHECK_MS = 5_000;
@@ -17,6 +24,9 @@ export class UpdateChecker {
   currentVersion = '';
   private listeners = new Set<() => void>();
   private dialog: HTMLElement | null = null;
+  private inFlight: Promise<void> | null = null;
+  private pending: LatestRelease | null = null;
+  private notified = '';
 
   constructor(private readonly chat: Chat) {}
 
@@ -30,15 +40,26 @@ export class UpdateChecker {
     return () => this.listeners.delete(listener);
   }
 
-  /** Asks GitHub for the latest release. Failures are silent: it tries again later. */
+  /** Concurrent triggers share the lookup. A known release can be shown as soon as the window returns, even offline. */
   async check(): Promise<void> {
+    const cached = this.showPendingIfVisible();
+    this.inFlight ??= this.fetchLatest()
+      .then(() => this.showPendingIfVisible())
+      .finally(() => {
+        this.inFlight = null;
+      });
+    await Promise.all([cached, this.inFlight]);
+  }
+
+  private async fetchLatest(): Promise<void> {
     try {
       const res = await this.chat.bridge.http({
         url: LATEST_RELEASE_API,
         headers: { Accept: 'application/vnd.github+json' },
       });
       if (!res.ok) return;
-      await this.handle(parseLatestRelease(JSON.parse(res.body)));
+      const release = parseLatestRelease(JSON.parse(res.body));
+      if (release) await this.updateLatest(release);
     } catch {
       /* offline or rate-limited: next time */
     }
@@ -46,16 +67,33 @@ export class UpdateChecker {
 
   /** Decides what to show for a release (also used by the self-test with a made-up release). */
   async handle(release: LatestRelease | null): Promise<void> {
+    await this.updateLatest(release);
+    await this.showPendingIfVisible();
+  }
+
+  private async updateLatest(release: LatestRelease | null): Promise<void> {
     const [info, prefs] = await Promise.all([this.chat.bridge.appInfo(), this.chat.bridge.prefs.get()]);
     this.currentVersion = info.version;
-    const { banner, popup } = updateDecision(release, info.version, prefs?.releaseNotified ?? '');
+    // A preference read can finish before the desktop processes the last notice's IPC write.
+    const saved = prefs?.releaseNotified;
+    if (isReleaseTag(saved) && (!this.notified || isNewer(saved, this.notified))) this.notified = saved;
+    const { banner, popup } = updateDecision(release, info.version, this.notified);
     this.latest = banner ? release : null;
+    this.pending = popup ? release : null;
     for (const l of [...this.listeners]) l();
-    if (popup && release) {
-      // Remembered before it shows, so it can't come back even if the app closes right away.
-      this.chat.bridge.prefs.setReleaseNotified(release.tag);
-      this.showDialog(release);
-    }
+  }
+
+  private async showPendingIfVisible(): Promise<void> {
+    if (!this.pending) return;
+    // The native window knows whether it is in the tray or the Android activity is in the background.
+    // Read again after the network request, since the user can hide or restore the app while it runs.
+    const info = await this.chat.bridge.appInfo().catch(() => null);
+    const release = this.pending;
+    if (!info?.visible || !release) return;
+    this.pending = null;
+    this.notified = release.tag;
+    this.chat.bridge.prefs.setReleaseNotified(release.tag);
+    this.showDialog(release);
   }
 
   open(release: LatestRelease): void {

@@ -1,0 +1,49 @@
+{
+ "format": "dggr-skin",
+ "version": 2,
+ "id": "skin-ink",
+ "name": "Tea and Ink",
+ "author": "",
+ "base": "default",
+ "colors": {
+  "bg": "#f2ebe1",
+  "text": "#241c1c"
+ },
+ "background": {
+  "kind": "texture",
+  "image": null,
+  "fit": "cover",
+  "opacity": 10,
+  "blur": 0,
+  "texture": "grid",
+  "textureColor": "#21180d",
+  "textureSize": 18,
+  "rainColor": "#00ff41",
+  "rainSpeed": "normal"
+ },
+ "names": {
+  "everyone": null,
+  "groups": {},
+  "tagged": {
+   "color": "#9d2711",
+   "color2": null,
+   "effect": "none",
+   "halo": null
+  },
+  "self": null,
+  "users": {}
+ },
+ "icons": {},
+ "text": {
+  "font": "default",
+  "size": null,
+  "radius": null,
+  "emotesAsText": true
+ },
+ "motion": {
+  "message": "none",
+  "menu": "none",
+  "respectReducedMotion": true
+ },
+ "emotes": []
+}

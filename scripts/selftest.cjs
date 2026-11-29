@@ -6,6 +6,19 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { dialog } = require('electron');
+const animations = require('../test/fixtures/animated-backgrounds.json');
+
+const LATEST_RELEASE_API = 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest';
+
+// Exercise the real check, parsing, preferences and UI. Only the latest-release
+// HTTP response is simulated. The live proxy check still uses window.dggDesktop.
+function serveRelease(R, tag, summary = []) {
+  const body = JSON.stringify({ tag_name: tag, body: ['### Summary', ...summary.map((s) => `- ${s}`)].join('\n') });
+  const response = { ok: true, status: 200, contentType: 'application/json', body };
+  return R(`c.bridge = { ...c.bridge, http: async (req) => req.url === ${JSON.stringify(LATEST_RELEASE_API)}
+    ? ${JSON.stringify(response)} : window.dggDesktop.http(req) };`);
+}
 
 module.exports = function selftest(ctx) {
   const {
@@ -88,6 +101,7 @@ module.exports = function selftest(ctx) {
     const sim = (frame) => R(`c.source.dispatchRaw(${JSON.stringify(frame)}); return true;`);
 
     await waitFor(() => wc.executeJavaScript('!!window.__dggChat'), 20000);
+    await serveRelease(R, 'v0.0.0');
     check('renderer booted from app://', wc.getURL().startsWith('app://chat/'), wc.getURL());
     if (background().tray) {
       const showed = await waitFor(() => win.isVisible(), 7000, 50);
@@ -1166,6 +1180,15 @@ module.exports = function selftest(ctx) {
         ),
       );
       await shot(wc, '8-skins-default');
+      for (const id of ['paper-mint', 'blue-hour', 'plum-ink']) {
+        const applied = await R(`const id = ${JSON.stringify(id)};
+          document.querySelector('.skin-card[data-skin="' + id + '"]').click();
+          return c.skins.active.id === id && getComputedStyle(document.documentElement)
+            .getPropertyValue('--accent').trim() === c.skins.get(id).colors.accent;`);
+        check(`skins: selecting ${id} applies its accent`, applied);
+        await R('await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));');
+        await shot(wc, `8-skins-${id}`);
+      }
 
       // Switch to Matrix by its card.
       await R("document.querySelector('[data-menu=skins] .skin-card[data-skin=matrix]').click(); return true");
@@ -1536,7 +1559,7 @@ module.exports = function selftest(ctx) {
     {
       // Live: GitHub's latest release, through the proxy (api.github.com is allowlisted).
       const live =
-        await R(`const res = await window.dggDesktop.http({ url: 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest', headers: { Accept: 'application/vnd.github+json' } });
+        await R(`const res = await window.dggDesktop.http({ url: ${JSON.stringify(LATEST_RELEASE_API)}, headers: { Accept: 'application/vnd.github+json' } });
         let tag = null; try { tag = JSON.parse(res.body).tag_name; } catch {}
         return { ok: res.ok, status: res.status, tag }`);
       check(
@@ -1545,11 +1568,16 @@ module.exports = function selftest(ctx) {
         live,
       );
 
-      // A made-up newer release: pop-up once, remembered on disk, link to GitHub, banner in Settings.
-      await R(
-        `await c.updates.handle({ tag: 'v99.0.0', version: '99.0.0', url: 'https://github.com/Rod-Amaral/DGGr/releases/tag/v99.0.0', summary: ['Test feature', 'Bug fixes'] }); return true`,
+      // Publish a fixture while the real window is in the tray, then use its tray click handler.
+      win.close();
+      const hiddenInTray = await waitFor(() => !win.isVisible(), 3000);
+      await serveRelease(R, 'v99.0.0', ['Test feature', 'Bug fixes']);
+      bg.tray.emit('click');
+      const popupShown = () => R("return !!document.querySelector('.update-dialog')");
+      check(
+        'updates: restoring the window from the tray discovers a release',
+        hiddenInTray && (await waitFor(() => win.isVisible() && popupShown(), 5000)),
       );
-      await wait(200);
       const dialog = await R(`const d = document.querySelector('.update-dialog'); if (!d) return null;
         return { title: d.querySelector('h3').textContent, items: [...d.querySelectorAll('li')].map((l) => l.textContent), modal: d.getAttribute('aria-modal'), buttons: [...d.querySelectorAll('button')].map((b) => b.textContent) }`);
       check(
@@ -1575,17 +1603,23 @@ module.exports = function selftest(ctx) {
           !(await R("return !!document.querySelector('.update-dialog')")),
         opened.slice(before),
       );
-      await R(
-        `await c.updates.handle({ tag: 'v99.0.0', version: '99.0.0', url: 'https://github.com/Rod-Amaral/DGGr/releases/tag/v99.0.0', summary: ['Test feature'] }); return true`,
-      );
-      await wait(200);
+      // Changed notes prove Settings fetched this tag again after the tray pop-up was dismissed.
+      await serveRelease(R, 'v99.0.0', ['Updated release notes']);
+      const toggleSettings = () => R("document.querySelector('[data-tool=settings]').click(); return true");
+      const seesNotes = (text) =>
+        waitFor(
+          () =>
+            R(
+              `return document.querySelector('[data-menu=settings]:not([hidden]) .update-banner:not([hidden]) .update-summary')?.textContent === ${JSON.stringify(text)}`,
+            ),
+          5000,
+        );
+      await toggleSettings();
       check(
-        'updates: the pop-up only shows once per release',
-        !(await R("return !!document.querySelector('.update-dialog')")),
+        'updates: opening Settings refreshes the release without repeating the tray pop-up',
+        (await seesNotes('Updated release notes')) && !(await popupShown()),
       );
 
-      await R("document.querySelector('[data-tool=settings]').click(); return true");
-      await wait(300);
       const banner = await R(`const b = document.querySelector('[data-menu=settings] .update-banner');
         return { shown: !!b && !b.hidden, first: b === document.querySelector('[data-menu=settings] .chat-menu-inner').firstElementChild, text: b?.querySelector('.update-banner-title')?.textContent }`);
       check(
@@ -1603,24 +1637,30 @@ module.exports = function selftest(ctx) {
         opened.slice(beforeBanner).includes('https://github.com/Rod-Amaral/DGGr/releases/tag/v99.0.0'),
       );
       await shot(wc, '12-update-banner');
-      await R("document.querySelector('[data-tool=settings]').click(); return true");
+      await toggleSettings();
 
-      // An even newer one shows again; hostile text stays text; Later and Escape close it.
-      await R(
-        `await c.updates.handle({ tag: 'v99.1.0', version: '99.1.0', url: 'https://github.com/Rod-Amaral/DGGr/releases/tag/v99.1.0', summary: ['<img src=x onerror="window.__pwned=1">'] }); return true`,
-      );
-      await wait(300);
+      // A newer tag appears between Settings visits. Its markup must remain plain text.
+      await serveRelease(R, 'v99.1.0', ['<img src=x>']);
+      await toggleSettings();
+      await waitFor(popupShown, 5000);
       const hostile = await R(`const d = document.querySelector('.update-dialog');
-        return { shown: !!d, img: !!d?.querySelector('img'), text: d?.querySelector('li')?.textContent, pwned: !!window.__pwned }`);
+        return { title: d?.querySelector('h3')?.textContent, img: !!d?.querySelector('img'), text: d?.querySelector('li')?.textContent }`);
       check(
-        'updates: a newer release shows again, and its text is never HTML',
-        hostile.shown && !hostile.img && !hostile.pwned && hostile.text?.startsWith('<img'),
+        'updates: reopening Settings discovers a newer release and renders its summary as text',
+        hostile.title === 'DGGr 99.1.0 is out' && !hostile.img && hostile.text === '<img src=x>',
         hostile,
       );
       await R("document.querySelector('.update-dialog [data-action=later]').click(); return true");
       check('updates: “Later” closes the pop-up', !(await R("return !!document.querySelector('.update-dialog')")));
-      // Back to the real state: no newer release than this build.
-      await R(`await c.updates.handle(null); return true`);
+      await toggleSettings();
+      await serveRelease(R, 'v99.1.0', ['Release notes after dismissal']);
+      await toggleSettings();
+      check(
+        'updates: an acknowledged release keeps its Settings banner on the next visit',
+        (await seesNotes('Release notes after dismissal')) && !(await popupShown()),
+      );
+      await toggleSettings();
+      await R('c.bridge = window.dggDesktop; await c.updates.handle(null)');
     }
 
     // --- security --------------------------------------------------------------
@@ -1674,6 +1714,7 @@ function restartPhase(ctx, phase) {
     const wc = getMainWindow().webContents;
     const R = (code) => wc.executeJavaScript(`(async () => { const c = window.__dggChat; ${code} })()`);
     await waitFor(() => wc.executeJavaScript('!!window.__dggChat'));
+    await serveRelease(R, 'v0.0.0');
     const ses = dggSession();
     if (phase === 'restart-1') {
       const base = { url: 'https://www.destiny.gg', domain: '.destiny.gg', path: '/', secure: true, httpOnly: true };
@@ -1704,9 +1745,75 @@ function restartPhase(ctx, phase) {
       );
       // A skin of the user's own, in use: its file and the choice must survive.
       await waitFor(() => R('return c.skins.isLoaded'), 5000);
-      const mySkin = await R(
-        "const s = await c.skins.create(); await c.skins.update((x) => { x.colors.accent = '#123456'; x.names.self = { color: '#abcdef', color2: null, effect: 'glow' }; }); return s.id",
-      );
+      const legacyPath = path.join(__dirname, '../test/fixtures/skins/v1-3.1.0.dggr-skin.json');
+      const exportedPath = path.join(app.getPath('userData'), 'exported.dggr-skin.json');
+      const imagePath = path.join(app.getPath('userData'), 'two-frames.webp');
+      fs.writeFileSync(imagePath, Buffer.from(animations.webp.split(',')[1], 'base64'));
+      const open = dialog.showOpenDialog;
+      const save = dialog.showSaveDialog;
+      let mySkin;
+      try {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [legacyPath] });
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath: exportedPath });
+        await R(`c.menus.get('skins').show();
+          document.querySelector('[data-menu=skins] [title="Add a skin from a file"]').click();`);
+        await waitFor(() => R('return !c.skins.isBuiltin(c.skins.active.id)'), 5000);
+        mySkin = await R('return c.skins.active.id');
+        const latest = await R("return c.skins.get('default').version");
+        const exported = await R('return c.skins.exportSkin(c.skins.active.id)');
+        const upgraded = exported && JSON.parse(fs.readFileSync(exportedPath, 'utf8'));
+        const legacy = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
+        check(
+          'an imported v1 skin exports in the current format',
+          upgraded &&
+            upgraded.version === latest &&
+            upgraded.id !== legacy.id &&
+            upgraded.name === legacy.name &&
+            upgraded.text.emotesAsText === null,
+        );
+
+        await R(`await c.skins.update((s) => { s.background.kind = 'none'; s.background.image = null;
+          s.colors.accent = '#123456'; s.names.self = { color: '#abcdef', color2: null, effect: 'glow', halo: null }; });`);
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [imagePath] });
+        await R(`document.querySelector('[data-menu=skins] [data-section=background]').click();
+          document.querySelector('[data-name=bg-kind] [data-value=image]').click();`);
+        const animated = await waitFor(
+          () => R(`return c.skins.active.background.image === ${JSON.stringify(animations.webp)}`),
+          5000,
+        );
+        check(
+          'the background picker keeps both WebP frames through export',
+          animated &&
+            (await R('return c.skins.exportSkin(c.skins.active.id)')) &&
+            JSON.parse(fs.readFileSync(exportedPath, 'utf8')).background.image === animations.webp,
+        );
+        wc.debugger.attach();
+        try {
+          const art = () => R("return getComputedStyle(document.querySelector('.skin-bg-art')).backgroundImage");
+          const motion = (value) =>
+            wc.debugger.sendCommand('Emulation.setEmulatedMedia', {
+              features: [{ name: 'prefers-reduced-motion', value }],
+            });
+          await motion('reduce');
+          check('the imported motion opt-out keeps the animation playing', (await art()).includes(animations.webp));
+          await R(`document.querySelector('[data-menu=skins] [data-section=text]').click();
+            document.querySelector('input[name=skin-reduced-motion]').click();`);
+          check(
+            'reduced motion shows a still background frame',
+            await waitFor(async () => (await art()).includes('blob:'), 5000),
+          );
+          await motion('no-preference');
+          check(
+            'the background animates again when reduced motion turns off',
+            await waitFor(async () => (await art()).includes(animations.webp), 5000),
+          );
+        } finally {
+          wc.debugger.detach();
+        }
+      } finally {
+        dialog.showOpenDialog = open;
+        dialog.showSaveDialog = save;
+      }
       await waitFor(() => settings().skin === mySkin, 5000);
       await R(
         "window.dggDesktop.prefs.set('emotesAsText', true); window.dggDesktop.prefs.setReleaseNotified('v99.0.0'); return true",
@@ -1735,6 +1842,10 @@ function restartPhase(ctx, phase) {
         `),
       );
       // Quit like the user would (File/tray "Quit"): must exit, not hide to the tray.
+      if (failed) {
+        app.exit(1);
+        return;
+      }
       app.quit();
       setTimeout(() => {
         console.log('FAIL  [restart-1] app did not quit');
@@ -1795,6 +1906,11 @@ function restartPhase(ctx, phase) {
         skinAfter.self === 'glow' &&
         skinAfter.css === '#123456',
       skinAfter,
+    );
+    check(
+      'the animated background survived the restart',
+      await R(`return c.skins.active.background.kind === 'image' &&
+      c.skins.active.background.image === ${JSON.stringify(animations.webp)}`),
     );
     await R("document.querySelector('[data-tool=settings]').click(); return true");
     await waitFor(

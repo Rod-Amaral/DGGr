@@ -18,6 +18,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
+import animations from '../test/fixtures/animated-backgrounds.json' with { type: 'json' };
 
 const ROOT = join(import.meta.dirname, '..');
 const APP = 'dggr.android.app';
@@ -501,6 +502,10 @@ async function main() {
   );
 
   // New-version notices: GitHub through the native HTTP allowlist, the pop-up, back closes it.
+  // The screen-off test above can leave the keyguard in front of the running WebView.
+  shell('input keyevent 224');
+  shell('wm dismiss-keyguard');
+  await waitFor(async () => resumed() && (await R('return document.hasFocus()')), 10000);
   const live = await R(
     "const res = await b.http({ url: 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest', headers: { Accept: 'application/vnd.github+json' } }); let tag = null; try { tag = JSON.parse(res.body).tag_name; } catch {} return { ok: res.ok, status: res.status, tag }",
   );
@@ -509,21 +514,60 @@ async function main() {
     live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag),
     live,
   );
-  await R(
-    "await c.updates.handle({ tag: 'v99.0.0', version: '99.0.0', url: 'https://github.com/Rod-Amaral/DGGr/releases/tag/v99.0.0', summary: ['Test feature', 'Bug fixes'] }); return true",
+  // Drive the actual resume and Settings hooks, substituting only the GitHub response.
+  await R(`const http = b.http;
+    window.__releaseTest = { tag: 'v99.0.0', requests: 0, restore: () => { b.http = http; } };
+    b.http = async (req) => {
+      if (req.url !== 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest') return http(req);
+      window.__releaseTest.requests++;
+      return { ok: true, status: 200, contentType: 'application/json', body: JSON.stringify({
+        tag_name: window.__releaseTest.tag, body: '### Summary\\n\\n- Test feature\\n- Bug fixes',
+      }) };
+    };`);
+  shell('input keyevent 3');
+  await waitFor(() => R('return (await b.appInfo()).visible === false'), 5000);
+  check(
+    'updates: discovery in the background leaves the notice unread',
+    await R(`
+    await c.updates.check();
+    return !(await b.appInfo()).visible && !c.updates.dialogOpen && (await b.prefs.get()).releaseNotified !== 'v99.0.0';
+  `),
   );
-  await wait(400);
+  shell(`am start -n ${APP}/.MainActivity`);
+  await waitFor(() => R("return !!document.querySelector('.update-dialog')"), 10000);
   const popup = await R(
     "const d = document.querySelector('.update-dialog'); return d ? { title: d.querySelector('h3').textContent, items: d.querySelectorAll('li').length } : null",
   );
-  check('updates: a newer release shows the pop-up', popup?.title === 'DGGr 99.0.0 is out' && popup.items === 2, popup);
-  await pageShot('update-popup');
-  await pressBack(() => R("return !document.querySelector('.update-dialog')"));
   check(
-    'updates: back closes the pop-up and keeps the app open',
-    await R("return !document.querySelector('.update-dialog')"),
+    'updates: returning to the app shows the pending release',
+    popup?.title === 'DGGr 99.0.0 is out' && popup.items === 2,
+    popup,
   );
+  await pageShot('update-popup');
+  const closed = await pressBack(() => R("return !document.querySelector('.update-dialog')"));
+  check('updates: back closes the pop-up and keeps the app open', closed && resumed());
   check('updates: the pop-up is remembered', (await R('return (await b.prefs.get()).releaseNotified')) === 'v99.0.0');
+  const beforeSettings = await R(`const count = window.__releaseTest.requests;
+    c.menus.get('settings').show(); return count;`);
+  const checkedSettings = await waitFor(() => R(`return window.__releaseTest.requests > ${beforeSettings}`), 5000);
+  check(
+    'updates: Settings checks again and keeps the banner without repeating the pop-up',
+    checkedSettings &&
+      (await R(
+        "return !c.updates.dialogOpen && !!document.querySelector('[data-menu=settings] .update-banner:not([hidden])')",
+      )),
+  );
+  await R(`c.menus.get('settings').hide();
+    window.__releaseTest.tag = 'v99.0.1'; c.menus.get('settings').show();`);
+  check(
+    'updates: Settings announces a newly published release',
+    await waitFor(
+      () => R("return document.querySelector('.update-dialog h3')?.textContent === 'DGGr 99.0.1 is out'"),
+      5000,
+    ),
+  );
+  await R(`c.updates.closeDialog(); c.menus.get('settings').hide();
+    window.__releaseTest.restore(); delete window.__releaseTest;`);
 
   // Skins: built-ins, Matrix, and a user's own skin stored by the native side.
   pid = await connectPage();
@@ -537,6 +581,13 @@ async function main() {
   await R("c.menus.get('skins').show(); return true");
   await wait(500);
   await pageShot('skins-default');
+  for (const id of ['paper-mint', 'blue-hour', 'plum-ink']) {
+    const applied = await R(`const id = ${JSON.stringify(id)};
+      document.querySelector('.skin-card[data-skin="' + id + '"]').click();
+      return c.skins.active.id === id && getComputedStyle(document.documentElement)
+        .getPropertyValue('--accent').trim() === c.skins.get(id).colors.accent;`);
+    check(`skins: selecting ${id} applies its accent`, applied);
+  }
   await R("document.querySelector('[data-menu=skins] .skin-card[data-skin=matrix]').click(); return true");
   await wait(1200);
   const matrix = await R(
@@ -568,6 +619,25 @@ async function main() {
     `return (await b.skins.list()).map((t) => JSON.parse(t)).some((s) => s.id === ${JSON.stringify(mySkin)} && s.colors.accent === '#123456')`,
   );
   check('skins: editing Matrix makes a copy, stored on the phone', /^skin-/.test(mySkin) && stored, mySkin);
+  await R(`c.menus.get('skins').show();
+    document.querySelector('[data-menu=skins] [data-section=background]').click();
+    const picker = b.skins.pickImage;
+    try {
+      b.skins.pickImage = async () => ({ name: 'two-frames.apng', dataUrl: ${JSON.stringify(animations.png)} });
+      document.querySelector('[data-name=bg-kind] [data-value=image]').click();
+    } finally {
+      b.skins.pickImage = picker;
+    }`);
+  check(
+    'skins: the background picker stores both APNG frames',
+    await waitFor(
+      () =>
+        R(`return (await b.skins.list()).map((text) => JSON.parse(text))
+      .some((skin) => skin.id === c.skins.active.id && skin.background.image === ${JSON.stringify(animations.png)})`),
+      5000,
+    ),
+  );
+  await R("c.menus.get('skins').hide(); return true");
 
   // Settings survive a restart (AGENTS.md rule 12).
   await R(
@@ -599,7 +669,7 @@ async function main() {
       prefs.closeToTray === true &&
       prefs.notifyMentionsTaggedOnly === true &&
       prefs.emotesAsText === true &&
-      prefs.releaseNotified === 'v99.0.0',
+      prefs.releaseNotified === 'v99.0.1',
     prefs,
   );
   check(
@@ -616,6 +686,11 @@ async function main() {
     'skins: the skin in use and its changes survive a restart',
     skinAfter.id === mySkin && skinAfter.accent === '#123456',
     skinAfter,
+  );
+  check(
+    'skins: the animated background survives a restart',
+    await R(`return c.skins.active.background.kind === 'image' &&
+    c.skins.active.background.image === ${JSON.stringify(animations.png)}`),
   );
   // Leave the test device on the Default skin, without the test skin.
   await R(`await c.skins.remove(${JSON.stringify(mySkin)}); return true`);

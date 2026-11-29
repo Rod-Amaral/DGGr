@@ -46,7 +46,7 @@ const SECTIONS: [SkinSection, string][] = [
 
 const LABELS: Record<string, string> = {
   none: 'None',
-  image: 'Image',
+  image: 'Image or animation',
   texture: 'Texture',
   rain: 'Digital rain',
   cover: 'Cover',
@@ -480,6 +480,11 @@ export class SkinMenu extends Menu {
         }),
       ),
     ];
+    if (bg.kind === 'none' || bg.kind === 'image') {
+      out.push(
+        h('p', { class: 'muted small' }, 'For a moving background, choose a GIF, animated WebP or APNG (up to 3 MB).'),
+      );
+    }
     const opacity = this.row(
       'Strength',
       this.slider('bg-opacity', bg.opacity, LIMITS.opacity, '%', (n, save) =>
