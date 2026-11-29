@@ -38,6 +38,11 @@ function cleanup(profile) {
 
 (async () => {
   const fullProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'dgg-selftest-profile-'));
+  // Exercise startup recovery using a throwaway profile with invalid saved window settings.
+  fs.writeFileSync(
+    path.join(fullProfile, 'window-settings.json'),
+    JSON.stringify({ bounds: null, zoomFactor: '1.2', closeToTray: 'false' }),
+  );
   const full = await launch(fullProfile, 'full');
   cleanup(fullProfile);
 

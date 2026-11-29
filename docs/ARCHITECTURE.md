@@ -38,7 +38,7 @@ DGGr is an Electron app with three parts. The **main process** owns the network 
 
 - **Close to tray:** the window's `close` is turned into `hide()` unless the user is quitting (`quitting`, set by `before-quit`, the tray/File "Quit" item, Windows `session-end` and `powerMonitor` `shutdown`). The renderer keeps running (`backgroundThrottling: false`), so the chat stays connected. The startup fallback is cancelled on the first show or close.
 - **Notifications:** the renderer decides _what_ is notification-worthy. That's a highlighted line (mention, highlighted nick, custom highlight) or a whisper, while the app is away (`document.hidden || !document.hasFocus()`). It calls `dggDesktop.notify()`. The main process applies the user's prefs, shows an Electron `Notification`, keeps a reference until it's clicked or closed, and counts unseen ones for the tray dot. A click shows the window and sends `notificationClick` back, so the renderer can open the whisper conversation.
-- **App prefs** (`closeToTray`, `startAtLogin`, `notifyMentions`, `notifyWhispers`, `uploadHost`) live in the main process's `window-settings.json`, not in chat settings, so they're never uploaded to destiny.gg.
+- **App prefs** (`closeToTray`, `startAtLogin`, `notifyMentions`, `notifyWhispers`, `uploadHost`) live in the main process's `window-settings.json`, not in chat settings, so they're never uploaded to destiny.gg. Startup validates each saved field and uses its default when the value is invalid.
 - **Start at login:** `app.setLoginItemSettings` on Windows/macOS (with `--hidden`; macOS uses `wasOpenedAtLogin`), and an XDG autostart `.desktop` file on Linux. Packaged builds only.
 - **Windows:** toasts need a Start-menu shortcut carrying the AppUserModelID. The installer makes one; `ensureWindowsShortcut` creates it for portable/unpacked builds.
 
@@ -74,6 +74,8 @@ interface EmoteProvider {
 `ui/update-check.ts` checks GitHub for the latest release shortly after startup, every six hours, when the desktop window reopens or Android resumes, and when Settings opens. Overlapping checks share one request to the allowlisted `api.github.com` endpoint. `core/releases.ts` compares versions, reads the release summary and builds the release link from the tag.
 
 A release found while the app is hidden waits for the window to become visible. Showing the pop-up records its tag in `AppPrefs.releaseNotified`, so opening Settings, reopening the window or restarting DGGr can announce each release only once. The banner and download link stay in Settings while a newer release is available.
+
+If a later check finds a different latest release, DGGr closes the open notice for the previous one and refreshes the Settings banner.
 
 **Update** in either location starts one shared installation attempt. The renderer sends the displayed tag through `installRelease`. The main process or Android plugin fetches current public release metadata directly from the DGGr repository, requires a newer published version and the exact asset for the installation, streams its bytes into a private staging area and checks both byte count and SHA-256 against GitHub. The binary download uses HTTPS with restricted redirect hosts and no account cookies. Release checks alone never start an installation.
 

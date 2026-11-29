@@ -103,6 +103,8 @@ Message hash (spotlight key, dedup): `md5("" + timestampMs + (userId ?? "") + te
 - **Scrollback (deviation):** reconnect history follows the latest lines only if the chat was already following them. Switching chat tabs keeps the reader's position, and resuming live chat trims any excess lines that accumulated while reading.
 - **Autocomplete (deviation):** spaces, line breaks and tabs separate words in a draft. Completing a word keeps adjacent line breaks and tabs in place.
 - **`/help` (deviation):** after the command list, the app adds a line saying feature requests and bug reports go to `rod_rod` by whisper (`src/shared/feedback.ts`).
+- **`/host`:** `--title` and `--display-name` accept quoted values in both `--option value` and `--option=value` form.
+- **Mute countdown (deviation):** DGGr uses the original timestamp and duration of a `MUTE` or `DEATH` frame to display the time left. The countdown also accounts for time while the app was suspended.
 - **Votes:** while a poll runs, a message that is just a number in `1..options` is sent as `CASTVOTE`.
 
 DGGr saves committed changes to the device immediately (the website debounces list edits). Profile uploads use the same settings payload and run one at a time so an earlier request cannot replace the latest edit. If the profile read fails, DGGr retries the read on the next settings edit before attempting an upload.

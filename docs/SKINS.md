@@ -102,6 +102,8 @@ Skin files are shared between people, so a skin is **data, never CSS or HTML** (
 
 In **Customize skins → Background → Image or animation**, choose a GIF, animated WebP or animated PNG (`.apng` or `.png`). The picker preserves the frames and timing. With **Respect the system’s reduced motion setting** enabled, a system request for reduced motion shows a still frame. The embedded animation can use up to 3 MiB.
 
+Set **CRT screen** strength to zero to turn off the CRT overlay and text glow. When the skin respects the system's reduced motion setting, it keeps animated name styles still in chat, the user list and the editor preview.
+
 The picker removes file-level metadata such as EXIF and comments from animated WebP and PNG backgrounds. GIFs keep their original bytes, which can include comments. The editor resizes static photos and redraws them on a canvas to strip camera and location metadata.
 
 ## Storage

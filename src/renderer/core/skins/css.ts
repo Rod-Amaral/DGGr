@@ -121,6 +121,7 @@ function nameRule(style: NameStyle): string[] {
       decl.push(
         `--dggr-c1: ${c}`,
         `--dggr-c2: ${style.color2 ?? c}`,
+        '--dggr-c: var(--dggr-c1)', // Keep the starting colour when animation is disabled.
         'color: var(--dggr-c) !important',
         '-webkit-text-fill-color: var(--dggr-c) !important',
         'animation: dggr-name-breathe 3.2s ease-in-out infinite !important',
@@ -254,19 +255,20 @@ export function skinCss(skin: Skin, opts: SkinCssOptions = {}): string {
 
   // Background layer (#skin-bg, made by ui/skins.ts) behind the chat.
   const bg = skin.background;
+  const strength = bg.opacity / 100;
+  const crt = bg.kind === 'crt' && strength > 0;
 
   // Emote tint: emotes and flair icons in shades of one colour, through the SVG
   // filter ui/skins.ts keeps in the page (EMOTE_TINT_FILTER, matrix from emoteTintMatrix()).
   // !important: destiny.gg's emote modifiers set filters of their own, which a
   // monochrome screen couldn't show either. On a CRT screen they glow, like the text.
   if (skin.text.emoteTint) {
-    const glow =
-      bg.kind === 'crt'
-        ? ` drop-shadow(0 0 ${n2(1 + 2 * (bg.opacity / 100))}px color-mix(in srgb, ${skin.text.emoteTint} ${Math.round(50 * (bg.opacity / 100))}%, transparent))`
-        : '';
+    const glow = crt
+      ? ` drop-shadow(0 0 ${n2(1 + 2 * strength)}px color-mix(in srgb, ${skin.text.emoteTint} ${Math.round(50 * strength)}%, transparent))`
+      : '';
     css += block('#app .emote, #app .flair', [`filter: url(#${EMOTE_TINT_FILTER})${glow} !important`]);
   }
-  const opacity = `opacity: ${bg.opacity / 100}`;
+  const opacity = `opacity: ${strength}`;
   if (bg.kind === 'image' && bg.image && images) {
     const fit =
       bg.fit === 'tile'
@@ -287,8 +289,8 @@ export function skinCss(skin: Skin, opts: SkinCssOptions = {}): string {
     css += block('#skin-bg .skin-bg-art', [`background-image: ${t.image}`, `background-size: ${t.size}`, opacity]);
   } else if (bg.kind === 'rain') {
     css += block('#skin-bg .skin-rain', [opacity]);
-  } else if (bg.kind === 'crt') {
-    css += crtCss(bg.opacity / 100);
+  } else if (crt) {
+    css += crtCss(strength);
     usedKeyframes.add('crt');
   }
 
@@ -307,10 +309,12 @@ export function skinCss(skin: Skin, opts: SkinCssOptions = {}): string {
   }
   css += motion.join('');
   for (const name of usedKeyframes) css += KEYFRAMES[name] ?? '';
-  if (skin.motion.respectReducedMotion && (usedKeyframes.size > 0 || bg.kind === 'rain' || bg.kind === 'crt')) {
+  if (skin.motion.respectReducedMotion && (usedKeyframes.size > 0 || bg.kind === 'rain')) {
+    // Anchor the name selectors to beat the !important tier, nickname and preview rules above.
     css +=
       '@media (prefers-reduced-motion: reduce) {\n' +
-      '  .msg-chat > .user, .skin-name-preview, .chat-lines > .msg-chat, .chat-menu, #skin-fx, #skin-fx::before { animation: none !important; }\n' +
+      '  #app :is(.msg-chat, .user-entry) > .user, #app .skin-name-preview,\n' +
+      '  .chat-lines > .msg-chat, .chat-menu, #skin-fx, #skin-fx::before { animation: none !important; }\n' +
       '}\n';
   }
   return css;
@@ -367,7 +371,7 @@ function crtCss(k: number): string {
     ]) +
     block('#skin-fx::after', [
       `background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 55%, rgba(0, 0, 0, ${n2(0.7 * k)}) 100%)`,
-      `box-shadow: inset 0 0 ${Math.round(18 + 40 * k)}px rgba(0, 0, 0, ${n2(0.8 * k)}), 0 0 0 40px #000`,
+      `box-shadow: inset 0 0 ${Math.round(18 + 40 * k)}px rgba(0, 0, 0, ${n2(0.8 * k)}), 0 0 0 40px rgba(0, 0, 0, ${n2(k)})`,
       `border-radius: ${Math.round(6 + 16 * k)}px`,
     ])
   );
