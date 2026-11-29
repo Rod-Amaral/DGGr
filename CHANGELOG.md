@@ -4,6 +4,12 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.3.1] - 2026-11-29
+
+### Summary
+
+- Fixed in-app updates for Linux tar installations. If you use the 3.3.0 tar archive, download and extract 3.3.1 once.
+
 ### Fixed
 
 - Updates from extracted Linux tar archives now recognize the installed application and restart with the new version. If you installed the 3.3.0 tar archive, download and extract the new archive once to get this fix.
