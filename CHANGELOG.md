@@ -4,6 +4,14 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-11-29
+
+### Summary
+
+- Open several chat windows at once, each with its own connection, settings and skin (desktop).
+- Four CRT skins that make the chat look like an old green or amber monitor.
+- Bug fixes
+
 ### Added
 
 - **Several chat windows** (desktop): File › New Window (Ctrl+Shift+N), the tray menu, the Windows taskbar jump list or starting DGGr again opens another window. Each window has its own connection, tabs, scroll position, chat settings and skin. The main window keeps the saved settings and skin; an extra window starts with a copy and forgets its changes when closed. The windows that were open come back on the next start, where they were.
