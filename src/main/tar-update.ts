@@ -11,6 +11,13 @@ const OWNER = 'DGGr Linux tar updater v1\n';
 const BUNDLE = /^DGGr-\d{1,4}\.\d{1,4}\.\d{1,4}-linux-x64$/;
 const STAGE = /^build-[A-Za-z0-9]{6}$/;
 
+/** Electron's normal fs exposes app.asar as a virtual directory. Validate the archive on disk. */
+export async function tarAppArchiveIsFile(bundle: string): Promise<boolean> {
+  const disk = (process.getBuiltinModule('original-fs') as typeof import('node:fs') | undefined)?.promises ?? fs;
+  const archive = await disk.lstat(path.join(bundle, 'resources', 'app.asar'));
+  return archive.isFile() && archive.size > 0;
+}
+
 /** A managed build's process.execPath points into staging. Autostart must keep using the normal launcher. */
 export function tarLauncherPath(executable: string): string {
   const bundle = path.dirname(executable);
@@ -130,8 +137,7 @@ export async function installTarUpdate(archive: string, executable: string): Pro
     const current = await fs.realpath(executable);
     if (path.basename(current) !== 'dggr') throw new Error('Unexpected executable');
     const currentBundle = path.dirname(current);
-    if (!(await fs.lstat(path.join(currentBundle, 'resources', 'app.asar'))).isFile())
-      throw new Error('Missing app resources');
+    if (!(await tarAppArchiveIsFile(currentBundle))) throw new Error('Missing app resources');
     const parent = path.dirname(currentBundle);
     const inManaged = path.basename(path.dirname(parent)) === MANAGED;
     const launcher = tarLauncherPath(current);
@@ -192,8 +198,7 @@ export async function installTarUpdate(archive: string, executable: string): Pro
     if ((await fs.realpath(next)) !== next || !binary.isFile() || !binary.size)
       throw new Error('Missing updated executable');
     await fs.access(next, constants.X_OK);
-    const asar = await fs.lstat(path.join(stage, root, 'resources', 'app.asar'));
-    if (!asar.isFile() || !asar.size) throw new Error('Missing updated resources');
+    if (!(await tarAppArchiveIsFile(path.join(stage, root)))) throw new Error('Missing updated resources');
     const link = path.join(stage, '.launcher');
     await fs.symlink(path.relative(installDir, next), link);
     const previous = await fs.lstat(launcher);

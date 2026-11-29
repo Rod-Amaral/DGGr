@@ -88,6 +88,7 @@ module.exports = function selftest(ctx) {
   });
 
   (async () => {
+    await require('./test-tar-asar.cjs')(ctx, check);
     const win = getMainWindow();
     const wc = win.webContents;
     const R = (code) =>

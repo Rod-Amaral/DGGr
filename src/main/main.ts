@@ -53,6 +53,7 @@ import { SKIN_ID_RE } from '../shared/skin-files';
 import { isReleaseTag } from '../renderer/core/releases';
 import { PORTABLE_FAILURE_ARG } from './portable-worker';
 import { createDesktopInstaller } from './desktop-release';
+import { installTarUpdate, tarAppArchiveIsFile } from './tar-update';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -1499,6 +1500,8 @@ app.whenReady().then(() => {
     require(selftest)({
       app,
       hooks,
+      installTarUpdate,
+      tarAppArchiveIsFile,
       getMainWindow: () => mainWindow,
       getLoginWindow: () => loginWindow,
       openLoginWindow,

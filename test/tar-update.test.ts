@@ -3,10 +3,47 @@ import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { installTarUpdate, tarLauncherPath } from '../src/main/tar-update';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installTarUpdate, tarAppArchiveIsFile, tarLauncherPath } from '../src/main/tar-update';
 
 const run = promisify(execFile);
+
+describe('the tar bundle’s physical app.asar', () => {
+  let bundle: string;
+  let archive: string;
+
+  beforeEach(async () => {
+    bundle = await fs.mkdtemp(path.join(os.tmpdir(), 'dggr-asar-test-'));
+    await fs.mkdir(path.join(bundle, 'resources'));
+    archive = path.join(bundle, 'resources', 'app.asar');
+  });
+  afterEach(async () => {
+    await fs.rm(bundle, { recursive: true, force: true });
+  });
+
+  it('uses Electron’s original-fs when the normal filesystem sees a directory', async () => {
+    await fs.mkdir(archive);
+    const lstat = vi.fn().mockResolvedValue({ isFile: () => true, size: 1234 });
+    const builtin = vi.spyOn(process, 'getBuiltinModule').mockReturnValueOnce({ promises: { lstat } });
+    try {
+      expect(await tarAppArchiveIsFile(bundle)).toBe(true);
+      expect(builtin).toHaveBeenCalledWith('original-fs');
+      expect(lstat).toHaveBeenCalledExactlyOnceWith(archive);
+    } finally {
+      builtin.mockRestore();
+    }
+  });
+
+  it('requires a nonempty regular file with Node’s filesystem', async () => {
+    await fs.writeFile(archive, 'archive contents');
+    expect(await tarAppArchiveIsFile(bundle)).toBe(true);
+    await fs.truncate(archive, 0);
+    expect(await tarAppArchiveIsFile(bundle)).toBe(false);
+    await fs.unlink(archive);
+    await fs.mkdir(archive);
+    expect(await tarAppArchiveIsFile(bundle)).toBe(false);
+  });
+});
 
 describe.runIf(process.platform === 'linux')('the extracted Linux tar installation', () => {
   let temp: string;
