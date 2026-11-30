@@ -18,6 +18,7 @@ npm test                   # unit tests only
 npm run selftest           # live end-to-end test against destiny.gg (guest)
 npm start                  # build and run the app
 npm run dist:win           # package Windows (on Windows)
+npm run dist:store         # Microsoft Store MSIX package (on Windows; docs/RELEASING.md)
 npm run dist:linux:wsl     # test + package Linux from Windows via WSL
 npm run clean              # remove dist-app/ and intermediate files in dist/
 npm run android:apk        # Android prototype: web bundle → cap sync → debug APK (see docs/ANDROID.md)
@@ -30,7 +31,7 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
 
 1. **No UI frameworks.** Vanilla TypeScript and DOM via `src/renderer/ui/dom.ts › h()`. No React/Vue/Svelte/jQuery.
 2. **Never turn untrusted text into HTML.** No `innerHTML`, `insertAdjacentHTML` or `outerHTML` with chat, user, API or URL data. Format via tokens (`core/text/tokenize.ts`) and render with `h()`/text nodes. Links must pass `safeHref()`.
-3. **Network only through the main process** (on Android, the native `DggNativePlugin`). The renderer has `connect-src 'none'`. New hosts go into `ALLOWED_HOSTS` in `src/main/http-proxy.ts`, with a reason, and into the same list in `DggNativePlugin.java`. Only `*.destiny.gg` gets cookies.
+3. **Network only through the main process** (on Android, the native `DggNativePlugin`). The renderer has `connect-src 'none'`. New hosts go into `ALLOWED_HOSTS` in `src/main/http-proxy.ts`, with a reason, and into the same list in `DggNativePlugin.java`. A new host also needs a privacy policy update, agreed with the user first (rule 14). Only `*.destiny.gg` gets cookies.
 4. **IPC changes touch all three layers together:** `src/shared/ipc.ts` (contract), `src/preload/*.ts` (bridge) and `src/main/main.ts` (handler, which must check the sender with `fromChatUi` or the window it belongs to).
 5. **Settings compatibility.** Chat settings keys, types and defaults in `core/settings.ts` must match the official client: they sync to the user's destiny.gg profile. Don't rename keys; store select values as strings. App-only options use separate storage and are never uploaded.
 6. **Don't copy destiny.gg's CSS, design or assets into the repo.** Their design/CSS is CC BY-NC-ND. Load `emotes.css`/`flairs.css` from their CDN at runtime, after the app stylesheet, and keep the DOM contract in [docs/PROTOCOL.md](docs/PROTOCOL.md#the-emoteflair-stylesheet-contract). App styles are original.
@@ -55,6 +56,19 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
 13. **Every released skin format stays readable.** Use the same migration and validation for saved skins and imported exports on desktop and Android. Preserve the user's choices and embedded media. Give missing features defaults that keep the old appearance and behaviour. Document any conversion in `docs/SKINS.md`. Save and export using the current format, including immediately after importing an older file.
     - Keep fixed example exports from every released format in `test/fixtures/skins/`, including earlier variants when a release added fields under the same version. When changing the format, keep the old fixtures, add a new example and run every fixture through import → current export → reimport in unit tests. Check the preserved choices, defaults, current version and stable second export.
 
+14. **The privacy policy must stay true.** [PRIVACY.md](PRIVACY.md) is DGGr's published privacy policy, for desktop and Android. The Microsoft Store listing links to it (Store policy 10.5.1), and it names the developer as responsible under GDPR. It must always describe what the app actually does.
+    - **A change needs a policy update when it:**
+      - contacts a new service or host: a new entry in `ALLOWED_HOSTS` (`src/main/http-proxy.ts` / `DggNativePlugin.java`), a new upload host (`src/shared/uploads.ts`), the WebSocket URL, a window or page that loads another site, or a new embed or preview source;
+      - sends a new kind of data to a service already listed, for example message text, usernames, files, settings or device details that it didn't send before;
+      - stores new personal data on the device, or keeps it longer than before, for example something that survives logging out;
+      - adds analytics, crash reports, telemetry, ads, an account system, a server of our own, or anything that sends data to the developer;
+      - needs a new device permission or capability: camera, microphone, location, contacts, files, or a new Android permission;
+      - removes or changes a feature the policy describes, such as the update check, an upload host or a preview source;
+      - changes who is responsible or how to contact them.
+    - **When it does, stop first.** Before you edit any file for that change, the code as well as `PRIVACY.md`, tell the user plainly: "This change needs a privacy policy update." Say what data goes or is kept where, and why, and show the exact wording you propose for `PRIVACY.md`. Wait for the user's explicit approval of both the change and the wording. If they decline, don't make the change. Only the user decides what the policy says; never update it on your own initiative.
+    - **Once approved:** update `PRIVACY.md` in the same change. Name the domain, bump _Last updated_, and keep every data flow in the "What DGGr sends" table. Remind the user that the Store's policy URL points at `main` on GitHub, so the new text is live only after it's merged and pushed.
+    - `test/privacy-policy.test.ts` fails when a host the app can contact isn't named in `PRIVACY.md`. That failure is the signal to stop and ask. Don't make it pass by editing the policy yourself. The test only covers hosts: you're responsible for checking the other cases above.
+
 ## Definition of done
 
 - `npm run check` passes.
@@ -64,6 +78,7 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
 - New settings, preferences or skin options survive closing and reopening the app (rule 12), checked by the restart self-tests on desktop and Android.
 - `CHANGELOG.md` has an entry under _Unreleased_.
 - Docs are updated when behaviour, architecture or the protocol understanding changes.
+- `PRIVACY.md` still matches what the app stores and sends. Any change to it was approved by the user first (rule 14).
 - Logged-in-only behaviour, which can't be tested without the user's account: say so explicitly, and give the user a short manual check.
 
 ## Code conventions
