@@ -43,6 +43,11 @@ export class DggSource extends Emitter<SourceEvents> {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private connectionId = 0;
   private phase: 'closed' | 'preparing' | 'transport' = 'closed';
+  /** connect() was called and disconnect() wasn't: the chat wants a connection. */
+  private wanted = false;
+  private online = true;
+  /** Connection attempts handed to the transport (self-tests count reconnects with it). */
+  attempts = 0;
   retryOnDisconnect = true;
   /** Called before every (re)connect; may refresh the URL/session. */
   beforeConnect: ((isCurrent: () => boolean) => Promise<string | void>) | null = null;
@@ -70,6 +75,37 @@ export class DggSource extends Emitter<SourceEvents> {
     return this.connected;
   }
 
+  /** A connection is being prepared or opened (not yet open). */
+  isConnecting(): boolean {
+    return this.phase !== 'closed' && !this.connected;
+  }
+
+  isOnline(): boolean {
+    return this.online;
+  }
+
+  /**
+   * The device's network state, where the platform reports it (Android).
+   * DGGr deviation: the website keeps retrying while offline. Here, offline
+   * means no retries, because each one would fetch the client config and open
+   * a socket for nothing (on a phone in the background, for hours). Back
+   * online, it connects once, straight away, if the chat wanted a connection.
+   */
+  setOnline(online: boolean): void {
+    if (online === this.online) return;
+    this.online = online;
+    if (!online) {
+      if (this.retryTimer === null) return;
+      this.clearRetry();
+      this.emit('CLOSE', 0);
+      return;
+    }
+    if (this.wanted && this.retryOnDisconnect && this.phase === 'closed' && !this.connected) {
+      this.retryAttempts = 0;
+      void this.connect();
+    }
+  }
+
   async connect(url?: string): Promise<void> {
     const id = ++this.connectionId;
     const isCurrent = () => id === this.connectionId;
@@ -79,6 +115,7 @@ export class DggSource extends Emitter<SourceEvents> {
     this.connectedAt = null;
     this.clearRetry();
     this.retryOnDisconnect = true;
+    this.wanted = true;
     let next: string | void = undefined;
     if (this.beforeConnect) {
       try {
@@ -90,6 +127,7 @@ export class DggSource extends Emitter<SourceEvents> {
     if (!isCurrent()) return;
     if (next) this.url = next;
     this.retryAttempts += 1;
+    this.attempts += 1;
     this.phase = 'transport';
     this.transport.connect(this.url);
   }
@@ -99,6 +137,7 @@ export class DggSource extends Emitter<SourceEvents> {
     const wasActive = this.phase !== 'closed' || this.retryTimer !== null;
     this.connectionId += 1;
     this.retryOnDisconnect = false;
+    this.wanted = false;
     this.clearRetry();
     this.markClosed();
     this.transport.disconnect();
@@ -185,6 +224,11 @@ export class DggSource extends Emitter<SourceEvents> {
       return;
     }
     this.clearRetry();
+    // Offline: wait for setOnline(true) instead of retrying.
+    if (!this.online) {
+      this.emit('CLOSE', 0);
+      return;
+    }
     if (code === 1001 && stable) {
       this.retryTimer = setTimeout(() => void this.connect(), Math.floor(this.random() * GOING_AWAY_SPREAD_MS));
       this.emit('CLOSE', 0);

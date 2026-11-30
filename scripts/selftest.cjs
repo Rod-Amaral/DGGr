@@ -106,6 +106,16 @@ module.exports = function selftest(ctx) {
     await waitFor(() => wc.executeJavaScript('!!window.__dggChat'), 20000);
     await serveRelease(R, 'v0.0.0');
     check('renderer booted from app://', wc.getURL().startsWith('app://chat/'), wc.getURL());
+    const fonts = await R(`const before = c.str('fontscale');
+    const size = (v) => { c.set('fontscale', v, false); return parseFloat(getComputedStyle(document.body).fontSize); };
+    const s = Object.fromEntries(['auto', 'none', 'small', 'medium', 'large'].map((v) => [v, size(v)]));
+    c.set('fontscale', before, false);
+    return s;`);
+    check(
+      'font sizes: Small < Normal (= Auto) < Medium < Large',
+      fonts.none === fonts.auto && fonts.small < fonts.none && fonts.none < fonts.medium && fonts.medium < fonts.large,
+      fonts,
+    );
     check(
       'startup falls back to valid desktop window settings',
       settings().zoomFactor === 1 && wc.getZoomFactor() === 1 && settings().closeToTray === true,
@@ -1154,6 +1164,33 @@ module.exports = function selftest(ctx) {
     notes[0].onClick();
     await waitFor(() => win.isVisible(), 3000);
     check('clicking the notification brings the window back', win.isVisible());
+    check(
+      'clicking a mention notification shows that line',
+      await waitFor(
+        () => R("return /are you there\\?/.test(document.querySelector('.msg-revealed')?.textContent ?? '')"),
+        3000,
+      ),
+    );
+
+    // A history replay after a reconnect: mentions newer than anything seen were missed
+    // while disconnected and notify; older ones were seen (or predate DGGr) and don't.
+    win.hide();
+    await wait(200);
+    notes.length = 0;
+    const replay = [
+      `MSG ${JSON.stringify({ ...user('OldPinger'), timestamp: Date.now() - 3_600_000, data: `${me} old news` })}`,
+      `MSG ${JSON.stringify({ ...user('MissedPinger'), timestamp: Date.now() + 5000, data: `${me} you missed this` })}`,
+    ];
+    await sim(`HISTORY ${JSON.stringify(replay)}`);
+    await waitFor(() => notes.length > 0, 3000);
+    await wait(300);
+    check(
+      'a history replay notifies only the mentions missed while disconnected',
+      notes.length === 1 && notes[0].title === 'MissedPinger mentioned you',
+      notes.map((n) => n.title),
+    );
+    notes[0]?.onClick();
+    await waitFor(() => win.isVisible(), 3000);
 
     win.hide();
     await wait(200);

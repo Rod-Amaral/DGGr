@@ -8,6 +8,16 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 - Microsoft Store package (`npm run dist:store`). The Store copy is updated by the Store, so it skips the GitHub update notices. Start at Login is set in Windows Settings > Apps > Startup.
 - Privacy policy (`PRIVACY.md`): what DGGr stores, what it sends and to whom, and your rights under GDPR.
+- Opening a mention notification scrolls to that message and briefly outlines it (desktop and Android).
+- Mentions that arrive while the connection is down notify when it comes back (they come in with the chat history).
+
+### Fixed
+
+- Font size: Small is now smaller than Normal. Normal is the default size, the same as Auto.
+- Android: chat no longer retries over and over while the phone has no network. It reconnects as soon as the network is back.
+- Android: coming back after a while away shows the latest messages, and the chat no longer piles up messages in the background when you had scrolled up.
+- Android: a permission dialog or the recents screen no longer drops and reopens the chat connection.
+- Android: a new notification no longer replaces an older one after Android restarted the app.
 
 ## [3.4.0] - 2026-11-29
 

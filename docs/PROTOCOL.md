@@ -27,6 +27,8 @@ Same rules as the official client:
 
 DGGr measures the five-second threshold with a monotonic clock, so wall-clock adjustments leave retries unaffected. The desktop and Android transports send WebSocket control pings every 30 seconds so they can detect a silent network drop and reconnect.
 
+**Offline (deviation, Android):** the website keeps retrying while the device has no network. On Android the native side reports network loss and return (`DggSource.setOnline`). While offline, a dropped connection isn't retried, because each retry would fetch `/embed/chat` and open a socket for nothing. When the network is back, it connects once, straight away. This doesn't happen after `toomanyconnections`/`banned` or an intentional disconnect.
+
 DGGr reports an intentional disconnect and clears the connection state in the shared client. Both transports close silently on request. DGGr also discards any connection still waiting on client configuration.
 
 ## Frames
@@ -100,6 +102,8 @@ Message hash (spotlight key, dedup): `md5("" + timestampMs + (userId ?? "") + te
 - **Own messages:** shown immediately, then matched against the server echo by nick + text (`unresolved`). Sending an emote-only line skips the local echo, so combos work. When a pending line leaves scrollback, its next server echo can be displayed as a regular message.
 - **Rejected messages:** after `ERR` with one of `MESSAGE_REJECTED_ERRORS`, the newest pending own message is the rejected one. This app marks it as failed.
 - **Notifications (deviation):** the website shows browser notifications based on the synced settings `notificationhighlight`/`notificationwhisper`. This app instead uses its own app-only preferences (on by default) and native notifications, and leaves those synced values untouched.
+- **Missed mentions (deviation):** the website never notifies for `HISTORY`. DGGr notifies for history lines that mention you and are newer than the newest line it had seen, because they arrived while the connection was down. Lines it had already seen, and everything on the first connection, stay silent.
+- **Opening a mention notification (deviation):** the notification carries the line's md5 (`NotificationClick.ref`). Clicking or tapping it scrolls that line into view and flashes it if it's still in the scrollback; otherwise it opens at the latest messages.
 - **Link previews (Android deviation):** the website shows previews on hover. On Android, tap a link with an available preview to show it, then tap the same link again to open it in the browser. Links that don't qualify for a preview open on the first tap.
 - **Link preview retries (deviation):** DGGr keeps successful previews for reuse across messages. A failed preview can be retried by dismissing and reopening it.
 - **Scrollback (deviation):** reconnect history follows the latest lines only if the chat was already following them. Switching chat tabs keeps the reader's position, and resuming live chat trims any excess lines that accumulated while reading.

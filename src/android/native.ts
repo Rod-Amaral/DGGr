@@ -38,14 +38,26 @@ export interface DggNativePlugin {
   addListener(event: 'uploadStarted', listener: (e: { name: string; size: number }) => void): Promise<PluginListenerHandle>;
 
   /** Shows a mention/whisper notification (the web side applies the user's settings). */
-  showNotification(options: { kind: 'mention' | 'whisper'; title: string; body: string; nick?: string }): Promise<void>;
+  showNotification(options: {
+    kind: 'mention' | 'whisper';
+    title: string;
+    body: string;
+    nick?: string;
+    /** The chat line a mention is about (md5), handed back on a tap. */
+    ref?: string;
+  }): Promise<void>;
   addListener(
     event: 'notificationClick',
-    listener: (e: { kind: 'mention' | 'whisper'; nick?: string }) => void,
+    listener: (e: { kind: 'mention' | 'whisper'; nick?: string; ref?: string }) => void,
   ): Promise<PluginListenerHandle>;
 
   /** The notification that started the app from scratch (once), if any. */
-  takeLaunchNotification(): Promise<{ kind?: 'mention' | 'whisper'; nick?: string }>;
+  takeLaunchNotification(): Promise<{ kind?: 'mention' | 'whisper'; nick?: string; ref?: string }>;
+
+  /** Whether the device has a network connection now. */
+  networkState(): Promise<{ online: boolean }>;
+  /** The device lost its network or got one back. */
+  addListener(event: 'network', listener: (e: { online: boolean }) => void): Promise<PluginListenerHandle>;
 
   /** The user's "Stay connected in the background" choice. */
   setBackgroundMode(options: { stayConnected: boolean }): Promise<void>;

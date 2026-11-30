@@ -19,6 +19,16 @@ html.platform-android #app.chat {
 html.platform-android body:not(.pref-fontscale) {
   font-size: 15px;
 }
+/* Around the phone's larger default (Normal = Auto = 15px). */
+html.platform-android body.pref-fontscale[data-fontscale='small'] {
+  font-size: 13px;
+}
+html.platform-android body.pref-fontscale[data-fontscale='medium'] {
+  font-size: 16px;
+}
+html.platform-android body.pref-fontscale[data-fontscale='large'] {
+  font-size: 18px;
+}
 
 /* --- input bar: 16px text (no zoom on focus), 44px+ touch targets ----------- */
 html.platform-android #chat-input-frame {

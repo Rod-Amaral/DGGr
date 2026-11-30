@@ -381,10 +381,11 @@ async function main() {
     return true;
   `);
   shell('input keyevent 3');
-  await wait(2500);
-  check('default: no background service after leaving the app', !serviceRunning());
   const rendererDisconnected = "return !c.source.isConnected() && c.layout.root.classList.contains('disconnected')";
-  check('default: native pause clears the renderer connection state', await R(rendererDisconnected));
+  // Leaving is Android's onStop, which can come a few seconds after the home gesture.
+  const leftDisconnected = await waitFor(() => R(rendererDisconnected), 12000);
+  check('default: no background service after leaving the app', !serviceRunning());
+  check('default: leaving the app clears the renderer connection state', leftDisconnected);
   shell(`am start -n ${APP}/.MainActivity`);
   const resumeStarted = await waitFor(() => R('return window.__resumeConnectStarted === true'), 10000);
   check(
@@ -439,6 +440,88 @@ async function main() {
     { titles, calls, prefs: await R('return await b.prefs.get()') },
   );
 
+  // Long in the background: the scrollback stays bounded (even if you had scrolled up),
+  // a notified mention keeps its context, and tapping its notification shows that line.
+  const awayAttempts = await R('return c.source.attempts');
+  // The mentions above are kept too (by design); let them go so this one decides.
+  await R(
+    "c.mainWindow.releaseKept(); c.mainWindow.wasPinned = false; b.prefs.set('notifyMentionsTaggedOnly', false); return true",
+  );
+  await R(`const t = Date.now() + 1000;
+    for (let i = 0; i < 1000; i += 1) {
+      const nick = i === 100 ? 'FloodPinger' : 'Flood' + (i % 7);
+      const data = i === 100 ? 'AndroidTester look here' : 'background line ' + i;
+      c.source.dispatchRaw('MSG ' + JSON.stringify({ nick, roles: ['USER'], features: [], createdDate: '2020-01-01T00:00:00Z', timestamp: t + i, data }));
+    }
+    return true`);
+  // Hidden pages run timers late: allow for Chromium's background throttling.
+  const trimmed = await waitFor(
+    () => R("return !c.mainWindow.messages.some((m) => m.message === 'background line 0')"),
+    70000,
+  );
+  const flood = await R(`const msgs = c.mainWindow.messages;
+    return { count: msgs.length, mention: msgs.findIndex((m) => m.message === 'AndroidTester look here'), ref: msgs.find((m) => m.message === 'AndroidTester look here')?.md5 }`);
+  check(
+    'away: the scrollback is trimmed but keeps a notified mention and the lines before it',
+    trimmed && flood.count < 1000 && flood.mention >= 30,
+    flood,
+  );
+  check(
+    'away: the mention notified',
+    await waitFor(() => notificationTitles().includes('FloodPinger mentioned you'), 8000),
+  );
+  shell(`am start -n ${APP}/.MainActivity --es dggr.notification.kind mention --es dggr.notification.ref ${flood.ref}`);
+  await waitFor(() => resumed(), 10000);
+  check(
+    'tapping a mention notification shows that line',
+    await waitFor(
+      () =>
+        R(
+          "return /look here/.test(document.querySelector('.msg-revealed')?.textContent ?? '') && !c.mainWindow.wasPinned",
+        ),
+      8000,
+    ),
+  );
+  await R("b.prefs.set('notifyMentionsTaggedOnly', true); return true"); // as the tagged-only check left it
+  check('no reconnects while in the background', (await R('return c.source.attempts')) === awayAttempts, {
+    before: awayAttempts,
+    after: await R('return c.source.attempts'),
+  });
+
+  // Back after a long time without a notification tap: the latest messages, not where you left off.
+  shell('input keyevent 3');
+  await waitFor(() => R('return c.isAway()'), 10000);
+  await R('c.mainWindow.wasPinned = false; c.awaySince = Date.now() - 5 * 60_000; return true');
+  shell(`am start -n ${APP}/.MainActivity`);
+  await waitFor(() => resumed(), 10000);
+  check(
+    'back after a long time: shows the latest messages',
+    await waitFor(() => R('return c.mainWindow.wasPinned && c.mainWindow.pinned'), 5000),
+  );
+
+  // No network: no retries until it's back, then one connect.
+  shell('svc wifi disable');
+  shell('svc data disable');
+  const offline = await waitFor(() => R('return !c.source.isOnline()'), 15000);
+  await waitFor(() => R('return !c.source.isConnected()'), 60000);
+  const offlineAttempts = await R('return c.source.attempts');
+  await wait(20000);
+  const offlineAfter = await R('return c.source.attempts');
+  shell('svc wifi enable');
+  shell('svc data enable');
+  const back = await waitFor(() => R('return c.source.isOnline() && c.source.isConnected()'), 45000);
+  const onlineAttempts = await R('return c.source.attempts');
+  check('offline: the app knows and stops retrying', offline && offlineAfter === offlineAttempts, {
+    offline,
+    offlineAttempts,
+    offlineAfter,
+  });
+  check('network back: reconnects right away, once', back && onlineAttempts - offlineAfter <= 2, {
+    back,
+    offlineAfter,
+    onlineAttempts,
+  });
+
   // With the chat open, nothing notifies (even when the page itself thinks it lacks focus).
   shell(`am start -n ${APP}/.MainActivity`);
   await waitFor(() => resumed(), 10000);
@@ -490,6 +573,17 @@ async function main() {
   check(
     'a notification tap that starts the app opens the whisper',
     await waitFor(() => R("return c.getActiveWindow().name === 'coldwhisperer'"), 20000),
+  );
+
+  const fonts = await R(`const before = c.str('fontscale');
+    const size = (v) => { c.set('fontscale', v, false); return parseFloat(getComputedStyle(document.body).fontSize); };
+    const s = Object.fromEntries(['auto', 'none', 'small', 'medium', 'large'].map((v) => [v, size(v)]));
+    c.set('fontscale', before, false);
+    return s;`);
+  check(
+    'font sizes: Small < Normal (= Auto) < Medium < Large',
+    fonts.none === fonts.auto && fonts.small < fonts.none && fonts.none < fonts.medium && fonts.medium < fonts.large,
+    fonts,
   );
 
   // The bottom toolbar must end above Android's navigation bar (3-button or gesture).

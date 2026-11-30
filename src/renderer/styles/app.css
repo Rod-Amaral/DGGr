@@ -62,7 +62,7 @@ body {
 }
 
 body.pref-fontscale[data-fontscale='small'] {
-  font-size: 14px;
+  font-size: 12px;
 }
 body.pref-fontscale[data-fontscale='medium'] {
   font-size: 15px;
@@ -427,6 +427,28 @@ a {
   background-color: var(--highlight-bg);
   box-shadow: inset 3px 0 0 var(--highlight-bar);
   color: var(--text-strong);
+}
+/* The line a notification was opened for: a short flash so the eye finds it. */
+.msg-revealed {
+  animation: msg-reveal 2.4s ease-out;
+}
+@keyframes msg-reveal {
+  0%,
+  40% {
+    outline: 2px solid var(--highlight-bar);
+    outline-offset: -2px;
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-revealed {
+    animation: none;
+    outline: 2px solid var(--highlight-bar);
+    outline-offset: -2px;
+  }
 }
 .msg-me .text {
   font-style: italic;

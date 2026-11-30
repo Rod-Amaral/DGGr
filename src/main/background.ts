@@ -4,7 +4,7 @@ import { app, Menu, nativeImage, Notification, shell, Tray, type NativeImage } f
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { DesktopNotification, NotificationKind } from '../shared/ipc';
+import { notificationRef, type DesktopNotification, type NotificationKind } from '../shared/ipc';
 import { tarLauncherPath } from './tar-update';
 
 export interface NotifyOptions {
@@ -35,7 +35,7 @@ export interface BackgroundDeps {
   menuState(): TrayMenuState;
   setPref(key: 'closeToTray' | 'startAtLogin' | 'notifyMentions' | 'notifyWhispers', value: boolean): void;
   isWindowFocused(): boolean;
-  onNotificationClick(kind: NotificationKind, nick: string | undefined): void;
+  onNotificationClick(kind: NotificationKind, nick: string | undefined, ref: string | undefined): void;
 }
 
 const MAX_TEXT = 300;
@@ -146,7 +146,10 @@ export class Background {
   // --- notifications -----------------------------------------------------
 
   /** `onClick`: where a click goes (the window that asked); defaults to `deps.onNotificationClick`. */
-  notify(n: DesktopNotification, onClick?: (kind: NotificationKind, nick: string | undefined) => void): void {
+  notify(
+    n: DesktopNotification,
+    onClick?: (kind: NotificationKind, nick: string | undefined, ref: string | undefined) => void,
+  ): void {
     const title = String(n.title ?? '').slice(0, 120);
     const body = String(n.body ?? '').slice(0, MAX_TEXT);
     if (!title) return;
@@ -157,7 +160,7 @@ export class Background {
     }
     this.notifier({ title, body }, () => {
       this.deps.show();
-      (onClick ?? this.deps.onNotificationClick)(n.kind, nick);
+      (onClick ?? this.deps.onNotificationClick)(n.kind, nick, notificationRef(n.ref));
     });
   }
 

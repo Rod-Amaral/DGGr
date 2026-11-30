@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { parseClientConfig } from '../src/main/client-config';
 import { DggSocket, isAllowedSocketUrl } from '../src/main/dgg-socket';
-import type { WsEvent } from '../src/shared/ipc';
+import { notificationRef, type WsEvent } from '../src/shared/ipc';
 import { DggSource, type Transport } from '../src/renderer/core/source';
 
 describe('client config scraping', () => {
@@ -299,6 +299,79 @@ describe('connection backoff (renderer source)', () => {
     }
   });
 
+  it('does not retry while offline and connects once when the network is back', async () => {
+    vi.useFakeTimers();
+    const f = fakeTransport();
+    const s = new DggSource(f.t, () => 0.5);
+    const closes: number[] = [];
+    s.on('CLOSE', (ms) => closes.push(ms));
+    try {
+      await s.connect('wss://chat.destiny.gg/ws');
+      f.fire({ type: 'open' });
+      s.setOnline(false);
+      expect(s.isConnected()).toBe(true); // the socket decides for itself whether it survived
+      f.fire({ type: 'close', code: 1006, reason: '' });
+      expect(closes).toEqual([0]);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(f.connects).toHaveLength(1);
+      expect(s.attempts).toBe(1);
+
+      s.setOnline(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.connects).toHaveLength(2);
+      expect(s.isConnecting()).toBe(true);
+      s.setOnline(true); // repeated reports change nothing
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.connects).toHaveLength(2);
+    } finally {
+      s.disconnect();
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels a pending retry when the network goes away', async () => {
+    vi.useFakeTimers();
+    const f = fakeTransport();
+    const s = new DggSource(f.t, () => 0.5);
+    const closes: number[] = [];
+    s.on('CLOSE', (ms) => closes.push(ms));
+    try {
+      await s.connect('wss://chat.destiny.gg/ws');
+      f.fire({ type: 'close', code: 1006, reason: '' });
+      expect(closes).toEqual([3250]);
+      s.setOnline(false);
+      expect(closes).toEqual([3250, 0]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(f.connects).toHaveLength(1);
+    } finally {
+      s.disconnect();
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays closed when the network returns after disconnect() or a ban', async () => {
+    const f = fakeTransport();
+    const s = new DggSource(f.t);
+    s.setOnline(false);
+    s.setOnline(true);
+    expect(f.connects).toHaveLength(0); // never asked to connect
+
+    await s.connect('wss://chat.destiny.gg/ws');
+    s.disconnect();
+    s.setOnline(false);
+    s.setOnline(true);
+    await Promise.resolve();
+    expect(f.connects).toHaveLength(1);
+
+    await s.connect();
+    s.retryOnDisconnect = false; // what the chat does on `banned` / `toomanyconnections`
+    s.setOnline(false);
+    f.fire({ type: 'close', code: 1006, reason: '' });
+    s.setOnline(true);
+    await Promise.resolve();
+    expect(f.connects).toHaveLength(2);
+  });
+
   it.each([
     { name: 'jumps ahead during an unsteady connection', elapsed: 300, clockJump: 3_600_000, delay: 3250 },
     { name: 'jumps back during a healthy connection', elapsed: 5000, clockJump: -3_600_000, delay: 0 },
@@ -322,5 +395,15 @@ describe('connection backoff (renderer source)', () => {
       wallClock.mockRestore();
       vi.useRealTimers();
     }
+  });
+});
+
+describe('notification line references', () => {
+  it('only passes md5 hashes through', () => {
+    expect(notificationRef('0123456789abcdef0123456789abcdef')).toBe('0123456789abcdef0123456789abcdef');
+    expect(notificationRef('0123456789ABCDEF0123456789ABCDEF')).toBeUndefined();
+    expect(notificationRef('../../etc')).toBeUndefined();
+    expect(notificationRef(42)).toBeUndefined();
+    expect(notificationRef(undefined)).toBeUndefined();
   });
 });
