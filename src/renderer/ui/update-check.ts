@@ -35,10 +35,19 @@ export class UpdateChecker {
   private pending: LatestRelease | null = null;
   private notified = '';
   installState: InstallState | null = null;
+  /**
+   * A Store copy is updated by the Store, which publishes days after GitHub (certification). A GitHub notice would
+   * offer a version the user can't install yet, so such a copy never looks and never shows one.
+   */
+  private fromStore = false;
 
   constructor(private readonly chat: Chat) {}
 
   start(): void {
+    void this.chat.bridge
+      .appInfo()
+      .then((info) => (this.fromStore = info.updatesFromStore))
+      .catch(() => {});
     setTimeout(() => void this.check(), FIRST_CHECK_MS);
     setInterval(() => void this.check(), CHECK_EVERY_MS);
   }
@@ -55,6 +64,7 @@ export class UpdateChecker {
 
   /** Concurrent triggers share the lookup. A known release can be shown as soon as the window returns, even offline. */
   async check(): Promise<void> {
+    if (this.fromStore) return;
     const cached = this.showPendingIfVisible();
     this.inFlight ??= this.fetchLatest()
       .then(() => this.showPendingIfVisible())
@@ -87,6 +97,8 @@ export class UpdateChecker {
   private async updateLatest(release: LatestRelease | null): Promise<void> {
     const [info, prefs] = await Promise.all([this.chat.bridge.appInfo(), this.chat.bridge.prefs.get()]);
     this.currentVersion = info.version;
+    this.fromStore = info.updatesFromStore;
+    if (this.fromStore) release = null;
     // A preference read can finish before the desktop processes the last notice's IPC write.
     const saved = prefs?.releaseNotified;
     if (isReleaseTag(saved) && (!this.notified || isNewer(saved, this.notified))) this.notified = saved;

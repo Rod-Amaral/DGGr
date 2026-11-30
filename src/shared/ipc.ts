@@ -98,6 +98,8 @@ export interface AppInfo {
   chrome: string;
   /** Whether the native chat window is on screen, including on Android. */
   visible: boolean;
+  /** Installed from an app store (Microsoft Store), which delivers updates: no GitHub release checks or installs. */
+  updatesFromStore: boolean;
 }
 
 export type NotificationKind = 'mention' | 'whisper';

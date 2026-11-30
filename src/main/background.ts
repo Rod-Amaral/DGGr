@@ -120,7 +120,7 @@ export class Background {
         click: (i) => this.deps.setPref('closeToTray', i.checked),
       },
       {
-        label: s.canStartAtLogin ? 'Start at Login' : 'Start at Login (installed app only)',
+        label: startAtLoginLabel(),
         type: 'checkbox',
         checked: s.startAtLogin,
         enabled: s.canStartAtLogin,
@@ -222,9 +222,26 @@ function withDot(img: NativeImage, size: number): NativeImage {
 
 export const HIDDEN_ARG = '--hidden';
 
-/** Only an installed/packaged app has a stable executable to start. */
+/**
+ * Installed from the Microsoft Store (an MSIX package). Windows and the Store own updates, the login item and the
+ * app's identity there, so the GitHub updater, the Run-key login item and our own shortcut/AUMID stay off.
+ */
+export function isWindowsStore(): boolean {
+  return process.platform === 'win32' && process.windowsStore === true;
+}
+
+/**
+ * Only an installed/packaged app has a stable executable to start. An MSIX app can't use the Run key (its
+ * registry writes are private to the package); its manifest declares a startup task, off by default, that the
+ * user turns on in Windows Settings › Apps › Startup.
+ */
 export function canStartAtLogin(): boolean {
-  return app.isPackaged;
+  return app.isPackaged && !isWindowsStore();
+}
+
+export function startAtLoginLabel(): string {
+  if (isWindowsStore()) return 'Start at Login (turn on in Windows Settings › Apps › Startup)';
+  return canStartAtLogin() ? 'Start at Login' : 'Start at Login (installed app only)';
 }
 
 function executablePath(): string {
@@ -281,7 +298,8 @@ export function launchedHidden(): boolean {
  * Windows silently drops their notifications, so create one if it's missing.
  */
 export function ensureWindowsShortcut(appId: string): void {
-  if (process.platform !== 'win32' || !app.isPackaged) return;
+  // The Store package has its own Start entry and identity; notifications use those.
+  if (process.platform !== 'win32' || !app.isPackaged || isWindowsStore()) return;
   const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'DGGr.lnk');
   const target = executablePath();
   try {

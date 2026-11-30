@@ -33,6 +33,7 @@
     "icon": "electron scripts/make-icon.js",
     "clean": "node scripts/clean.mjs",
     "dist:win": "npm run check && electron-builder --win --x64",
+    "dist:store": "npm run check && node scripts/dist-store.mjs",
     "dist:mac": "npm run check && electron-builder --mac",
     "dist:linux": "npm run check && electron-builder --linux --x64",
     "dist:linux:wsl": "wsl -e bash scripts/linux-in-wsl.sh",
@@ -42,7 +43,8 @@
     "android:icons": "electron scripts/android-icons.js",
     "android:selftest": "npm run android:apk && node scripts/android-selftest.mjs",
     "emote:dggr": "electron scripts/make-dggr-emote.js",
-    "icons:skins": "electron scripts/make-skin-icons.js"
+    "icons:skins": "electron scripts/make-skin-icons.js",
+    "icons:appx": "electron scripts/make-appx-assets.js"
   },
   "build": {
     "appId": "dggr.desktop.app",
@@ -72,6 +74,21 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
+    },
+    "appx": {
+      "identityName": "RodRod.DGGr",
+      "publisher": "CN=B7F544B0-F4E5-43E2-A33E-2CA6240CFBD3",
+      "publisherDisplayName": "RodRod",
+      "applicationId": "DGGr",
+      "displayName": "DGGr",
+      "backgroundColor": "transparent",
+      "languages": [
+        "en-US"
+      ],
+      "customExtensionsPath": "build/appx-extensions.xml",
+      "artifactName": "DGGr-${version}-store-${arch}.${ext}",
+      "minVersion": "10.0.17763.0",
+      "maxVersionTested": "10.0.26100.0"
     },
     "mac": {
       "target": [
