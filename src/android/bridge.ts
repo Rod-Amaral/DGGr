@@ -2,18 +2,19 @@
 // preload provides (src/shared/ipc.ts), backed by the native DggNative plugin.
 // The chat client (src/renderer) runs unchanged on top of it.
 
-import type {
-  AppInfo,
-  AppPrefKey,
-  AppPrefs,
-  DesktopBridge,
-  HttpRequest,
-  HttpResponse,
-  MenuCommand,
-  NotificationKind,
-  SkinFilePick,
-  SkinImagePick,
-  WsEvent,
+import {
+  notificationRef,
+  type AppInfo,
+  type AppPrefKey,
+  type AppPrefs,
+  type DesktopBridge,
+  type HttpRequest,
+  type HttpResponse,
+  type MenuCommand,
+  type NotificationClick,
+  type SkinFilePick,
+  type SkinImagePick,
+  type WsEvent,
 } from '../shared/ipc';
 import { DEFAULT_CONFIG, parseClientConfig } from '../main/client-config';
 import { extractUploadLinks } from '../main/upload-links';
@@ -25,6 +26,14 @@ import { showLoginDialog } from './login-dialog';
 import { loadPrefs, savePrefs } from './prefs';
 
 const DGG_ORIGIN = 'https://www.destiny.gg';
+
+/** The device's network state, from Android. Applied to the chat once it exists (syncChat). */
+let networkOnline = true;
+
+/** Gives the chat what the native side reported before it started (main.ts, right after boot). */
+export function syncChat(): void {
+  window.__dggChat?.source.setOnline(networkOnline);
+}
 
 type Listener<T> = (value: T) => void;
 
@@ -73,14 +82,27 @@ export function createAndroidBridge(): DesktopBridge {
     if (e.active && e.reopened) windowShown.emit();
     const chat = window.__dggChat;
     if (!chat) return;
+    chat.setAppActive(e.active);
     if (!e.active) {
       if (!prefs.closeToTray) chat.source.disconnect(); // stop retry timers too
       return;
     }
     // Back in front: reconnect if we closed the connection, or if it dropped while
-    // the phone slept (Doze cuts the network even with "Stay connected").
-    if (e.wasPaused || !chat.source.isConnected()) chat.reconnect();
+    // the phone slept and is waiting for a retry. A connection already on its way
+    // is left alone: starting over would only repeat its requests.
+    const s = chat.source;
+    if (e.wasPaused || (!s.isConnected() && !s.isConnecting())) chat.reconnect();
   });
+  // Offline (no signal, airplane mode, Doze without "Stay connected"): no retries
+  // until the network is back, then one connect straight away.
+  const setOnline = (online: boolean) => {
+    networkOnline = online;
+    window.__dggChat?.source.setOnline(online);
+  };
+  void DggNative.networkState()
+    .then((r) => setOnline(r.online !== false))
+    .catch(() => {});
+  void DggNative.addListener('network', (e) => setOnline(e.online !== false));
 
   const http = (request: HttpRequest): Promise<HttpResponse> =>
     DggNative.http({
@@ -178,11 +200,15 @@ export function createAndroidBridge(): DesktopBridge {
         title: String(n.title ?? ''),
         body: String(n.body ?? ''),
         nick: n.nick === undefined ? undefined : String(n.nick),
+        ref: notificationRef(n.ref),
       });
     },
-    onNotificationClick: (listener: (click: { kind: NotificationKind; nick?: string }) => void) => {
-      const handle = DggNative.addListener('notificationClick', (e) => listener(e));
+    onNotificationClick: (listener: (click: NotificationClick) => void) => {
+      const handle = DggNative.addListener('notificationClick', (e) =>
+        listener({ kind: e.kind === 'whisper' ? 'whisper' : 'mention', nick: e.nick, ref: notificationRef(e.ref) }),
+      );
       // A tap on a notification can also start the app from scratch (Android had closed it).
+      // Its line is gone with the old page, so it opens at the latest messages.
       void DggNative.takeLaunchNotification()
         .then((e) => {
           if (e.kind) listener({ kind: e.kind, nick: e.nick });

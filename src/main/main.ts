@@ -20,11 +20,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   IPC,
+  notificationRef,
   type AppPrefKey,
   type AppPrefs,
   type ClientConfig,
   type DesktopNotification,
   type MenuCommand,
+  type NotificationClick,
   type WsEvent,
 } from '../shared/ipc';
 import {
@@ -878,11 +880,11 @@ function showNotification(n: DesktopNotification, from: ChatWindow): void {
   if ((whisper ? settings.notifyWhispersTaggedOnly : settings.notifyMentionsTaggedOnly) && !n.tagged) return;
   // Every window sees the same chat; one notification is enough.
   if (!notificationDedupe.accept(`${n.kind}\n${n.title}\n${n.body}`)) return;
-  background.notify(n, (kind, nick) => {
+  background.notify(n, (kind, nick, ref) => {
     const target = !from.win.isDestroyed() ? from : activeChatWindow();
     if (!target) return;
     focusWindow(target);
-    target.win.webContents.send(IPC.notificationClick, { kind, nick });
+    target.win.webContents.send(IPC.notificationClick, { kind, nick, ref } satisfies NotificationClick);
   });
 }
 
@@ -1417,6 +1419,7 @@ function registerIpc(): void {
         body: String(payload.body ?? ''),
         nick: typeof payload.nick === 'string' ? payload.nick : undefined,
         tagged: payload.tagged === true,
+        ref: notificationRef(payload.ref),
       },
       cw,
     );
@@ -1652,8 +1655,8 @@ app.whenReady().then(() => {
     menuState: () => appPrefs(),
     setPref: (key, value) => setPref(key, value),
     isWindowFocused: () => liveChatWindows().some((c) => c.win.isVisible() && c.win.isFocused()),
-    onNotificationClick: (kind, nick) =>
-      activeChatWindow()?.win.webContents.send(IPC.notificationClick, { kind, nick }),
+    onNotificationClick: (kind, nick, ref) =>
+      activeChatWindow()?.win.webContents.send(IPC.notificationClick, { kind, nick, ref } satisfies NotificationClick),
   });
   const hasTray = background.createTray();
   // Keep the login item pointing at the current executable (e.g. after an update).

@@ -104,6 +104,19 @@ export interface AppInfo {
 
 export type NotificationKind = 'mention' | 'whisper';
 
+/** A click on a notification: what it was about. */
+export interface NotificationClick {
+  kind: NotificationKind;
+  nick?: string;
+  /** For mentions: the chat line it was about (its md5), so the click can show it. */
+  ref?: string;
+}
+
+/** A notification's line reference, if well formed (an md5 hash). */
+export function notificationRef(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value) ? value : undefined;
+}
+
 /** Installation is handed to the platform. The OS may still ask the user to confirm. */
 export interface ReleaseInstallResult {
   ok: boolean;
@@ -119,6 +132,8 @@ export interface DesktopNotification {
   nick?: string;
   /** The sender is someone the user tagged with /tag (for the "tagged only" prefs). */
   tagged?: boolean;
+  /** For mentions: the chat line (md5), handed back on click (NotificationClick.ref). */
+  ref?: string;
 }
 
 /** App-only preferences (kept by the main process, never synced to destiny.gg). */
@@ -202,7 +217,7 @@ export interface DesktopBridge {
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
   /** Show a desktop notification (the main process applies the user's prefs). */
   notify(notification: DesktopNotification): void;
-  onNotificationClick(listener: (click: { kind: NotificationKind; nick?: string }) => void): () => void;
+  onNotificationClick(listener: (click: NotificationClick) => void): () => void;
   prefs: {
     get(): Promise<AppPrefs>;
     set(key: AppPrefKey, value: boolean): void;

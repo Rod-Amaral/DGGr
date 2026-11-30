@@ -72,6 +72,12 @@ export interface WhisperConversation {
 }
 
 const MAIN = 'main';
+/** Away from the app at least this long: coming back shows the latest messages, not where you left off. */
+const LATEST_AFTER_AWAY_MS = 60_000;
+/** A notification tap this recent decides where the chat is scrolled on return. */
+const NOTIFICATION_JUMP_MS = 3000;
+/** Kept mentions are let go this long after returning (a tap on their notification comes first). */
+const RELEASE_KEPT_MS = 10_000;
 
 export class Chat implements RenderContext {
   readonly api: Api;
@@ -106,6 +112,16 @@ export class Chat implements RenderContext {
   readonly isExtraWindow = new URLSearchParams(globalThis.location?.search ?? '').get('window') === 'extra';
   unresolved: UserMessage[] = [];
   backlogLoading = false;
+  /** Server time of the newest chat line seen: history lines after it were missed while disconnected. */
+  private lastSeenAt: number | null = null;
+  /** During a history replay: lastSeenAt from before it (null on the first connection). */
+  private missedAfter: number | null = null;
+  /** The line being added came in through a history replay but was never seen (it may notify). */
+  private missedLine = false;
+  /** When the app left the screen (Android, setAppActive); null while it's on screen. */
+  private awaySince: number | null = null;
+  private notificationJumpAt = 0;
+  private releaseKeptTimer: ReturnType<typeof setTimeout> | null = null;
   subonly = 0;
   replyUsername: string | null = null;
   watchingFocus = false;
@@ -266,7 +282,7 @@ export class Chat implements RenderContext {
       this.settingsSync.pause();
       this.reconnect();
     });
-    this.bridge.onNotificationClick(({ kind, nick }) => this.onNotificationClick(kind, nick));
+    this.bridge.onNotificationClick(({ kind, nick, ref }) => this.onNotificationClick(kind, nick, ref));
     this.bridge.upload.onLinks((urls) => this.insertUploadLinks(urls));
     this.bridge.onMenuCommand((command) => {
       if (command === 'reconnect') this.reconnect();
@@ -518,7 +534,8 @@ export class Chat implements RenderContext {
       if (typeof value === 'boolean') root.classList.toggle(`pref-${key}`, value);
     }
     const fontscale = this.str('fontscale') || 'auto';
-    document.body.classList.toggle('pref-fontscale', fontscale !== 'auto');
+    // "Normal" (none) is the platform's default size, like Auto: Small must be smaller than it.
+    document.body.classList.toggle('pref-fontscale', fontscale !== 'auto' && fontscale !== 'none');
     document.body.dataset.fontscale = fontscale;
 
     for (const win of this.windows.values()) {
@@ -617,14 +634,23 @@ export class Chat implements RenderContext {
     // Desktop notification for mentions/highlights while you're not looking at
     // the app (minimised, in the tray, or another window in front). Whether
     // it's shown is the app preference "Notify when mentioned" (main process).
-    if (!this.backlogLoading && message.highlighted && !message.ignored && message.user && this.isAway()) {
+    if (
+      (!this.backlogLoading || this.missedLine) &&
+      message.highlighted &&
+      !message.ignored &&
+      message.user &&
+      this.isAway()
+    ) {
       this.notify(
         'mention',
         `${message.user.displayName} mentioned you`,
         message.message,
         undefined,
         message.user.username,
+        message.md5,
       );
+      // In the background, the lines around it stay until its notification is opened.
+      if (this.awaySince !== null) win.keep(message);
     }
     win.update();
   }
@@ -717,12 +743,41 @@ export class Chat implements RenderContext {
   }
 
   /** Desktop notification, shown by the main process (it applies the app prefs). */
-  notify(kind: 'mention' | 'whisper', title: string, body: string, nick?: string, from?: string): void {
+  notify(kind: 'mention' | 'whisper', title: string, body: string, nick?: string, from?: string, ref?: string): void {
     this.bridge.attention();
     const text = body.substring(0, 4).toLowerCase() === '/me ' ? body.substring(4) : body;
     // Lets the "only from people I've tagged" preferences filter (applied by the platform side).
     const tagged = !!from && this.taggedNicks.has(from.toLowerCase());
-    this.bridge.notify({ kind, title, body: text, nick, tagged });
+    this.bridge.notify({ kind, title, body: text, nick, tagged, ref });
+  }
+
+  /**
+   * The platform reports that the app left the screen or came back (Android).
+   * While away, the main chat stays bounded and isn't scrolled for every line.
+   * Back after a while, it shows the latest messages, unless a notification
+   * tap just took you to a mention.
+   */
+  setAppActive(active: boolean): void {
+    const main = this.mainWindow;
+    if (!active) {
+      if (this.awaySince !== null) return;
+      this.awaySince = Date.now();
+      if (this.releaseKeptTimer !== null) clearTimeout(this.releaseKeptTimer);
+      this.releaseKeptTimer = null;
+      main.setAway(true);
+      return;
+    }
+    if (this.awaySince === null) return;
+    const awayFor = Date.now() - this.awaySince;
+    this.awaySince = null;
+    const lostPlace = main.setAway(false);
+    const jumped = Date.now() - this.notificationJumpAt < NOTIFICATION_JUMP_MS;
+    this.notificationJumpAt = 0; // it decided this return only
+    if (!jumped && (lostPlace || awayFor >= LATEST_AFTER_AWAY_MS)) main.scrollBottom();
+    this.releaseKeptTimer = setTimeout(() => {
+      this.releaseKeptTimer = null;
+      if (this.awaySince === null) main.releaseKept();
+    }, RELEASE_KEPT_MS);
   }
 
   /** Links from the upload window: add them to the message being written. */
@@ -749,13 +804,20 @@ export class Chat implements RenderContext {
   }
 
   /** Clicking a notification: show what it was about. */
-  private onNotificationClick(kind: 'mention' | 'whisper', nick?: string): void {
+  private onNotificationClick(kind: 'mention' | 'whisper', nick?: string, ref?: string): void {
     closeMenus(this);
     if (kind === 'whisper' && nick) {
       this.openConversation(nick);
       return;
     }
     this.windowToFront(MAIN);
+    // A mention: show it with the lines around it, if it's still in the scrollback.
+    const message = ref ? this.mainWindow.messages.find((m) => m.md5 === ref) : undefined;
+    if (message?.el) {
+      this.mainWindow.reveal(message);
+      this.notificationJumpAt = Date.now();
+      return;
+    }
     this.mainWindow.scrollBottom();
     this.input.focus();
   }
@@ -954,7 +1016,13 @@ export class Chat implements RenderContext {
     );
     s.on('CLOSE', (retry) => {
       if (this.poll.isStarted()) this.poll.endPoll(null);
-      this.error(retry > 0 ? `Disconnected, retry in ${Math.round(retry / 1000)} seconds ...` : 'Disconnected.');
+      this.error(
+        retry > 0
+          ? `Disconnected, retry in ${Math.round(retry / 1000)} seconds ...`
+          : s.isOnline()
+            ? 'Disconnected.'
+            : 'Disconnected, waiting for the network ...',
+      );
       this.layout.setConnected(false);
     });
     s.on('OPEN', () => this.layout.setConnected(true));
@@ -1102,10 +1170,12 @@ export class Chat implements RenderContext {
   private onHISTORY(lines: string[]): void {
     if (!Array.isArray(lines) || lines.length === 0) return;
     this.backlogLoading = true;
+    this.missedAfter = this.lastSeenAt;
     try {
       for (const line of lines) if (typeof line === 'string') this.source.dispatchRaw(line);
     } finally {
       this.backlogLoading = false;
+      this.missedAfter = null;
     }
     // Unlike the website, replay after reconnect keeps a reader's scroll position.
     this.mainWindow.update();
@@ -1134,7 +1204,21 @@ export class Chat implements RenderContext {
     const win = this.mainWindow;
     const message = new UserMessage(text, user, data.timestamp);
     if (win.containsMessage(message)) return;
+    // DGGr deviation: a history replay after a reconnect can bring mentions that
+    // arrived while the connection was down. Those were never seen, so they may
+    // notify; the official client never notifies for history.
+    const at = message.timestamp.valueOf();
+    this.missedLine = this.backlogLoading && this.missedAfter !== null && at > this.missedAfter;
+    if (Number.isFinite(at)) this.lastSeenAt = Math.max(this.lastSeenAt ?? at, at);
+    try {
+      this.addMSG(data, message, user, text, textOnly);
+    } finally {
+      this.missedLine = false;
+    }
+  }
 
+  private addMSG(data: MsgData, message: UserMessage, user: ChatUser, text: string, textOnly: string): void {
+    const win = this.mainWindow;
     const last = win.lastmessage;
     const isCombo =
       this.emotes.canUserUseEmote(user, textOnly) &&

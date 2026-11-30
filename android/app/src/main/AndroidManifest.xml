@@ -53,6 +53,9 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Knowing when the network is gone, so chat doesn't retry until it's back. Normal
+         permission, granted at install; Play services' code scanner already declared it. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Only the user's Update button opens the Android package installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- "Stay connected in the background" (off by default): a foreground service with a notification. -->

@@ -11,6 +11,8 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.content.pm.PackageInfo;
 import android.content.pm.ResolveInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
@@ -971,7 +973,15 @@ public class DggNativePlugin extends Plugin {
 
     private static final String EXTRA_KIND = "dggr.notification.kind";
     private static final String EXTRA_NICK = "dggr.notification.nick";
-    private int notificationId = 100;
+    private static final String EXTRA_REF = "dggr.notification.ref";
+    private static final String REF_PATTERN = "^[0-9a-f]{32}$";
+    /**
+     * Notification ids (and their tap intents' request codes) must not repeat
+     * after Android restarts the app: a new notification would replace an old
+     * one still in the shade, and the old one's tap would open the new one's
+     * whisper. Seeded from the clock, kept clear of the service's id 1.
+     */
+    private int notificationId = 100 + (int) ((System.currentTimeMillis() / 1000) % 1_000_000_000);
 
     /**
      * A mention or whisper while DGGr is in the background (the web side
@@ -984,6 +994,8 @@ public class DggNativePlugin extends Plugin {
         String title = call.getString("title", "");
         String body = call.getString("body", "");
         String nick = call.getString("nick", "");
+        String ref = call.getString("ref", "");
+        if (ref == null || !ref.matches(REF_PATTERN)) ref = "";
         if (title.isEmpty()) {
             call.resolve();
             return;
@@ -1009,8 +1021,10 @@ public class DggNativePlugin extends Plugin {
         Intent open = new Intent(ctx, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(EXTRA_KIND, kind)
-                .putExtra(EXTRA_NICK, nick);
+                .putExtra(EXTRA_NICK, nick)
+                .putExtra(EXTRA_REF, ref);
         int id = notificationId++;
+        if (notificationId < 100) notificationId = 100; // wrapped around
         PendingIntent pending = PendingIntent.getActivity(ctx, id, open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, channel)
@@ -1045,6 +1059,7 @@ public class DggNativePlugin extends Plugin {
             if (nick != null && nick.matches("^\\w{1,32}$")) r.put("nick", nick);
             intent.removeExtra(EXTRA_KIND);
             intent.removeExtra(EXTRA_NICK);
+            intent.removeExtra(EXTRA_REF);
         }
         call.resolve(r);
     }
@@ -1057,7 +1072,66 @@ public class DggNativePlugin extends Plugin {
         e.put("kind", intent.getStringExtra(EXTRA_KIND));
         String nick = intent.getStringExtra(EXTRA_NICK);
         if (nick != null && !nick.isEmpty()) e.put("nick", nick);
+        String ref = intent.getStringExtra(EXTRA_REF);
+        if (ref != null && ref.matches(REF_PATTERN)) e.put("ref", ref);
         notifyListeners("notificationClick", e);
+    }
+
+    // ---------------------------------------------------------------- network
+
+    private ConnectivityManager.NetworkCallback networkCallback;
+
+    private boolean isOnline() {
+        ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return true;
+        try {
+            return cm.getActiveNetwork() != null;
+        } catch (SecurityException e) {
+            return true; // can't tell: behave as before (retries)
+        }
+    }
+
+    /**
+     * Network loss and return, so the chat doesn't retry while there's no
+     * network (each retry fetches the chat page and opens a socket) and
+     * connects as soon as it's back.
+     */
+    private void watchNetwork() {
+        ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null || networkCallback != null) return;
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(@NonNull Network network) {
+                emitNetwork(true);
+            }
+
+            @Override
+            public void onLost(@NonNull Network network) {
+                // The default network is gone and none replaced it (a switch, Wi-Fi to
+                // mobile data, arrives as onAvailable instead). Don't ask getActiveNetwork()
+                // here: it can still return the network that was just lost.
+                emitNetwork(false);
+            }
+        };
+        try {
+            cm.registerDefaultNetworkCallback(networkCallback);
+        } catch (RuntimeException e) {
+            networkCallback = null; // no permission or too many callbacks: the chat just keeps retrying
+        }
+    }
+
+    private void emitNetwork(boolean online) {
+        JSObject e = new JSObject();
+        e.put("online", online);
+        notifyListeners("network", e);
+    }
+
+    @PluginMethod
+    public void networkState(PluginCall call) {
+        watchNetwork();
+        JSObject r = new JSObject();
+        r.put("online", isOnline());
+        call.resolve(r);
     }
 
     // ------------------------------------------------------------- background
@@ -1079,23 +1153,33 @@ public class DggNativePlugin extends Plugin {
     @Override
     protected void handleOnPause() {
         super.handleOnPause();
+        // Start the service while DGGr is still in front: Android refuses
+        // foreground-service starts from the background. A pause that doesn't
+        // end in leaving (a system dialog) stops it again on resume.
+        if (stayConnected && !pickerOpen) ChatConnectionService.start(getContext());
+    }
+
+    /**
+     * Leaving happens on stop, not on pause: a permission dialog or the
+     * recents screen only pauses DGGr while the chat is still on screen, and
+     * closing the connection for those meant a reconnect (and a fresh login)
+     * every time.
+     */
+    @Override
+    protected void handleOnStop() {
+        super.handleOnStop();
         visible = false;
         if (pickerOpen) return;
-        if (stayConnected) {
-            ChatConnectionService.start(getContext());
-            // The page must know it's in the background: that's when it may notify.
-            JSObject away = new JSObject();
-            away.put("active", false);
-            notifyListeners("appState", away);
-            return;
+        if (!stayConnected) {
+            // Default: no background connection. Close it now; the web side reconnects on return.
+            paused = true;
+            synchronized (wsLock) {
+                generation++;
+                if (socket != null) socket.close(1000, null);
+                socket = null;
+            }
         }
-        // Default: no background connection. Close it now; the web side reconnects on return.
-        paused = true;
-        synchronized (wsLock) {
-            generation++;
-            if (socket != null) socket.close(1000, null);
-            socket = null;
-        }
+        // The page must know it's in the background: that's when it may notify.
         JSObject e = new JSObject();
         e.put("active", false);
         notifyListeners("appState", e);
@@ -1119,6 +1203,15 @@ public class DggNativePlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         ChatConnectionService.stop(getContext());
+        if (networkCallback != null) {
+            ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            try {
+                if (cm != null) cm.unregisterNetworkCallback(networkCallback);
+            } catch (RuntimeException ignored) {
+                // already gone
+            }
+            networkCallback = null;
+        }
         synchronized (wsLock) {
             generation++;
             if (socket != null) socket.cancel();

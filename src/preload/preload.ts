@@ -7,7 +7,7 @@ import {
   type DesktopNotification,
   type HttpRequest,
   type MenuCommand,
-  type NotificationKind,
+  type NotificationClick,
   type WsEvent,
 } from '../shared/ipc';
 import type { SkinImageKind } from '../shared/skin-files';
@@ -62,9 +62,10 @@ const bridge: DesktopBridge = {
       body: String(n.body ?? ''),
       nick: n.nick === undefined ? undefined : String(n.nick),
       tagged: n.tagged === true,
+      ref: n.ref === undefined ? undefined : String(n.ref),
     }),
-  onNotificationClick: (listener: (click: { kind: NotificationKind; nick?: string }) => void) =>
-    subscribe<{ kind: NotificationKind; nick?: string }>(IPC.notificationClick, listener),
+  onNotificationClick: (listener: (click: NotificationClick) => void) =>
+    subscribe<NotificationClick>(IPC.notificationClick, listener),
   prefs: {
     get: () => ipcRenderer.invoke(IPC.prefsGet),
     set: (key: AppPrefKey, value: boolean) => ipcRenderer.send(IPC.prefsSet, String(key), value === true),

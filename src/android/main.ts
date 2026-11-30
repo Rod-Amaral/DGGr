@@ -4,7 +4,7 @@
 // bridge and the chat read them, and the bridge must exist before the chat boots.
 
 import { installBackHandler } from './back';
-import { createAndroidBridge } from './bridge';
+import { createAndroidBridge, syncChat } from './bridge';
 import { mirrorStorageWrites, restoreDurableStorage } from './storage';
 
 void (async () => {
@@ -13,5 +13,6 @@ void (async () => {
   mirrorStorageWrites();
   window.dggDesktop = createAndroidBridge();
   await import('../renderer/main');
+  syncChat();
   installBackHandler();
 })();

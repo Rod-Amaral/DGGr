@@ -4,6 +4,13 @@ import { h } from './dom';
 import { ComboMessage, type ChatMessage, type RenderContext } from './messages';
 
 const PIN_TOLERANCE_PX = 30;
+/** Away and scrolled up: how far past maxlines the scrollback may grow before it's trimmed anyway. */
+const AWAY_SLACK_LINES = 500;
+/** Lines kept before a notified mention, so opening it shows what led up to it. */
+const KEEP_CONTEXT_LINES = 30;
+/** Kept mentions are dropped (oldest first) once the scrollback is this far past maxlines. */
+const KEEP_LIMIT_LINES = 1500;
+const REVEAL_MS = 2500;
 
 /** One scrollback: the main chat or a whisper conversation. */
 export class ChatWindow extends Emitter<{ show: undefined; hide: undefined; remove: ChatMessage[] }> {
@@ -19,6 +26,12 @@ export class ChatWindow extends Emitter<{ show: undefined; hide: undefined; remo
   private resizeObserver: ResizeObserver;
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   private cleanupTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The app is in the background (Android): no scrolling per line, and the scrollback stays bounded. */
+  private away = false;
+  /** Scrolled-up lines were trimmed while away: the reader's place is gone. */
+  private lostPlace = false;
+  /** Mentions notified while away, oldest first: they and the lines before them aren't trimmed. */
+  private kept: ChatMessage[] = [];
 
   constructor(
     readonly name: string,
@@ -40,7 +53,8 @@ export class ChatWindow extends Emitter<{ show: undefined; hide: undefined; remo
       notify,
     );
     this.lines.addEventListener('scroll', () => {
-      if (!this.visible) return;
+      // While away, lines aren't scrolled into view, so the position says nothing about the reader.
+      if (!this.visible || this.away) return;
       this.wasPinned = this.pinned;
       this.el.classList.toggle('chat-unpinned', !this.wasPinned);
       this.scheduleCleanup();
@@ -129,7 +143,50 @@ export class ChatWindow extends Emitter<{ show: undefined; hide: undefined; remo
   }
 
   update(forcePin = false): void {
-    if (this.wasPinned || forcePin) this.scrollBottom();
+    if (forcePin) this.wasPinned = true;
+    // Reading scrollHeight forces a layout: not for every line on a hidden page.
+    if (this.away) return this.scheduleCleanup();
+    if (this.wasPinned) this.scrollBottom();
+  }
+
+  /**
+   * The app left the screen or came back. Returns whether the reader's place
+   * was trimmed away meanwhile (then the latest lines are the place to be).
+   */
+  setAway(away: boolean): boolean {
+    if (away === this.away) return false;
+    this.away = away;
+    if (away) {
+      this.lostPlace = false;
+      return false;
+    }
+    const lost = this.lostPlace;
+    this.lostPlace = false;
+    this.update();
+    return lost;
+  }
+
+  /** Keep a notified mention and the lines before it until its notification is opened. */
+  keep(message: ChatMessage): void {
+    this.kept.push(message);
+  }
+
+  releaseKept(): void {
+    this.kept = [];
+    this.scheduleCleanup();
+  }
+
+  /** Scroll a line into the middle of the view and flash it (a notification was opened). */
+  reveal(message: ChatMessage): void {
+    const el = message.el;
+    if (!el?.isConnected) return;
+    el.scrollIntoView({ block: 'center' });
+    this.wasPinned = this.pinned;
+    this.el.classList.toggle('chat-unpinned', !this.wasPinned);
+    el.classList.remove('msg-revealed');
+    void el.offsetWidth; // restart the animation
+    el.classList.add('msg-revealed');
+    setTimeout(() => el.classList.remove('msg-revealed'), REVEAL_MS);
   }
 
   scrollBottom(): void {
@@ -140,21 +197,44 @@ export class ChatWindow extends Emitter<{ show: undefined; hide: undefined; remo
     this.scheduleCleanup();
   }
 
-  /** Trim scrollback to `maxlines`, but never while the user reads history. */
+  /** Trim scrollback to `maxlines`, but never while the user reads history (unless away for long). */
   private scheduleCleanup(): void {
-    if (this.cleanupTimer || !this.wasPinned || this.maxlines <= 0 || this.messages.length <= this.maxlines) return;
+    if (this.cleanupTimer || this.maxlines <= 0 || this.messages.length <= this.trimFloor()) return;
     this.cleanupTimer = setTimeout(() => {
       this.cleanupTimer = null;
       this.cleanup();
     }, 250);
   }
 
+  /** Below this many lines nothing is trimmed. */
+  private trimFloor(): number {
+    if (this.wasPinned) return this.maxlines;
+    // Scrolled up: never while on screen. Away, only once far past the limit, so a
+    // quick trip out of the app keeps the reader's place but hours away stay bounded.
+    return this.away ? this.maxlines + AWAY_SLACK_LINES : Infinity;
+  }
+
   cleanup(): void {
-    if (!this.wasPinned || this.maxlines <= 0) return;
-    const excess = this.messages.length - this.maxlines;
+    if (this.maxlines <= 0 || this.messages.length <= this.trimFloor()) return;
+    const excess = Math.min(this.messages.length - this.maxlines, this.keptBoundary());
     if (excess <= 0) return;
+    if (!this.wasPinned) this.lostPlace = true;
     const removed = this.messages.splice(0, excess);
     for (const m of removed) m.remove();
     this.emit('remove', removed);
+  }
+
+  /** How many of the oldest lines can go without cutting into a kept mention's context. */
+  private keptBoundary(): number {
+    while (this.kept.length > 0) {
+      const index = this.messages.indexOf(this.kept[0]!);
+      // Gone already, or keeping it would let the scrollback grow without bound.
+      if (index < 0 || this.messages.length - this.maxlines > KEEP_LIMIT_LINES) {
+        this.kept.shift();
+        continue;
+      }
+      return Math.max(0, index - KEEP_CONTEXT_LINES);
+    }
+    return Infinity;
   }
 }
