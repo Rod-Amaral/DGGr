@@ -4,6 +4,10 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Changed
+
+- Privacy policy: lists the permissions the Android app asks for and why.
+
 ## [3.5.0] - 2026-11-30
 
 ### Summary

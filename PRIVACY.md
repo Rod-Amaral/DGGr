@@ -36,6 +36,7 @@ All connections use HTTPS or secure WebSockets (TLS).
 - It shows no ads and contains no trackers.
 - It doesn't sell or share your data.
 - It doesn't access your contacts, location, camera or microphone. On Android, QR login uses Google Play services' code scanner, which doesn't give DGGr camera access.
+- On Android, DGGr asks only for: internet access; network status, to wait for a connection instead of retrying while you're offline; notifications and a background service, only if you turn on "Stay connected in the background"; and permission to install updates, used only when you tap **Update**.
 
 ## Children
 
