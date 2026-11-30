@@ -4,6 +4,15 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-11-30
+
+### Summary
+
+- DGGr is coming to the Microsoft Store, and now has a privacy policy.
+- Opening a mention notification takes you to that message.
+- Android: steadier background connection, and reopening the app shows the latest messages.
+- Bug fixes
+
 ### Added
 
 - Microsoft Store package (`npm run dist:store`). The Store copy is updated by the Store, so it skips the GitHub update notices. Start at Login is set in Windows Settings > Apps > Startup.
