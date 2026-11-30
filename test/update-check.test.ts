@@ -20,6 +20,7 @@ interface Fake {
   response: () => Promise<HttpResponse>;
   version: string;
   visible: boolean;
+  fromStore: boolean;
 }
 
 function setup(over: Partial<Fake> = {}) {
@@ -34,6 +35,7 @@ function setup(over: Partial<Fake> = {}) {
     response: async () => ok({ tag_name: 'v9.0.0', body: '### Summary\n- Big new thing\n- Bug fixes' }),
     version: '3.1.2',
     visible: true,
+    fromStore: false,
     ...over,
   };
   const bridge = {
@@ -41,7 +43,14 @@ function setup(over: Partial<Fake> = {}) {
       fake.requests.push(req);
       return fake.response();
     },
-    appInfo: async () => ({ version: fake.version, platform: 'test', electron: '', chrome: '', visible: fake.visible }),
+    appInfo: async () => ({
+      version: fake.version,
+      platform: 'test',
+      electron: '',
+      chrome: '',
+      visible: fake.visible,
+      updatesFromStore: fake.fromStore,
+    }),
     prefs: {
       get: async () => fake.prefs as AppPrefs,
       setReleaseNotified: (tag: string) => {
@@ -334,5 +343,30 @@ describe('UpdateChecker', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('a Microsoft Store copy never asks GitHub or shows a notice; the Store updates it', async () => {
+    vi.useFakeTimers();
+    try {
+      const { fake, checker } = setup({ fromStore: true });
+      checker.start();
+      await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000 + 5_000);
+      await checker.check();
+      expect(fake.requests).toHaveLength(0);
+      expect(fake.shown).toEqual([]);
+      expect(checker.latest).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a lookup that raced the Store check still shows nothing', async () => {
+    const { fake, checker } = setup({ fromStore: true });
+    await checker.check(); // before start() learned it's a Store copy
+    expect(fake.shown).toEqual([]);
+    expect(fake.notified).toEqual([]);
+    expect(checker.latest).toBeNull();
+    await checker.check();
+    expect(fake.requests).toHaveLength(1);
   });
 });

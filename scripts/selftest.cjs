@@ -2306,6 +2306,19 @@ module.exports = function selftest(ctx) {
         showedWithdrawnRelease && !(await popupShown()) && (await seesNotes('Latest published release')),
       );
       await toggleSettings();
+      // A Microsoft Store copy is updated by the Store: a newer GitHub release clears the notice and banner.
+      await serveRelease(R, 'v99.3.0', ['Store copies never see this']);
+      await R(`c.bridge = { ...c.bridge, appInfo: async () => ({ ...(await window.dggDesktop.appInfo()), updatesFromStore: true }) };
+        await c.updates.check(); await c.updates.check()`);
+      await toggleSettings();
+      const storeBanner = await R(
+        "return !!document.querySelector('[data-menu=settings]:not([hidden]) .update-banner:not([hidden])')",
+      );
+      check(
+        'updates: a Microsoft Store copy shows no GitHub release pop-up or Settings banner',
+        !storeBanner && !(await popupShown()),
+      );
+      await toggleSettings();
       await R('c.bridge = window.dggDesktop; await c.updates.handle(null)');
     }
 

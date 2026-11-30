@@ -4,6 +4,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Microsoft Store package (`npm run dist:store`). The Store copy is updated by the Store, so it skips the GitHub update notices. Start at Login is set in Windows Settings > Apps > Startup.
+- Privacy policy (`PRIVACY.md`): what DGGr stores, what it sends and to whom, and your rights under GDPR.
+
 ## [3.4.0] - 2026-11-29
 
 ### Summary

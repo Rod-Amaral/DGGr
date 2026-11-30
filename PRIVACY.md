@@ -1,0 +1,62 @@
+# DGGr privacy policy
+
+_Last updated: 30 November 2026_
+
+DGGr is an unofficial desktop and Android client for destiny.gg chat. It isn't made by or affiliated with destiny.gg.
+
+**In short:** DGGr has no servers of its own, and it has no analytics, ads or tracking. Your data goes only to destiny.gg and to the services listed below, and only when you use the feature that needs it. Nothing is sent to the developer.
+
+## What DGGr stores on your device
+
+- **Your destiny.gg login:** the session cookies destiny.gg sets when you log in, or the login key you enter. They're kept in the app's private storage and sent only to destiny.gg.
+- **Chat settings:** stored locally. When you're logged in, they're also saved to your destiny.gg profile, as the website's own chat does.
+- **App preferences, skins and window positions:** stored locally only.
+- **Recent chat and emote data:** cached locally so the app starts faster.
+
+Log out from the app to remove your login. Uninstalling DGGr removes everything it stored on your device.
+
+## What DGGr sends, and to whom
+
+| When you…                                                               | DGGr contacts                                                                                                           | What it sends                                                                                   |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Use chat                                                                | destiny.gg (`chat.destiny.gg`, `www.destiny.gg`, `cdn.destiny.gg`)                                                      | Your login, the messages and whispers you send, and your chat settings when you're logged in    |
+| Log in                                                                  | destiny.gg's login page and the sign-in provider you choose there (for example Google, Twitch, Reddit, X or Discord)    | Whatever you type into that page. DGGr never sees or stores your password.                      |
+| Upload an image or file                                                 | The upload site you pick, which opens in its own window: femboy.beauty, Imgur (`imgur.com`) or Litterbox (`catbox.moe`) | The file you chose, and anything you do on that site                                            |
+| Hover over a YouTube or X/Twitter link                                  | YouTube (`youtube.com`, oEmbed) or `fxtwitter.com`                                                                      | The link, to show a preview                                                                     |
+| Look up a user's message history                                        | rustlesearch.dev                                                                                                        | The username                                                                                    |
+| Check for or install a new version (not in the Microsoft Store version) | GitHub (`api.github.com`, `github.com`, `githubusercontent.com`)                                                        | A request for the latest DGGr release. When you click **Update**, it downloads the new version. |
+
+Images and emotes in chat load from the sites that host them. As when you browse the web, those sites see your IP address. Each service above handles your data under its own privacy policy.
+
+All connections use HTTPS or secure WebSockets (TLS).
+
+## What DGGr doesn't do
+
+- It doesn't collect analytics, usage statistics or crash reports.
+- It shows no ads and contains no trackers.
+- It doesn't sell or share your data.
+- It doesn't access your contacts, location, camera or microphone. On Android, QR login uses Google Play services' code scanner, which doesn't give DGGr camera access.
+
+## Children
+
+DGGr is a client for an existing community chat and isn't directed at children. destiny.gg's own terms decide who may use its chat.
+
+## Who is responsible
+
+DGGr is developed by Rodrigo Amaral, in Portugal. Contact: rodrigoamaral@rodrod.pt.
+
+The developer doesn't receive any of your data. The app keeps it on your device and sends it only to the services above. Each of those services is responsible for what it receives. For data you send to destiny.gg, contact destiny.gg.
+
+## Your rights (GDPR)
+
+If you're in the European Union or the UK, data protection law gives you rights over your personal data. They include the right to access it, correct it, delete it, object to its use and take a copy of it. With DGGr you exercise most of these directly: everything the app holds is on your device and goes away when you log out or uninstall.
+
+DGGr handles your data only to provide the features you use (GDPR Article 6(1)(b)). It keeps the data until you log out, change it or uninstall the app.
+
+Some services above, such as GitHub, YouTube and Imgur, are based outside the EU. When you use a feature that contacts one of them, your request goes to that service under its own privacy policy.
+
+For questions or requests about DGGr, email rodrigoamaral@rodrod.pt. You can also complain to your data protection authority. In Portugal, that's the Comissão Nacional de Proteção de Dados (CNPD, https://www.cnpd.pt).
+
+## Changes
+
+Changes to this policy will be published here with a new date. You can also ask questions in the issues at https://github.com/Rod-Amaral/DGGr/issues.

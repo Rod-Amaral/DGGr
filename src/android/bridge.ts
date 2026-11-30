@@ -154,7 +154,14 @@ export function createAndroidBridge(): DesktopBridge {
     setUnread: () => {},
     appInfo: async (): Promise<AppInfo> => {
       const info = await DggNative.appInfo().catch(() => ({ version: '', webView: '', visible: false }));
-      return { version: info.version, platform: 'android', electron: '', chrome: info.webView, visible: info.visible };
+      return {
+        version: info.version,
+        platform: 'android',
+        electron: '',
+        chrome: info.webView,
+        visible: info.visible,
+        updatesFromStore: false,
+      };
     },
     onWindowShown: (listener: () => void) => windowShown.on(listener),
     onMenuCommand: (listener: (command: MenuCommand) => void) => menuCommands.on(listener),

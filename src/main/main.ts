@@ -27,7 +27,15 @@ import {
   type MenuCommand,
   type WsEvent,
 } from '../shared/ipc';
-import { Background, canStartAtLogin, ensureWindowsShortcut, launchedHidden, setStartAtLogin } from './background';
+import {
+  Background,
+  canStartAtLogin,
+  ensureWindowsShortcut,
+  isWindowsStore,
+  launchedHidden,
+  setStartAtLogin,
+  startAtLoginLabel,
+} from './background';
 import { showWindowWhenReady } from './window-startup';
 import { DEFAULT_SETTINGS, parseWindowSettings, type WindowSettings } from './window-settings';
 import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
@@ -91,7 +99,8 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0);
 }
 
-if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
+// A Store (MSIX) app already has the package's AUMID; overriding it would detach its notifications.
+if (process.platform === 'win32' && !isWindowsStore()) app.setAppUserModelId(APP_ID);
 
 // ---------------------------------------------------------------------------
 // Persistent window settings
@@ -1361,6 +1370,7 @@ function registerIpc(): void {
   ipcMain.on(IPC.prefsSetReleaseNotified, (event, tag: unknown) => fromChatUi(event) && setReleaseNotified(tag));
   ipcMain.handle(IPC.installRelease, (event, tag: unknown) => {
     if (!fromChatUi(event)) return { ok: false, message: 'Updates are only available from the chat window.' };
+    if (isWindowsStore()) return { ok: false, message: 'This copy of DGGr is updated by the Microsoft Store.' };
     if (!releaseInstaller) return { ok: false, message: 'In-app installation is available in packaged DGGr releases.' };
     return releaseInstaller.install(tag);
   });
@@ -1424,6 +1434,7 @@ function registerIpc(): void {
       electron: process.versions.electron,
       chrome: process.versions.chrome,
       visible: cw.win.isVisible() && !cw.win.isMinimized(),
+      updatesFromStore: isWindowsStore(),
     };
   });
 
@@ -1508,7 +1519,7 @@ function buildMenu(): void {
           click: (item) => setPref('closeToTray', item.checked),
         },
         {
-          label: canStartAtLogin() ? 'Start at Login' : 'Start at Login (installed app only)',
+          label: startAtLoginLabel(),
           type: 'checkbox',
           checked: settings.startAtLogin,
           enabled: canStartAtLogin(),
@@ -1625,7 +1636,8 @@ function setupNewWindowShortcuts(): void {
 app.on('second-instance', (_event, argv) => onSecondInstance(argv));
 
 app.whenReady().then(() => {
-  if (app.isPackaged) releaseInstaller = createDesktopInstaller();
+  // Store policy: a Store copy is only updated through the Store, never replaced by a GitHub download.
+  if (app.isPackaged && !isWindowsStore()) releaseInstaller = createDesktopInstaller();
   loadSettings();
   setupDggSession();
   setupAppSession();

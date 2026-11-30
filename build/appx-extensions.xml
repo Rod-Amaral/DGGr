@@ -1,0 +1,6 @@
+
+    <!-- Start at Login for the Store package. Off until the user turns it on in Windows Settings > Apps > Startup
+         (an MSIX app can't use the Run key). electron-builder's addAutoLaunchExtension would enable it by default. -->
+    <desktop:Extension Category="windows.startupTask" Executable="app\DGGr.exe" EntryPoint="Windows.FullTrustApplication">
+      <desktop:StartupTask TaskId="DGGrStartup" Enabled="false" DisplayName="DGGr" />
+    </desktop:Extension>
