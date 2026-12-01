@@ -120,6 +120,8 @@ export class Chat implements RenderContext {
   private missedLine = false;
   /** When the app left the screen (Android, setAppActive); null while it's on screen. */
   private awaySince: number | null = null;
+  /** The platform closed or restarted the connection on purpose: no status lines for it (reconnect). */
+  private quietConnection = false;
   private notificationJumpAt = 0;
   private releaseKeptTimer: ReturnType<typeof setTimeout> | null = null;
   subonly = 0;
@@ -294,9 +296,23 @@ export class Chat implements RenderContext {
     await this.source.connect();
   }
 
-  reconnect(): void {
+  /**
+   * Starts the connection over. `quiet` (Android: back from the background, a
+   * network switch) leaves out the "Disconnected." / "Connecting ..." /
+   * "Connected as ..." lines: the platform did this on purpose, and a red
+   * "Disconnected." as the newest line after every app switch looked like a
+   * fault. A failed reconnect is still reported.
+   */
+  reconnect(options: { quiet?: boolean } = {}): void {
+    this.quietConnection = options.quiet === true;
     this.source.disconnect();
     void this.source.connect();
+  }
+
+  /** Android: closes the connection while the app is in the background, without a "Disconnected." line. */
+  pauseConnection(): void {
+    this.quietConnection = true;
+    this.source.disconnect();
   }
 
   async loadEmotesAndFlairs(): Promise<void> {
@@ -1011,11 +1027,16 @@ export class Chat implements RenderContext {
 
   private bindSource(): void {
     const s = this.source;
-    s.on('CONNECTING', () =>
-      this.status(`Connecting to ${this.config.wsUrl.replace(/^wss?:\/\//, '').split('/')[0]} ...`),
-    );
+    s.on('CONNECTING', () => {
+      if (this.quietConnection) return;
+      this.status(`Connecting to ${this.config.wsUrl.replace(/^wss?:\/\//, '').split('/')[0]} ...`);
+    });
     s.on('CLOSE', (retry) => {
       if (this.poll.isStarted()) this.poll.endPoll(null);
+      this.layout.setConnected(false);
+      // A deliberate close stays quiet; a failed reconnect (a retry is due) is news again.
+      if (this.quietConnection && retry === 0 && s.isOnline()) return;
+      this.quietConnection = false;
       this.error(
         retry > 0
           ? `Disconnected, retry in ${Math.round(retry / 1000)} seconds ...`
@@ -1023,7 +1044,6 @@ export class Chat implements RenderContext {
             ? 'Disconnected.'
             : 'Disconnected, waiting for the network ...',
       );
-      this.layout.setConnected(false);
     });
     s.on('OPEN', () => this.layout.setConnected(true));
     s.on('DISPATCH', ({ data }) => this.onDispatch(data));
@@ -1158,9 +1178,12 @@ export class Chat implements RenderContext {
       }
     }
     this.menus.get('users')?.setAll(list);
-    this.status(
-      `Connected as ${this.authenticated ? this.user.displayName : 'Guest'}. Serving ${data?.connectioncount || 0} connections and ${list.length} users.`,
-    );
+    const quiet = this.quietConnection;
+    this.quietConnection = false;
+    if (!quiet)
+      this.status(
+        `Connected as ${this.authenticated ? this.user.displayName : 'Guest'}. Serving ${data?.connectioncount || 0} connections and ${list.length} users.`,
+      );
     if (this.showMotd) {
       this.cmdHINT([String(Math.floor(Math.random() * HINTS.length) + 1)]);
       this.showMotd = false;

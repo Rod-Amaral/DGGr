@@ -32,7 +32,21 @@ final class DggCookieJar implements CookieJar {
     private final SharedPreferences prefs;
     private final Map<String, Cookie> cookies = new LinkedHashMap<>();
 
-    DggCookieJar(Context context) {
+    private static DggCookieJar shared;
+
+    /**
+     * The one jar for the app process. The activity (and the plugin with it) can
+     * be rebuilt while the process lives on (MainActivity, after Android
+     * reclaimed the web view's renderer, or a configuration change). A jar per
+     * plugin would drop the in-memory session cookies (`sid`) on every rebuild,
+     * and two jars alive at once could write over each other's saved cookies.
+     */
+    static synchronized DggCookieJar shared(Context context) {
+        if (shared == null) shared = new DggCookieJar(context.getApplicationContext());
+        return shared;
+    }
+
+    private DggCookieJar(Context context) {
         prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         load();
     }

@@ -396,6 +396,9 @@ async function main() {
     };
     return true;
   `);
+  const connectionLines =
+    "return c.mainWindow.messages.filter((m) => (m.type === 'ERROR' || m.type === 'STATUS') && /^(Disconnected|Connecting to|Connected as)/.test(m.message)).length";
+  const linesBeforeLeaving = await R(connectionLines);
   shell('input keyevent 3');
   const rendererDisconnected = "return !c.source.isConnected() && c.layout.root.classList.contains('disconnected')";
   // Leaving is Android's onStop, which can come a few seconds after the home gesture.
@@ -410,6 +413,16 @@ async function main() {
   );
   await R('window.__finishResumeConnect(); return true');
   check('default: reconnects when you come back', await waitFor(() => R('return c.source.isConnected()'), 30000));
+  await wait(3000); // NAMES, which would bring "Connected as ..."
+  const linesAfterReturn = await R(connectionLines);
+  check(
+    'default: leaving and coming back adds no Disconnected/Connecting/Connected lines',
+    linesAfterReturn === linesBeforeLeaving,
+    {
+      linesBeforeLeaving,
+      linesAfterReturn,
+    },
+  );
 
   // Stay connected: background service while away.
   await R(
@@ -927,6 +940,21 @@ async function main() {
   );
   // Leave the test device showing emotes as images again.
   await R("b.prefs.set('emotesAsText', false); return true");
+
+  // "Stay connected" is on and notifications were refused: starting the app must
+  // not ask again (only turning the option on does).
+  shell(`am force-stop ${APP}`);
+  shell(`pm revoke ${APP} android.permission.POST_NOTIFICATIONS`);
+  pid = await launch();
+  await wait(3000);
+  const focus = shell('dumpsys window | grep -m1 mCurrentFocus');
+  check(
+    'a start with notifications refused shows no permission dialog',
+    !/permissioncontroller|GrantPermissions/i.test(focus),
+    focus,
+  );
+  if (/permissioncontroller|GrantPermissions/i.test(focus)) shell('input keyevent 4');
+  shell(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`);
   await waitFor(() => R('return c.skins.isLoaded'), 10000);
   const skinAfter = await R(
     "return { id: c.skins.active.id, accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() }",

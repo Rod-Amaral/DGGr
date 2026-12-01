@@ -56,7 +56,13 @@ import { isReleaseTag } from '../renderer/core/releases';
 import { PORTABLE_FAILURE_ARG } from './portable-worker';
 import { createDesktopInstaller } from './desktop-release';
 import { installTarUpdate, tarAppArchiveIsFile } from './tar-update';
-import { cascadeBounds, MAX_CHAT_WINDOWS, NotificationDeduper, type WindowState } from './window-set';
+import {
+  cascadeBounds,
+  MAX_CHAT_WINDOWS,
+  NotificationDeduper,
+  roundingCorrection,
+  type WindowState,
+} from './window-set';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -597,6 +603,14 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
       backgroundThrottling: false,
     },
   });
+  // Created with a size, Windows at a fractional display scale makes the window
+  // a few pixels larger than asked; set it again and correct the rounding
+  // (window-set.ts › roundingCorrection). Before the move/resize listeners, so
+  // nothing here is saved.
+  const placed = { ...position, width, height };
+  win.setBounds(placed);
+  const fix = roundingCorrection(placed, win.getBounds());
+  if (fix) win.setBounds({ ...placed, ...fix });
   const cw: ChatWindow = {
     win,
     main: options.main === true,

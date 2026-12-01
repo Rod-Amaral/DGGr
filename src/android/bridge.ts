@@ -73,9 +73,15 @@ export function createAndroidBridge(): DesktopBridge {
 
   const setPrefs = (next: AppPrefs) => {
     const backgroundChanged = next.closeToTray !== prefs.closeToTray;
+    // Turning on the background connection or a notification asks for the
+    // notification permission (the "connected" notification needs it too).
+    const ask =
+      (next.closeToTray && !prefs.closeToTray) ||
+      (next.notifyMentions && !prefs.notifyMentions) ||
+      (next.notifyWhispers && !prefs.notifyWhispers);
     prefs = next;
     savePrefs(localStorage, prefs);
-    if (backgroundChanged) void DggNative.setBackgroundMode({ stayConnected: prefs.closeToTray });
+    if (backgroundChanged || ask) void DggNative.setBackgroundMode({ stayConnected: prefs.closeToTray, ask });
     prefsChanged.emit({ ...prefs });
   };
 
@@ -90,13 +96,13 @@ export function createAndroidBridge(): DesktopBridge {
     if (!chat) return;
     chat.setAppActive(e.active);
     if (!e.active) {
-      if (!prefs.closeToTray) chat.source.disconnect(); // stop retry timers too
+      if (!prefs.closeToTray) chat.pauseConnection(); // stop retry timers too
       return;
     }
     // Back in front: reconnect if the connection was closed, dropped or went silent (resume.ts).
     const s = chat.source;
     const state = { wasPaused: e.wasPaused, silentMs: e.silentMs, connected: s.isConnected(), connecting: s.isConnecting() };
-    if (reconnectOnReturn(state)) chat.reconnect();
+    if (reconnectOnReturn(state)) chat.reconnect({ quiet: true });
   });
   // Offline (no signal, airplane mode, Doze without "Stay connected"): no retries
   // until the network is back, then one connect straight away.
@@ -112,7 +118,7 @@ export function createAndroidBridge(): DesktopBridge {
     // A new default network (Wi-Fi to mobile data, or back after a drop): the open
     // socket belongs to the old one and would look connected until a ping failed.
     const chat = window.__dggChat;
-    if (e.online !== false && e.changed === true && chat?.source.isConnected()) chat.reconnect();
+    if (e.online !== false && e.changed === true && chat?.source.isConnected()) chat.reconnect({ quiet: true });
   });
 
   const http = (request: HttpRequest): Promise<HttpResponse> =>
