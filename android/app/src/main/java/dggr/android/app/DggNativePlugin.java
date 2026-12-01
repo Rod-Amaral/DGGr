@@ -1006,9 +1006,9 @@ public class DggNativePlugin extends Plugin {
 
     // ----------------------------------------------------------- notifications
 
-    private static final String EXTRA_KIND = "dggr.notification.kind";
-    private static final String EXTRA_NICK = "dggr.notification.nick";
-    private static final String EXTRA_REF = "dggr.notification.ref";
+    static final String EXTRA_KIND = "dggr.notification.kind";
+    static final String EXTRA_NICK = "dggr.notification.nick";
+    static final String EXTRA_REF = "dggr.notification.ref";
     private static final String REF_PATTERN = "^[0-9a-f]{32}$";
     /**
      * Notification ids (and their tap intents' request codes) must not repeat
