@@ -121,14 +121,14 @@ async function connectPage() {
 }
 
 /** Runs an async function body in the page; `c` is the chat, `b` the bridge. Times out after 15 s. */
-function evaluate(body) {
+function evaluate(body, timeout = 15000) {
   const id = ++msgId;
   const expression = `(async () => { const c = window.__dggChat; const b = window.dggDesktop; ${body} })()`;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       ws.off('message', onMessage);
       reject(new Error('page did not answer'));
-    }, 15000);
+    }, timeout);
     const onMessage = (raw) => {
       const msg = JSON.parse(raw);
       if (msg.id !== id) return;
@@ -172,6 +172,22 @@ function pageShot(name) {
     ws.on('message', onMessage);
     ws.send(JSON.stringify({ id, method: 'Page.captureScreenshot', params: { format: 'png' } }));
   });
+}
+
+/**
+ * Kills the page's renderer process, as Android does when it reclaims memory
+ * while DGGr is in the background. The page never answers this command.
+ */
+function crashRenderer() {
+  ws.send(JSON.stringify({ id: ++msgId, method: 'Page.crash', params: {} }));
+}
+
+/** Attaches to the page that replaced a dead one, once it has loaded and answers. */
+function reattach() {
+  return waitFor(async () => {
+    await connectPage();
+    return evaluate('return !!c', 3000);
+  }, 40000);
 }
 
 /** evaluate(), reconnecting to the page once if it stopped answering (e.g. after coming back from the background). */
@@ -522,6 +538,34 @@ async function main() {
     onlineAttempts,
   });
 
+  // Wi-Fi to mobile data: the socket on the old network is replaced at once,
+  // instead of looking connected until a ping fails.
+  await waitFor(() => R('return c.source.isConnected()'), 30000);
+  // Mobile data must be back up (after the offline check) for there to be a network to switch to.
+  // Wi-Fi must be connected again too, or there's nothing to switch away from.
+  const dataUp = await waitFor(
+    () =>
+      /mDataConnectionState=2/.test(shell('dumpsys telephony.registry')) &&
+      /Wifi is connected to/.test(shell('cmd wifi status')),
+    45000,
+  );
+  await waitFor(() => R('return c.source.isConnected()'), 30000);
+  await wait(3000); // let Wi-Fi become the default network and its event settle
+  const beforeSwitch = await R('return c.source.attempts');
+  shell('svc wifi disable');
+  const switched = await waitFor(
+    () => R(`return c.source.isConnected() && c.source.attempts > ${beforeSwitch}`),
+    20000,
+  );
+  shell('svc wifi enable');
+  check('switching networks: reconnects on the new network', switched, {
+    dataUp,
+    online: await R('return c.source.isOnline()'),
+    beforeSwitch,
+    after: await R('return c.source.attempts'),
+  });
+  await waitFor(() => R('return c.source.isConnected()'), 45000);
+
   // With the chat open, nothing notifies (even when the page itself thinks it lacks focus).
   shell(`am start -n ${APP}/.MainActivity`);
   await waitFor(() => resumed(), 10000);
@@ -563,6 +607,44 @@ async function main() {
     after,
     crashes: crashes.slice(0, 3),
   });
+
+  // Android reclaims the web view's renderer (low memory, long in the background).
+  // DGGr must rebuild the page in the same process instead of crashing.
+  shell('logcat -b crash -c');
+  await R("b.prefs.set('closeToTray', false); return true");
+  const rendererPid = shell(`pidof ${APP}`);
+  crashRenderer();
+  const firstCrashAt = Date.now();
+  await wait(2000);
+  await reattach();
+  check(
+    'renderer gone on screen: the page is rebuilt and reconnects',
+    shell(`pidof ${APP}`) === rendererPid && (await waitFor(() => R('return !!c && c.source.isConnected()'), 45000)),
+  );
+  shell('input keyevent 3');
+  await waitFor(() => R("return c.layout.root.classList.contains('disconnected')"), 12000);
+  // Two deaths within 10 s count as a crash loop and close the app (MainActivity).
+  await wait(Math.max(0, firstCrashAt + 12000 - Date.now()));
+  crashRenderer();
+  await wait(2000);
+  await reattach();
+  const rebuiltAway = await waitFor(() => R("return !!c && c['awaySince'] !== null"), 20000);
+  await wait(3000);
+  check(
+    'renderer gone in the background: rebuilt, knows it is away, stays disconnected',
+    rebuiltAway && !(await R('return c.source.isConnected()')) && !resumed(),
+    {
+      rebuiltAway,
+    },
+  );
+  shell(`am start -n ${APP}/.MainActivity`);
+  check(
+    'renderer gone in the background: reconnects on return, without a crash',
+    (await waitFor(() => R('return c.source.isConnected()'), 45000)) &&
+      shell(`pidof ${APP}`) === rendererPid &&
+      !adb('logcat', '-b', 'crash', '-d').includes(APP),
+  );
+  await R("b.prefs.set('closeToTray', true); return true"); // as the restart check expects
 
   // Tapping a whisper notification when Android had closed the app opens that conversation.
   shell(`am force-stop ${APP}`);

@@ -15,6 +15,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Base64;
@@ -121,6 +122,18 @@ public class DggNativePlugin extends Plugin {
     private final Object wsLock = new Object();
     private WebSocket socket;
     private int generation = 0;
+    /** When the open socket last got anything from the server (elapsedRealtime, which counts deep sleep). */
+    private volatile long lastFrameAt = 0;
+
+    /**
+     * Whether DGGr was on screen and whether the connection was paused, kept
+     * while the activity is rebuilt (MainActivity, after Android reclaimed the
+     * web view's renderer). A rebuild in the background must stay in the
+     * background: no connection in the default mode, and the new page must
+     * know it isn't on screen.
+     */
+    private static Boolean carriedVisible = null;
+    private static boolean carriedPaused = false;
 
     @Override
     public void load() {
@@ -144,6 +157,13 @@ public class DggNativePlugin extends Plugin {
                 .writeTimeout(120, TimeUnit.SECONDS)
                 .readTimeout(120, TimeUnit.SECONDS)
                 .build();
+        if (carriedVisible != null) {
+            visible = carriedVisible;
+            paused = carriedPaused;
+            carriedVisible = null;
+            // The new page isn't listening yet: keep this until it is (bridge.ts).
+            if (!visible) notifyListeners("appState", appState(false), true);
+        }
     }
 
     // ---------------------------------------------------------------- websocket
@@ -199,11 +219,13 @@ public class DggNativePlugin extends Plugin {
         WebSocket ws = plain.newWebSocket(rb.build(), new WebSocketListener() {
             @Override
             public void onOpen(@NonNull WebSocket webSocket, @NonNull Response response) {
+                lastFrameAt = SystemClock.elapsedRealtime();
                 emit(gen, event("open"));
             }
 
             @Override
             public void onMessage(@NonNull WebSocket webSocket, @NonNull String text) {
+                lastFrameAt = SystemClock.elapsedRealtime();
                 JSObject e = event("message");
                 e.put("data", text);
                 emit(gen, e);
@@ -1080,6 +1102,10 @@ public class DggNativePlugin extends Plugin {
     // ---------------------------------------------------------------- network
 
     private ConnectivityManager.NetworkCallback networkCallback;
+    /** The default network the last callback reported (null after a loss). */
+    private Network defaultNetwork;
+    /** The first callback reports the network we started on: not a change. */
+    private boolean networkSeen = false;
 
     private boolean isOnline() {
         ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -1102,7 +1128,16 @@ public class DggNativePlugin extends Plugin {
         networkCallback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(@NonNull Network network) {
-                emitNetwork(true);
+                // A different default network (Wi-Fi to mobile data, or back after a
+                // loss): an open socket still belongs to the old one and dies
+                // without either side noticing until a ping fails. The page reconnects.
+                boolean changed;
+                synchronized (wsLock) {
+                    changed = networkSeen && !network.equals(defaultNetwork);
+                    networkSeen = true;
+                    defaultNetwork = network;
+                }
+                emitNetwork(true, changed);
             }
 
             @Override
@@ -1110,7 +1145,10 @@ public class DggNativePlugin extends Plugin {
                 // The default network is gone and none replaced it (a switch, Wi-Fi to
                 // mobile data, arrives as onAvailable instead). Don't ask getActiveNetwork()
                 // here: it can still return the network that was just lost.
-                emitNetwork(false);
+                synchronized (wsLock) {
+                    if (network.equals(defaultNetwork)) defaultNetwork = null;
+                }
+                emitNetwork(false, false);
             }
         };
         try {
@@ -1120,9 +1158,10 @@ public class DggNativePlugin extends Plugin {
         }
     }
 
-    private void emitNetwork(boolean online) {
+    private void emitNetwork(boolean online, boolean changed) {
         JSObject e = new JSObject();
         e.put("online", online);
+        e.put("changed", changed);
         notifyListeners("network", e);
     }
 
@@ -1180,9 +1219,14 @@ public class DggNativePlugin extends Plugin {
             }
         }
         // The page must know it's in the background: that's when it may notify.
+        // Kept if the page isn't listening yet (it's still loading after a rebuild).
+        notifyListeners("appState", appState(false), true);
+    }
+
+    private static JSObject appState(boolean active) {
         JSObject e = new JSObject();
-        e.put("active", false);
-        notifyListeners("appState", e);
+        e.put("active", active);
+        return e;
     }
 
     @Override
@@ -1193,16 +1237,41 @@ public class DggNativePlugin extends Plugin {
         ChatConnectionService.stop(getContext());
         boolean wasPaused = paused;
         paused = false;
-        JSObject e = new JSObject();
-        e.put("active", true);
+        JSObject e = appState(true);
         e.put("wasPaused", wasPaused);
         e.put("reopened", reopened);
-        notifyListeners("appState", e);
+        synchronized (wsLock) {
+            // How long the open socket has been silent. After hours away (Doze,
+            // a network change) it can be dead without either side noticing yet;
+            // OkHttp's ping would only tell in up to a minute. The page decides.
+            if (socket != null && lastFrameAt > 0) e.put("silentMs", SystemClock.elapsedRealtime() - lastFrameAt);
+        }
+        notifyListeners("appState", e, true);
+    }
+
+    /**
+     * The page's renderer is gone and the activity is being rebuilt
+     * (MainActivity). Close the connection now, so nothing more is sent to the
+     * dead web view before it's destroyed; the new page connects again.
+     */
+    void pageGone() {
+        synchronized (wsLock) {
+            generation++;
+            if (socket != null) socket.cancel();
+            socket = null;
+        }
     }
 
     @Override
     protected void handleOnDestroy() {
-        ChatConnectionService.stop(getContext());
+        // A rebuild (MainActivity's recreate) keeps the background state and,
+        // with "Stay connected", the service: the new page connects again.
+        boolean rebuilding = getActivity() != null && getActivity().isChangingConfigurations();
+        if (rebuilding) {
+            carriedVisible = Boolean.TRUE.equals(visible);
+            carriedPaused = paused;
+        }
+        if (!rebuilding || !stayConnected) ChatConnectionService.stop(getContext());
         if (networkCallback != null) {
             ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
             try {

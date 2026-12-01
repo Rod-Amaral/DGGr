@@ -29,6 +29,8 @@ DGGr measures the five-second threshold with a monotonic clock, so wall-clock ad
 
 **Offline (deviation, Android):** the website keeps retrying while the device has no network. On Android the native side reports network loss and return (`DggSource.setOnline`). While offline, a dropped connection isn't retried, because each retry would fetch `/embed/chat` and open a socket for nothing. When the network is back, it connects once, straight away. This doesn't happen after `toomanyconnections`/`banned` or an intentional disconnect.
 
+**Stale socket (deviation, Android):** an open connection is replaced without waiting for a failed ping when the device switches to a different network, or when DGGr comes back on screen and the socket has had nothing from the server for a minute or more (`src/android/resume.ts`). Either way the reconnect replays history, so nothing is lost.
+
 DGGr reports an intentional disconnect and clears the connection state in the shared client. Both transports close silently on request. DGGr also discards any connection still waiting on client configuration.
 
 ## Frames

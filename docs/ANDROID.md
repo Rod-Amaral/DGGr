@@ -11,6 +11,7 @@ The Android app reuses the chat client unchanged. Only the platform layer is new
   - `bridge.ts` implements `window.dggDesktop` (the `DesktopBridge` contract from `src/shared/ipc.ts`), so the chat client doesn't know it's on a phone.
   - `native.ts` is the typed handle to the native plugin.
   - `login-dialog.ts` is the login sheet (login key or session cookies).
+  - `resume.ts` decides whether to reconnect when the app comes back on screen.
   - `back.ts` makes the Android back gesture close the innermost sheet, menu or whisper before leaving the app.
   - `prefs.ts` holds app-only preferences (rule 12: written on every change, validated on load).
   - `android.css` is the phone layout: 44px touch targets, bottom-sheet menus, safe-area insets and 16px inputs.
@@ -42,9 +43,14 @@ Desktop-only behaviour is switched off by the `platform-android` class or `touch
 
 Leaving means `onStop`, not `onPause`: a permission dialog or the recents screen only pauses DGGr while the chat is still visible, so it keeps the connection.
 
-**Network:** `DggNativePlugin` watches the default network (`ConnectivityManager`) and reports it (`networkState`, `network` events). While there's no network, the chat doesn't retry a dropped connection. It connects once as soon as the network is back (see [PROTOCOL.md](PROTOCOL.md#reconnect--backoff-srcrenderercoresourcets)).
+**Network:** `DggNativePlugin` watches the default network (`ConnectivityManager`) and reports it (`networkState`, `network` events). While there's no network, the chat doesn't retry a dropped connection. It connects once as soon as the network is back (see [PROTOCOL.md](PROTOCOL.md#reconnect--backoff-srcrenderercoresourcets)). A different default network (Wi-Fi to mobile data, or back after a loss) comes with `changed: true`, and the bridge reconnects an open connection right away: the socket belongs to the old network and would otherwise look connected until OkHttp's ping failed. The first report, the network the app started on, isn't a change.
 
 **Back from the background:** the bridge tells the chat (`Chat.setAppActive`). While away, the main chat isn't scrolled for each new line, and its scrollback stays bounded: at `maxlines` if you were at the bottom, at `maxlines` + 500 if you had scrolled up. Coming back after a minute or more, or after your place was trimmed, shows the latest messages. A shorter trip out of the app keeps your place.
+
+**Coming back after a long time:**
+
+- **Reclaimed renderer.** Android may kill the web view's renderer process to free memory while DGGr is in the background, even while the app process lives on (for example with "Stay connected"). Capacitor doesn't handle that, and an unhandled renderer death kills the app. `MainActivity` handles `onRenderProcessGone`: it closes the connection (`DggNativePlugin.pageGone`) and recreates the activity, which builds a fresh page that restores settings from durable storage and connects again. A rebuild in the background keeps `paused`/`visible` and, with "Stay connected", the service, so the new page stays disconnected (default mode) and knows it's away: `appState` events are kept until the page listens. A renderer that dies again within 10 s of a rebuild closes the app instead of looping.
+- **Silent socket.** With "Stay connected", the socket can die while the phone sleeps without either side noticing; OkHttp's 30 s ping only catches it up to a minute later. On return, `appState` carries `silentMs`, how long the socket has had nothing from the server, and the bridge reconnects if that's a minute or more (`src/android/resume.ts`). The main chat gets joins, quits and messages every few seconds.
 
 **Settings › Stay connected in the background** (`closeToTray`, off by default) starts `ChatConnectionService`, a `remoteMessaging` foreground service with an ongoing "DGGr is connected to chat" notification, while the app is in the background, and stops it on return. Android 13+ asks for notification permission the first time it's turned on.
 

@@ -24,15 +24,25 @@ import { isReleaseTag } from '../renderer/core/releases';
 import { MAX_IMAGE_BYTES, SKIN_ID_RE, skinFileName, sniffImageMime, type SkinImageKind } from '../shared/skin-files';
 import { showLoginDialog } from './login-dialog';
 import { loadPrefs, savePrefs } from './prefs';
+import { reconnectOnReturn } from './resume';
 
 const DGG_ORIGIN = 'https://www.destiny.gg';
 
 /** The device's network state, from Android. Applied to the chat once it exists (syncChat). */
 let networkOnline = true;
+// Whether DGGr is on screen, from Android itself (appState). The page's own
+// focus (document.hasFocus) is often false in the WebView while the chat is
+// open, so it can't decide whether to notify. A page rebuilt while DGGr is in
+// the background (MainActivity, after Android reclaimed the renderer) learns
+// that before the chat starts.
+let appActive = true;
 
 /** Gives the chat what the native side reported before it started (main.ts, right after boot). */
 export function syncChat(): void {
-  window.__dggChat?.source.setOnline(networkOnline);
+  const chat = window.__dggChat;
+  if (!chat) return;
+  chat.source.setOnline(networkOnline);
+  if (!appActive) chat.setAppActive(false);
 }
 
 type Listener<T> = (value: T) => void;
@@ -60,10 +70,6 @@ export function createAndroidBridge(): DesktopBridge {
   // Status lines in the chat (the upload has no window of its own on Android).
   const note = (text: string) => window.__dggChat?.info(text);
   let prefs = loadPrefs(localStorage);
-  // Whether DGGr is on screen, from Android itself (appState). The page's own
-  // focus (document.hasFocus) is often false in the WebView while the chat is
-  // open, so it can't decide whether to notify.
-  let appActive = true;
 
   const setPrefs = (next: AppPrefs) => {
     const backgroundChanged = next.closeToTray !== prefs.closeToTray;
@@ -87,11 +93,10 @@ export function createAndroidBridge(): DesktopBridge {
       if (!prefs.closeToTray) chat.source.disconnect(); // stop retry timers too
       return;
     }
-    // Back in front: reconnect if we closed the connection, or if it dropped while
-    // the phone slept and is waiting for a retry. A connection already on its way
-    // is left alone: starting over would only repeat its requests.
+    // Back in front: reconnect if the connection was closed, dropped or went silent (resume.ts).
     const s = chat.source;
-    if (e.wasPaused || (!s.isConnected() && !s.isConnecting())) chat.reconnect();
+    const state = { wasPaused: e.wasPaused, silentMs: e.silentMs, connected: s.isConnected(), connecting: s.isConnecting() };
+    if (reconnectOnReturn(state)) chat.reconnect();
   });
   // Offline (no signal, airplane mode, Doze without "Stay connected"): no retries
   // until the network is back, then one connect straight away.
@@ -102,7 +107,13 @@ export function createAndroidBridge(): DesktopBridge {
   void DggNative.networkState()
     .then((r) => setOnline(r.online !== false))
     .catch(() => {});
-  void DggNative.addListener('network', (e) => setOnline(e.online !== false));
+  void DggNative.addListener('network', (e) => {
+    setOnline(e.online !== false);
+    // A new default network (Wi-Fi to mobile data, or back after a drop): the open
+    // socket belongs to the old one and would look connected until a ping failed.
+    const chat = window.__dggChat;
+    if (e.online !== false && e.changed === true && chat?.source.isConnected()) chat.reconnect();
+  });
 
   const http = (request: HttpRequest): Promise<HttpResponse> =>
     DggNative.http({
