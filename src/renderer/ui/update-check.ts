@@ -17,6 +17,14 @@ import { autoFocus, h } from './dom';
 
 const FIRST_CHECK_MS = 5_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+/**
+ * Coming back to the Android app (often many times an hour) looks up GitHub
+ * again only after this long. The desktop window restored from the tray always
+ * looks. GitHub allows 60 anonymous
+ * requests an hour per IP address, which mobile networks share between many
+ * users; a release already known is still shown at once.
+ */
+const RECHECK_ON_RETURN_MS = 10 * 60 * 1000;
 
 interface InstallState {
   tag: string;
@@ -34,6 +42,8 @@ export class UpdateChecker {
   private inFlight: Promise<void> | null = null;
   private pending: LatestRelease | null = null;
   private notified = '';
+  /** When GitHub last answered (performance.now()), or null. */
+  private fetchedAt: number | null = null;
   installState: InstallState | null = null;
   /**
    * A Store copy is updated by the Store, which publishes days after GitHub (certification). A GitHub notice would
@@ -62,10 +72,18 @@ export class UpdateChecker {
     for (const l of [...this.listeners]) l();
   }
 
-  /** Concurrent triggers share the lookup. A known release can be shown as soon as the window returns, even offline. */
-  async check(): Promise<void> {
+  /**
+   * Concurrent triggers share the lookup. A known release can be shown as soon as the window returns, even offline.
+   * `onReturn`: the window came back; skip the lookup if GitHub answered a moment ago.
+   */
+  async check(options: { onReturn?: boolean } = {}): Promise<void> {
     if (this.fromStore) return;
     const cached = this.showPendingIfVisible();
+    const fresh = this.fetchedAt !== null && performance.now() - this.fetchedAt < RECHECK_ON_RETURN_MS;
+    if (options.onReturn && fresh && !this.inFlight) {
+      await cached;
+      return;
+    }
     this.inFlight ??= this.fetchLatest()
       .then(() => this.showPendingIfVisible())
       .finally(() => {
@@ -81,6 +99,7 @@ export class UpdateChecker {
         headers: { Accept: 'application/vnd.github+json' },
       });
       if (!res.ok) return;
+      this.fetchedAt = performance.now();
       const release = parseLatestRelease(JSON.parse(res.body));
       if (release) await this.updateLatest(release);
     } catch {

@@ -669,6 +669,17 @@ async function main() {
     'a notification tap that starts the app opens the whisper',
     await waitFor(() => R("return c.getActiveWindow().name === 'coldwhisperer'"), 20000),
   );
+  // Later, the page is rebuilt (or Android restores DGGr): that old tap must not open the whisper again.
+  await R("c.windowToFront('main'); return true");
+  crashRenderer();
+  await wait(2000);
+  await reattach();
+  await wait(3000); // the launch notification would be taken right after the chat starts
+  check(
+    'a restored app does not reopen the whisper from the notification that started it',
+    await R("return c.getActiveWindow() === c.mainWindow && !c.windows.has('coldwhisperer')"),
+    await R('return c.getActiveWindow().name'),
+  );
 
   const fonts = await R(`const before = c.str('fontscale');
     const size = (v) => { c.set('fontscale', v, false); return parseFloat(getComputedStyle(document.body).fontSize); };
@@ -761,6 +772,18 @@ async function main() {
   const closed = await pressBack(() => R("return !document.querySelector('.update-dialog')"));
   check('updates: back closes the pop-up and keeps the app open', closed && resumed());
   check('updates: the pop-up is remembered', (await R('return (await b.prefs.get()).releaseNotified')) === 'v99.0.0');
+  // Leaving and coming back right after a lookup doesn't ask GitHub again (rate limit, shared mobile IPs).
+  const beforeReturn = await R('return window.__releaseTest.requests');
+  shell('input keyevent 3');
+  await waitFor(() => R('return (await b.appInfo()).visible === false'), 8000);
+  shell(`am start -n ${APP}/.MainActivity`);
+  await waitFor(() => resumed(), 10000);
+  await wait(2000);
+  const afterReturn = await R('return window.__releaseTest.requests');
+  check('updates: coming straight back doesn’t look up GitHub again', afterReturn === beforeReturn, {
+    beforeReturn,
+    afterReturn,
+  });
   const beforeSettings = await R(`const count = window.__releaseTest.requests;
     c.menus.get('settings').show(); return count;`);
   const checkedSettings = await waitFor(() => R(`return window.__releaseTest.requests > ${beforeSettings}`), 5000);

@@ -89,7 +89,7 @@ If an emote or flair stylesheet fails to load, the last working stylesheet stays
 
 ### New-version notices
 
-`ui/update-check.ts` checks GitHub for the latest release shortly after startup, every six hours, when the desktop window reopens or Android resumes, and when Settings opens. Overlapping checks share one request to the allowlisted `api.github.com` endpoint. `core/releases.ts` compares versions, reads the release summary and builds the release link from the tag.
+`ui/update-check.ts` checks GitHub for the latest release shortly after startup, every six hours, when the desktop window reopens or Android resumes, and when Settings opens. Overlapping checks share one request to the allowlisted `api.github.com` endpoint. On Android, a resumed app looks up GitHub again only if the last answer is over 10 minutes old (a release already known is shown at once); GitHub allows 60 anonymous requests an hour per IP address, which mobile networks share. `core/releases.ts` compares versions, reads the release summary and builds the release link from the tag.
 
 A release found while the app is hidden waits for the window to become visible. Showing the pop-up records its tag in `AppPrefs.releaseNotified`, so opening Settings, reopening the window or restarting DGGr can announce each release only once. The banner and download link stay in Settings while a newer release is available.
 
