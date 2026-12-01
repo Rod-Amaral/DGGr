@@ -45,6 +45,7 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
     - Don't send whispers, chat lines, votes or mod actions to the real chat, not even "just a test".
     - Logged-in behaviour is checked by the user. Give them a short manual checklist (see Definition of done).
     - Don't drive the user's own phone or take screenshots of it while they use it (it can show secrets). Automated Android checks run in an emulator (`npm run android:selftest`), or on a phone the user has set aside for testing (`node scripts/android-selftest.mjs --serial <serial> --test-device`). Never on their personal phone.
+    - The Samsung Galaxy A15 (`SM_A155F`) is the default designated phone for physical testing. Identify it with `adb devices -l` before selecting its serial. The full Android self-test uninstalls DGGr and clears its app data.
 12. **User settings, preferences and skins persist.** Anything the user chooses or changes must still be the same when they close the app and open it again, on desktop and Android. That includes chat settings, app preferences, the skin in use, and the user's own skins and their edits. Saving them durably and restoring them on the next start is required; nothing may "reset on restart".
     - **Chat settings:** `core/settings.ts`, kept in the app's localStorage and synced to the dgg profile.
     - **App-only preferences:** a field in `WindowSettings`/`AppPrefs` in `src/main/main.ts`, saved to `window-settings.json`. On Android: `src/android/prefs.ts`.
