@@ -15,6 +15,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Android: switching networks (Wi-Fi to mobile data, or back after a drop) reconnects at once, instead of the chat looking connected but frozen until the old connection timed out.
 - Android: switching away from the app and back no longer fills the chat with "Disconnected." / "Connecting …" / "Connected as …" lines. A reconnect that fails is still shown.
 - Android: the login session survives the page being rebuilt, and refusing notifications no longer brings the permission dialog back on every start (it's asked when you turn on "Stay connected" or a notification).
+- Android: reopening the app after Android had closed it in the background no longer jumps back into the whisper from the notification that first opened it.
+- Android: coming back to the app checks GitHub for updates at most every 10 minutes, so frequent app switching can't use up GitHub's limit on mobile networks.
 - Windows: at display scales like 125 %, chat windows no longer come back a few pixels wider after every restart.
 
 ## [3.5.0] - 2026-11-30

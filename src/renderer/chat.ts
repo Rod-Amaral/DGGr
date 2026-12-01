@@ -249,7 +249,9 @@ export class Chat implements RenderContext {
   async start(): Promise<void> {
     this.status('Welcome to chat!');
     void this.skins.load();
-    this.bridge.onWindowShown(() => void this.updates.check());
+    // Android: back to the app, often many times an hour; the lookup is limited (update-check.ts).
+    const android = document.documentElement.classList.contains('platform-android');
+    this.bridge.onWindowShown(() => void this.updates.check({ onReturn: android }));
     this.updates.start();
     this.source.beforeConnect = async (isCurrent) => {
       const previousKey = this.config.cacheKey;

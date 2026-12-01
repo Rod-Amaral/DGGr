@@ -25,6 +25,15 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // A restored activity (Android closed DGGr in the background, or the page
+        // was rebuilt) gets the intent it was first opened with. If that was a
+        // notification tap, it was handled back then: don't open that whisper or
+        // mention again hours later.
+        if (savedInstanceState != null && getIntent() != null) {
+            getIntent().removeExtra(DggNativePlugin.EXTRA_KIND);
+            getIntent().removeExtra(DggNativePlugin.EXTRA_NICK);
+            getIntent().removeExtra(DggNativePlugin.EXTRA_REF);
+        }
         registerPlugin(DggNativePlugin.class);
         super.onCreate(savedInstanceState);
         // Debug builds only: lets developers inspect the web view (chrome://inspect). Release builds stay closed.
