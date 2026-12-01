@@ -1,6 +1,6 @@
 # DGGr privacy policy
 
-_Last updated: 30 November 2026_
+_Last updated: 1 December 2026_
 
 DGGr is an unofficial desktop and Android client for destiny.gg chat. It isn't made by or affiliated with destiny.gg.
 
@@ -12,6 +12,7 @@ DGGr is an unofficial desktop and Android client for destiny.gg chat. It isn't m
 - **Chat settings:** stored locally. When you're logged in, they're also saved to your destiny.gg profile, as the website's own chat does.
 - **App preferences, skins and window positions:** stored locally only.
 - **Recent chat and emote data:** cached locally so the app starts faster.
+- **The message you're writing (Android):** while you're away from the app, an unsent message is kept in the app's private storage so it's still there if Android closes DGGr. It's deleted when you send or clear it.
 
 Log out from the app to remove your login. Uninstalling DGGr removes everything it stored on your device.
 

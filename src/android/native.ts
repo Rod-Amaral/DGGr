@@ -71,6 +71,10 @@ export interface DggNativePlugin {
     listener: (e: { active: boolean; wasPaused?: boolean; reopened?: boolean; silentMs?: number }) => void,
   ): Promise<PluginListenerHandle>;
 
+  /** The unsent message while the app is in the background (src/android/draft.ts); "" deletes it. */
+  draftSet(options: { text: string }): Promise<void>;
+  draftGet(): Promise<{ text: string }>;
+
   /** Durable copy of the web view's localStorage (src/android/storage.ts). */
   storageGetAll(): Promise<{ items: Record<string, string>; removed: string[] }>;
   storageSet(options: { key: string; value: string }): Promise<void>;

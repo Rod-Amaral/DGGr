@@ -25,6 +25,7 @@ import { MAX_IMAGE_BYTES, SKIN_ID_RE, skinFileName, sniffImageMime, type SkinIma
 import { showLoginDialog } from './login-dialog';
 import { loadPrefs, savePrefs } from './prefs';
 import { reconnectOnReturn } from './resume';
+import { draftToKeep, draftToRestore } from './draft';
 
 const DGG_ORIGIN = 'https://www.destiny.gg';
 
@@ -36,6 +37,20 @@ let networkOnline = true;
 // the background (MainActivity, after Android reclaimed the renderer) learns
 // that before the chat starts.
 let appActive = true;
+
+/**
+ * Puts back the message that was being written when Android closed DGGr
+ * (main.ts, right after boot). The stored copy is deleted once DGGr is on
+ * screen; a page started in the background keeps it until then.
+ */
+export async function restoreDraft(): Promise<void> {
+  const chat = window.__dggChat;
+  if (!chat) return;
+  const saved = await DggNative.draftGet().catch(() => ({ text: '' }));
+  const text = draftToRestore(chat.input.el.value, String(saved.text ?? ''));
+  if (text !== null) chat.input.setValue(text);
+  if (appActive) void DggNative.draftSet({ text: '' }).catch(() => {});
+}
 
 /** Gives the chat what the native side reported before it started (main.ts, right after boot). */
 export function syncChat(): void {
@@ -95,6 +110,8 @@ export function createAndroidBridge(): DesktopBridge {
     const chat = window.__dggChat;
     if (!chat) return;
     chat.setAppActive(e.active);
+    // The unsent message is kept natively only while DGGr is away (draft.ts).
+    void DggNative.draftSet({ text: e.active ? '' : draftToKeep(chat.input.el.value) }).catch(() => {});
     if (!e.active) {
       if (!prefs.closeToTray) chat.pauseConnection(); // stop retry timers too
       return;

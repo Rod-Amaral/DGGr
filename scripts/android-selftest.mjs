@@ -978,6 +978,39 @@ async function main() {
   );
   if (/permissioncontroller|GrantPermissions/i.test(focus)) shell('input keyevent 4');
   shell(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`);
+
+  // The message being written survives Android closing the app while you're away,
+  // and is stored only while away (PRIVACY.md).
+  const draftText = 'half-written message before Android closed DGGr';
+  const storedDraft = 'return (await Capacitor.Plugins.DggNative.draftGet()).text';
+  await R(`c.input.setValue(${JSON.stringify(draftText)}); return true`);
+  shell('input keyevent 3');
+  const draftSaved = await waitFor(async () => (await R(storedDraft)) === draftText, 10000);
+  shell(`am force-stop ${APP}`);
+  pid = await launch();
+  const draftBack = await waitFor(() => R(`return c.input.el.value === ${JSON.stringify(draftText)}`), 10000);
+  check('an unsent message comes back after Android closed the app', draftSaved && draftBack, {
+    draftSaved,
+    draftBack,
+  });
+  check(
+    'the stored copy is deleted once the app is back',
+    await waitFor(async () => (await R(storedDraft)) === '', 5000),
+  );
+  await R("c.input.setValue(''); return true");
+  shell('input keyevent 3');
+  await waitFor(() => R('return (await b.appInfo()).visible === false'), 8000);
+  await wait(1000);
+  const blankStored = await R(storedDraft);
+  shell(`am force-stop ${APP}`);
+  pid = await launch();
+  check(
+    'an empty input stores nothing and restores nothing',
+    blankStored === '' && (await R("return c.input.el.value === ''")),
+    {
+      blankStored,
+    },
+  );
   await waitFor(() => R('return c.skins.isLoaded'), 10000);
   const skinAfter = await R(
     "return { id: c.skins.active.id, accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() }",

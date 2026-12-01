@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 12+: cloud backup and device transfer keep settings, never the destiny.gg login
-     (cookies / login key in dggr_cookies). Log in again on a new phone (e.g. Scan from desktop). -->
+     (cookies / login key in dggr_cookies) or an unsent message (dggr_draft). Log in again on a new phone (e.g. Scan from desktop). -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="dggr_cookies.xml" />
+        <exclude domain="sharedpref" path="dggr_draft.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="dggr_cookies.xml" />
+        <exclude domain="sharedpref" path="dggr_draft.xml" />
     </device-transfer>
 </data-extraction-rules>
