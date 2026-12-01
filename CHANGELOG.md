@@ -4,6 +4,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Android: the message you were writing is still there if Android closed DGGr while you were in another app.
+- Privacy policy: says that, on Android, an unsent message is kept on the phone while you're away from the app.
+
 ### Changed
 
 - Privacy policy: lists the permissions the Android app asks for and why.

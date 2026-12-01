@@ -11,6 +11,7 @@ The Android app reuses the chat client unchanged. Only the platform layer is new
   - `bridge.ts` implements `window.dggDesktop` (the `DesktopBridge` contract from `src/shared/ipc.ts`), so the chat client doesn't know it's on a phone.
   - `native.ts` is the typed handle to the native plugin.
   - `login-dialog.ts` is the login sheet (login key or session cookies).
+  - `draft.ts` decides what of the unsent message to keep while the app is away, and when to put it back.
   - `resume.ts` decides whether to reconnect when the app comes back on screen.
   - `back.ts` makes the Android back gesture close the innermost sheet, menu or whisper before leaving the app.
   - `prefs.ts` holds app-only preferences (rule 12: written on every change, validated on load).
@@ -27,7 +28,8 @@ The Android app reuses the chat client unchanged. Only the platform layer is new
 Storage and backup:
 
 - **Settings:** chat settings and app preferences live in the WebView's `localStorage`. `src/android/storage.ts` mirrors writes and deletions to native storage (`dggr_webstorage`, written at once) and restores them before the chat starts. This preserves the latest choices and keeps deleted values from reappearing if the WebView was stopped before it flushed its storage.
-- **Backup:** Android backup and device transfer include settings, but never the destiny.gg login (`dggr_cookies`). See `res/xml/backup_rules.xml` and `data_extraction_rules.xml`.
+- **Unsent message:** when DGGr leaves the screen, a message being written is saved natively (`draftSet`, its own `dggr_draft` file), so it's back in the input if Android closed the app meanwhile (`src/android/draft.ts`, `restoreDraft` in `bridge.ts`). It's deleted as soon as DGGr is on screen again: the text is in the input by then. Covered by [PRIVACY.md](../PRIVACY.md).
+- **Backup:** Android backup and device transfer include settings, but never the destiny.gg login (`dggr_cookies`) or an unsent message (`dggr_draft`). See `res/xml/backup_rules.xml` and `data_extraction_rules.xml`.
 
 Security properties carried over from desktop:
 

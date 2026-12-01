@@ -615,6 +615,36 @@ public class DggNativePlugin extends Plugin {
         call.resolve(r);
     }
 
+    // ------------------------------------------------------------------ draft
+
+    /**
+     * The message being written, kept only while DGGr is in the background so it
+     * survives Android closing the app (src/android/draft.ts). Its own file,
+     * excluded from backup and device transfer (res/xml). The page deletes it
+     * once DGGr is back on screen.
+     */
+    private SharedPreferences draftStore() {
+        return getContext().getSharedPreferences("dggr_draft", Context.MODE_PRIVATE);
+    }
+
+    /** Saves the unsent message; an empty text deletes it. */
+    @PluginMethod
+    public void draftSet(PluginCall call) {
+        String text = call.getString("text", "");
+        if (text == null || text.isEmpty() || text.length() > 8192) draftStore().edit().clear().commit();
+        else draftStore().edit().putString("text", text).commit();
+        call.resolve();
+    }
+
+    /** The saved message ("" if none). */
+    @PluginMethod
+    public void draftGet(PluginCall call) {
+        String text = draftStore().getString("text", "");
+        JSObject r = new JSObject();
+        r.put("text", text == null ? "" : text);
+        call.resolve(r);
+    }
+
     @PluginMethod
     public void storageSet(PluginCall call) {
         String key = call.getString("key");
