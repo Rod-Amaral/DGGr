@@ -8,6 +8,12 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 - Privacy policy: lists the permissions the Android app asks for and why.
 
+### Fixed
+
+- Android: reopening the app after a long time no longer crashes it or shows a broken page when Android had reclaimed the web view's memory. DGGr rebuilds the page and reconnects.
+- Android: with "Stay connected in the background", a connection that died silently while the phone slept is replaced as soon as you open the app, instead of the chat looking connected but frozen for up to a minute.
+- Android: switching networks (Wi-Fi to mobile data, or back after a drop) reconnects at once, instead of the chat looking connected but frozen until the old connection timed out.
+
 ## [3.5.0] - 2026-11-30
 
 ### Summary

@@ -56,15 +56,19 @@ export interface DggNativePlugin {
 
   /** Whether the device has a network connection now. */
   networkState(): Promise<{ online: boolean }>;
-  /** The device lost its network or got one back. */
-  addListener(event: 'network', listener: (e: { online: boolean }) => void): Promise<PluginListenerHandle>;
+  /** The device lost its network or got one back; `changed`: a different network than before. */
+  addListener(event: 'network', listener: (e: { online: boolean; changed?: boolean }) => void): Promise<PluginListenerHandle>;
 
   /** The user's "Stay connected in the background" choice. */
   setBackgroundMode(options: { stayConnected: boolean }): Promise<void>;
-  /** The app went to the background (`active: false`) or came back. */
+  /**
+   * The app went to the background (`active: false`) or came back. Coming back,
+   * `silentMs` is how long the open socket has had nothing from the server.
+   * Kept until the page listens (a page rebuilt in the background learns it's there).
+   */
   addListener(
     event: 'appState',
-    listener: (e: { active: boolean; wasPaused?: boolean; reopened?: boolean }) => void,
+    listener: (e: { active: boolean; wasPaused?: boolean; reopened?: boolean; silentMs?: number }) => void,
   ): Promise<PluginListenerHandle>;
 
   /** Durable copy of the web view's localStorage (src/android/storage.ts). */
