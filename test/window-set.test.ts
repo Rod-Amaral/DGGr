@@ -6,6 +6,7 @@ import {
   NotificationDeduper,
   parseExtraWindows,
   parseWindowState,
+  roundingCorrection,
 } from '../src/main/window-set';
 
 describe('saved chat windows', () => {
@@ -65,5 +66,27 @@ describe('notifications from several windows', () => {
     expect(d.accept('mention|a|hi', 100)).toBe(false);
     expect(d.accept('mention|a|other', 100)).toBe(true);
     expect(d.accept('mention|a|hi', 5000)).toBe(true);
+  });
+});
+
+describe('window size rounding at fractional display scales', () => {
+  it('leaves a window that got the size it asked for', () => {
+    expect(roundingCorrection({ width: 500, height: 640 }, { width: 500, height: 640 })).toBeNull();
+  });
+
+  it('takes the rounding error off (125 %: 500 px came out 504)', () => {
+    expect(roundingCorrection({ width: 500, height: 640 }, { width: 504, height: 640 })).toEqual({
+      width: 496,
+      height: 640,
+    });
+    expect(roundingCorrection({ width: 457, height: 611 }, { width: 459, height: 612 })).toEqual({
+      width: 455,
+      height: 610,
+    });
+  });
+
+  it('ignores large differences, which are not rounding', () => {
+    expect(roundingCorrection({ width: 2400, height: 1600 }, { width: 1920, height: 1040 })).toBeNull();
+    expect(roundingCorrection({ width: 500, height: 640 }, { width: 500, height: 700 })).toBeNull();
   });
 });
