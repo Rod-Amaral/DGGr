@@ -31,6 +31,8 @@ DGGr measures the five-second threshold with a monotonic clock, so wall-clock ad
 
 **Stale socket (deviation, Android):** an open connection is replaced without waiting for a failed ping when the device switches to a different network, or when DGGr comes back on screen and the socket has had nothing from the server for a minute or more (`src/android/resume.ts`). Either way the reconnect replays history, so nothing is lost.
 
+**Quiet reconnects (deviation, Android):** closing the connection because the app left the screen, and reconnecting on return or after a network switch, don't add the official client's "Disconnected.", "Connecting to …" and "Connected as …" lines (`Chat.pauseConnection`, `Chat.reconnect({ quiet: true })`). They're deliberate, and a red "Disconnected." as the newest line after every app switch looked like a fault. A reconnect that fails (a retry is scheduled) or finds no network is reported as usual.
+
 DGGr reports an intentional disconnect and clears the connection state in the shared client. Both transports close silently on request. DGGr also discards any connection still waiting on client configuration.
 
 ## Frames

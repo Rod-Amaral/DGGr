@@ -132,31 +132,44 @@ public class DggNativePlugin extends Plugin {
      * background: no connection in the default mode, and the new page must
      * know it isn't on screen.
      */
+    private static OkHttpClient sharedPlain;
+    private static OkHttpClient sharedWithCookies;
+    private static OkHttpClient sharedUploads;
+
     private static Boolean carriedVisible = null;
     private static boolean carriedPaused = false;
 
     @Override
     public void load() {
-        jar = new DggCookieJar(getContext());
+        jar = DggCookieJar.shared(getContext());
         try {
             // The system WebView's own user agent, without the "wv" marker (like the desktop app drops "Electron").
             userAgent = WebSettings.getDefaultUserAgent(getContext()).replace("; wv)", ")");
         } catch (Exception ignored) {
             userAgent = "";
         }
-        plain = new OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .callTimeout(20, TimeUnit.SECONDS)
-                .pingInterval(30, TimeUnit.SECONDS)
-                .build();
-        withCookies = plain.newBuilder().cookieJar(jar).build();
-        // Uploads can be large and slow on mobile data: no overall time limit.
-        uploads = plain.newBuilder()
-                .callTimeout(0, TimeUnit.SECONDS)
-                .writeTimeout(120, TimeUnit.SECONDS)
-                .readTimeout(120, TimeUnit.SECONDS)
-                .build();
+        synchronized (DggNativePlugin.class) {
+            // Shared by every plugin instance in the process, like the cookie jar
+            // (one connection pool and thread pool, not a new set per rebuild).
+            if (sharedPlain == null) {
+                sharedPlain = new OkHttpClient.Builder()
+                        .connectTimeout(15, TimeUnit.SECONDS)
+                        .readTimeout(20, TimeUnit.SECONDS)
+                        .callTimeout(20, TimeUnit.SECONDS)
+                        .pingInterval(30, TimeUnit.SECONDS)
+                        .build();
+                sharedWithCookies = sharedPlain.newBuilder().cookieJar(jar).build();
+                // Uploads can be large and slow on mobile data: no overall time limit.
+                sharedUploads = sharedPlain.newBuilder()
+                        .callTimeout(0, TimeUnit.SECONDS)
+                        .writeTimeout(120, TimeUnit.SECONDS)
+                        .readTimeout(120, TimeUnit.SECONDS)
+                        .build();
+            }
+            plain = sharedPlain;
+            withCookies = sharedWithCookies;
+            uploads = sharedUploads;
+        }
         if (carriedVisible != null) {
             visible = carriedVisible;
             paused = carriedPaused;
@@ -1175,11 +1188,18 @@ public class DggNativePlugin extends Plugin {
 
     // ------------------------------------------------------------- background
 
-    /** Called by the web side with the user's choice (on start and when it changes). */
+    /**
+     * Called by the web side with the user's choice (on start and when it
+     * changes). The notification permission is asked for only when the user
+     * turns the option on (`ask`), not on every start: a refusal would bring
+     * the dialog back each time, and a page rebuilt in the background must not
+     * show one at all.
+     */
     @PluginMethod
     public void setBackgroundMode(PluginCall call) {
         stayConnected = Boolean.TRUE.equals(call.getBoolean("stayConnected", false));
-        if (stayConnected && Build.VERSION.SDK_INT >= 33 && getActivity() != null
+        boolean ask = Boolean.TRUE.equals(call.getBoolean("ask", false));
+        if (stayConnected && ask && Boolean.TRUE.equals(visible) && Build.VERSION.SDK_INT >= 33 && getActivity() != null
                 && ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
             // The required "connected" notification; the service runs even if the user says no.

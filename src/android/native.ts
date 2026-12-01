@@ -59,8 +59,8 @@ export interface DggNativePlugin {
   /** The device lost its network or got one back; `changed`: a different network than before. */
   addListener(event: 'network', listener: (e: { online: boolean; changed?: boolean }) => void): Promise<PluginListenerHandle>;
 
-  /** The user's "Stay connected in the background" choice. */
-  setBackgroundMode(options: { stayConnected: boolean }): Promise<void>;
+  /** The user's "Stay connected in the background" choice; `ask`: they just turned it on (asks for notifications). */
+  setBackgroundMode(options: { stayConnected: boolean; ask?: boolean }): Promise<void>;
   /**
    * The app went to the background (`active: false`) or came back. Coming back,
    * `silentMs` is how long the open socket has had nothing from the server.
