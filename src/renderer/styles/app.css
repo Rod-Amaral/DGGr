@@ -2443,3 +2443,52 @@ a {
 .setting.skin-pick select {
   flex: 1;
 }
+
+/* Settings › Power user: each chat's connection state. */
+.other-chats-connection {
+  margin: 2px 0 4px;
+  font-size: 0.85em;
+}
+.other-chats-connection:empty {
+  display: none;
+}
+.other-chats-connection[data-state='live'] {
+  color: var(--success, #3fb950);
+}
+.other-chats-connection[data-state='error'] {
+  color: var(--danger, #f85149);
+}
+.other-chats-connection[data-state='waiting'],
+.other-chats-connection[data-state='connecting'],
+.other-chats-connection[data-state='off'] {
+  color: var(--text-muted);
+}
+
+/* Settings › Power user: the folded "How to get your keys" guides. */
+.other-chat-guide {
+  margin: 4px 0 6px;
+  font-size: 0.9em;
+}
+.other-chat-guide summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.other-chat-guide ol {
+  margin: 6px 0 4px;
+  padding-left: 20px;
+}
+.other-chat-guide li {
+  margin: 3px 0;
+  line-height: 1.4;
+}
+.other-chat-guide code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  user-select: all;
+  word-break: break-all;
+}
+.btn.btn-small {
+  padding: 1px 6px;
+  font-size: 0.85em;
+}

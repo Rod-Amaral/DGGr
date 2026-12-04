@@ -34,6 +34,20 @@ export interface YouTubeChatPrefs {
   mode: 'mine' | 'stream';
   /** Video id of the live stream, for mode 'stream'. */
   stream: string;
+  /**
+   * Seconds between checks for new messages (at least; YouTube may ask for
+   * longer). Each check costs 5 of the user's 10,000 daily quota units.
+   */
+  pollSeconds: YouTubePollSeconds;
+}
+
+export const YOUTUBE_POLL_SECONDS = [5, 10, 20, 30] as const;
+export type YouTubePollSeconds = (typeof YOUTUBE_POLL_SECONDS)[number];
+
+/** Roughly how many hours of reading the daily quota covers at this interval (5 units a check). */
+export function youtubeHoursPerDay(pollSeconds: number, dailyUnits = 10_000): number {
+  const unitsPerHour = (3600 / pollSeconds) * 5;
+  return Math.floor((dailyUnits / unitsPerHour) * 10) / 10;
 }
 
 export interface ExternalChatPrefs {
@@ -46,12 +60,19 @@ export interface ExternalChatPrefs {
 export const DEFAULT_EXTERNAL_CHATS: ExternalChatPrefs = {
   powerUser: false,
   kick: { show: false, send: false, mode: 'channel', channel: '' },
-  youtube: { show: false, send: false, mode: 'stream', stream: '' },
+  youtube: { show: false, send: false, mode: 'stream', stream: '', pollSeconds: 10 },
 };
 
 /** Kick channel slugs: letters, digits, `_` and `-`; the public API allows 25 characters. */
 const KICK_SLUG = /^[A-Za-z0-9_-]{1,25}$/;
 const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+
+/**
+ * Where Kick sends the browser back after the user signs in (phase 4: DGGr
+ * listens on this port on 127.0.0.1). It must match the redirect URL in the
+ * user's Kick app exactly, so the setup guide in Settings shows this value.
+ */
+export const KICK_REDIRECT_URI = 'http://localhost:47821/callback';
 
 export function isKickChannel(value: unknown): value is string {
   return typeof value === 'string' && KICK_SLUG.test(value);
@@ -124,6 +145,9 @@ export function parseExternalChats(value: unknown): ExternalChatPrefs {
       send: bool(youtube.send, d.youtube.send),
       mode: youtube.mode === 'mine' || youtube.mode === 'stream' ? youtube.mode : d.youtube.mode,
       stream: typeof youtube.stream === 'string' && YOUTUBE_VIDEO_ID.test(youtube.stream) ? youtube.stream : '',
+      pollSeconds: (YOUTUBE_POLL_SECONDS as readonly unknown[]).includes(youtube.pollSeconds)
+        ? (youtube.pollSeconds as YouTubePollSeconds)
+        : d.youtube.pollSeconds,
     },
   };
 }
@@ -132,6 +156,22 @@ export function parseExternalChats(value: unknown): ExternalChatPrefs {
 export function shownSources(prefs: ExternalChatPrefs): ChatSourceId[] {
   if (!prefs.powerUser) return ['dgg'];
   return ['dgg', ...EXTERNAL_SOURCES.filter((s) => prefs[s].show)];
+}
+
+/** How a chat's connection is doing, for Settings and the chat's info lines. */
+export interface ExternalStatus {
+  source: ExternalSourceId;
+  /** off: not running. connecting/live: as said. waiting: no live chat right now, checking again. error: needs the user. */
+  state: 'off' | 'connecting' | 'live' | 'waiting' | 'error';
+  /** One plain sentence for the user. */
+  detail: string;
+}
+
+export function parseExternalStatus(value: unknown): ExternalStatus | null {
+  const v = record(value);
+  if (v.source !== 'kick' && v.source !== 'youtube') return null;
+  if (!['off', 'connecting', 'live', 'waiting', 'error'].includes(v.state as string)) return null;
+  return { source: v.source, state: v.state as ExternalStatus['state'], detail: cleanText(v.detail, 300) };
 }
 
 // ---------------------------------------------------------------------------

@@ -5,8 +5,12 @@
 
 import {
   DEFAULT_EXTERNAL_CHATS,
+  KICK_REDIRECT_URI,
   parseKickChannel,
+  parseExternalStatus,
   parseYouTubeStream,
+  YOUTUBE_POLL_SECONDS,
+  youtubeHoursPerDay,
   type ExternalChatPrefs,
   type ExternalKeyField,
   type ExternalSourceId,
@@ -15,7 +19,75 @@ import type { AppPrefs, DesktopBridge } from '../../../shared/ipc';
 import { h } from '../dom';
 
 const KICK_DEVELOPER_PAGE = 'https://kick.com/settings/developer';
+const GOOGLE_NEW_PROJECT = 'https://console.cloud.google.com/projectcreate';
+const GOOGLE_YOUTUBE_API = 'https://console.cloud.google.com/apis/library/youtube.googleapis.com';
 const GOOGLE_CREDENTIALS_PAGE = 'https://console.cloud.google.com/apis/credentials';
+const GOOGLE_CONSENT_SCREEN = 'https://console.cloud.google.com/apis/credentials/consent';
+
+/** One step of a setup guide: text, buttons that open a page, and values to copy. */
+type GuidePart = string | { open: string; url: string } | { copy: string } | { b: string };
+
+const KICK_GUIDE: GuidePart[][] = [
+  [
+    'Turn on two-factor authentication for your Kick account (Kick › Settings › Security). Kick needs it before you can create an app.',
+  ],
+  ['Open ', { open: 'Kick developer settings', url: KICK_DEVELOPER_PAGE }, ' and create an app.'],
+  [{ b: 'Application name:' }, ' letters and numbers only, no spaces. For example ', { b: 'DGGrPersonal' }, '.'],
+  [{ b: 'Redirect URL:' }, ' ', { copy: KICK_REDIRECT_URI }],
+  [
+    { b: 'Scopes:' },
+    ' tick ',
+    { b: 'Read channel information' },
+    ', ',
+    { b: 'Write to Chat feed' },
+    ' and ',
+    { b: 'Subscribe to events' },
+    '. “Read user information” is always on. Leave the rest off.',
+  ],
+  [
+    { b: 'Webhooks:' },
+    ' leave them off for now. Reading Kick chat will need a public address from a tunnel such as Cloudflare Tunnel or ngrok; DGGr will explain it when Kick reading arrives.',
+  ],
+  [
+    'Create the app. Copy its ',
+    { b: 'Client ID' },
+    ' and ',
+    { b: 'Client Secret' },
+    ' below and click Save Kick keys.',
+  ],
+];
+const KICK_GUIDE_NOTE =
+  'Treat the client secret like a password. If it leaks, regenerate it on Kick and save the new one here.';
+
+const YOUTUBE_GUIDE: GuidePart[][] = [
+  ['Create a Google Cloud project (', { open: 'new project', url: GOOGLE_NEW_PROJECT }, '), or pick one you have.'],
+  ['Open ', { open: 'YouTube Data API v3', url: GOOGLE_YOUTUBE_API }, ' and click ', { b: 'Enable' }, '.'],
+  [
+    'In ',
+    { open: 'Credentials', url: GOOGLE_CREDENTIALS_PAGE },
+    ', choose ',
+    { b: 'Create credentials › API key' },
+    '. Copy the key (it starts with “AIza”) into ',
+    { b: 'API key' },
+    ' below and click Save YouTube keys.',
+  ],
+  [
+    'Recommended: edit the key, choose ',
+    { b: 'Restrict key' },
+    ' under API restrictions and tick only YouTube Data API v3. A leaked key then can’t be used for anything else.',
+  ],
+  ['Paste a live stream’s link into ', { b: 'Stream' }, ', press Enter, and tick Show YouTube chat.'],
+  [
+    { b: 'For sending (comes later):' },
+    ' set up the ',
+    { open: 'OAuth consent screen', url: GOOGLE_CONSENT_SCREEN },
+    ' (External, with yourself as a test user), then in Credentials choose ',
+    { b: 'Create credentials › OAuth client ID › Desktop app' },
+    ' and copy its client ID and secret below.',
+  ],
+];
+const YOUTUBE_GUIDE_NOTE =
+  'Each project gets 10,000 quota units a day; reading uses 5 per check. While the project is in “Testing”, Google ends your sign-in every 7 days.';
 
 interface KeyInput {
   field: ExternalKeyField;
@@ -33,6 +105,17 @@ export class OtherChatsSection {
   private readonly showYouTube = h('input', { type: 'checkbox', name: 'app-youtube-show' });
   private readonly kickChannel = this.textInput('app-kick-channel', 'Channel name or kick.com link');
   private readonly youtubeStream = this.textInput('app-youtube-stream', 'Live stream link or video id');
+  private readonly pollSelect = h(
+    'select',
+    { class: 'form-control', name: 'app-youtube-poll' },
+    YOUTUBE_POLL_SECONDS.map((sec) =>
+      h('option', { value: String(sec) }, `${sec} seconds (about ${youtubeHoursPerDay(sec)} hours a day)`),
+    ),
+  );
+  private readonly connection: Record<ExternalSourceId, HTMLElement> = {
+    kick: h('p', { class: 'other-chats-connection', role: 'status', dataset: { state: 'off' } }),
+    youtube: h('p', { class: 'other-chats-connection', role: 'status', dataset: { state: 'off' } }),
+  };
   private readonly keyInputs: KeyInput[] = [];
   private readonly status: Record<ExternalSourceId, HTMLElement> = {
     kick: h('p', { class: 'muted small other-chats-status', role: 'status' }),
@@ -49,12 +132,18 @@ export class OtherChatsSection {
     );
     this.commitOnEnter(this.kickChannel, () => this.saveKickChannel());
     this.commitOnEnter(this.youtubeStream, () => this.saveYouTubeStream());
+    this.pollSelect.addEventListener('change', () => {
+      const sec = Number(this.pollSelect.value);
+      const pollSeconds = YOUTUBE_POLL_SECONDS.find((s) => s === sec);
+      if (pollSeconds) this.update({ youtube: { ...this.prefs.youtube, pollSeconds } });
+    });
+    bridge.externalChats?.onStatus((st) => this.showStatus(st));
 
     this.details.append(
       h(
         'p',
         { class: 'muted small' },
-        'Kick and YouTube chat use their official APIs with keys you create yourself. DGGr ships no keys of its own, and yours stay on this computer, encrypted. Connecting to Kick and YouTube comes in a later update; for now DGGr saves your choices and keys.',
+        'Kick and YouTube chat use their official APIs with keys you create yourself. DGGr ships no keys of its own, and yours stay on this computer, encrypted. YouTube chat can be read now; Kick and sending messages come in later updates.',
       ),
       this.serviceBlock(
         'kick',
@@ -65,23 +154,33 @@ export class OtherChatsSection {
           ['kickClientId', 'Client ID'],
           ['kickClientSecret', 'Client secret'],
         ],
-        'Create an app in Kick › Settings › Developer (needs 2FA). Its client ID and secret go here.',
-        KICK_DEVELOPER_PAGE,
-        'Open Kick developer settings',
+        this.guide('How to get your Kick keys', KICK_GUIDE, KICK_GUIDE_NOTE),
       ),
       this.serviceBlock(
         'youtube',
         'YouTube',
         this.showYouTube,
-        h('label', { class: 'setting text' }, h('span', null, 'Stream'), this.youtubeStream),
+        h(
+          'div',
+          null,
+          h('label', { class: 'setting text' }, h('span', null, 'Stream'), this.youtubeStream),
+          h(
+            'label',
+            {
+              class: 'setting select',
+              title:
+                'Each check uses 5 of your project’s 10,000 daily quota units. YouTube may ask DGGr to wait longer.',
+            },
+            h('span', null, 'Check for new messages every'),
+            this.pollSelect,
+          ),
+        ),
         [
           ['youtubeApiKey', 'API key'],
           ['youtubeClientId', 'OAuth client ID'],
           ['youtubeClientSecret', 'OAuth client secret'],
         ],
-        'In a Google Cloud project, turn on the YouTube Data API v3 and create an API key (reading) and a “Desktop app” OAuth client (sending, later). Each project gets 10,000 quota units a day.',
-        GOOGLE_CREDENTIALS_PAGE,
-        'Open Google Cloud credentials',
+        this.guide('How to get your YouTube keys', YOUTUBE_GUIDE, YOUTUBE_GUIDE_NOTE),
       ),
     );
     this.el = h(
@@ -113,6 +212,19 @@ export class OtherChatsSection {
     for (const k of this.keyInputs) {
       k.input.placeholder = this.saved.has(k.field) ? 'Saved (type to replace)' : 'Not set';
     }
+    this.pollSelect.value = String(this.prefs.youtube.pollSeconds);
+    void this.bridge.externalChats
+      ?.status()
+      .then((list) => list.forEach((st) => this.showStatus(st)))
+      .catch(() => {});
+  }
+
+  private showStatus(raw: unknown): void {
+    const status = parseExternalStatus(raw);
+    if (!status) return;
+    const el = this.connection[status.source];
+    el.dataset.state = status.state;
+    el.textContent = status.detail;
   }
 
   private update(patch: Partial<ExternalChatPrefs>): void {
@@ -174,9 +286,7 @@ export class OtherChatsSection {
     show: HTMLInputElement,
     target: HTMLElement,
     fields: [ExternalKeyField, string][],
-    help: string,
-    helpUrl: string,
-    helpLabel: string,
+    guide: HTMLElement,
   ): HTMLElement {
     const keys = fields.map(([field, label]) => {
       const input = h('input', {
@@ -195,18 +305,61 @@ export class OtherChatsSection {
     save.addEventListener('click', () => void this.saveKeys(source));
     const remove = h('button', { class: 'btn', type: 'button' }, 'Remove keys');
     remove.addEventListener('click', () => void this.removeKeys(source));
-    const open = h('button', { class: 'btn btn-link', type: 'button' }, helpLabel);
-    open.addEventListener('click', () => this.bridge.openExternal(helpUrl));
     return h(
       'div',
       { class: 'other-chat', dataset: { source } },
       h('h5', null, name),
       h('label', { class: 'setting check' }, show, h('span', null, `Show ${name} chat`)),
+      this.connection[source],
+      guide,
       target,
       ...keys,
       h('div', { class: 'setting other-chats-actions' }, save, remove),
-      h('p', { class: 'muted small' }, help, ' ', open),
       this.status[source],
+    );
+  }
+
+  /** A folded step-by-step guide, with buttons for the pages it mentions and values to copy. */
+  private guide(title: string, steps: GuidePart[][], note: string): HTMLElement {
+    const part = (p: GuidePart): Node => {
+      if (typeof p === 'string') return document.createTextNode(p);
+      if ('b' in p) return h('b', null, p.b);
+      if ('open' in p) {
+        const link = h('button', { class: 'btn btn-link', type: 'button', title: p.url }, p.open);
+        link.addEventListener('click', () => this.bridge.openExternal(p.url));
+        return link;
+      }
+      const code = h('code', null, p.copy);
+      const copy = h('button', { class: 'btn btn-small', type: 'button' }, 'Copy');
+      copy.addEventListener('click', () => {
+        const write = this.bridge.copyText
+          ? this.bridge.copyText(p.copy).then((ok) => {
+              if (!ok) throw new Error('not copied');
+            })
+          : navigator.clipboard.writeText(p.copy);
+        void write
+          .then(() => (copy.textContent = 'Copied'))
+          .catch(() => {
+            // If copying failed, selecting the text lets Ctrl+C work instead.
+            const range = document.createRange();
+            range.selectNodeContents(code);
+            getSelection()?.removeAllRanges();
+            getSelection()?.addRange(range);
+            copy.textContent = 'Press Ctrl+C';
+          });
+      });
+      return h('span', { class: 'guide-copy' }, code, ' ', copy);
+    };
+    return h(
+      'details',
+      { class: 'other-chat-guide' },
+      h('summary', null, title),
+      h(
+        'ol',
+        null,
+        steps.map((step) => h('li', null, step.map(part))),
+      ),
+      h('p', { class: 'muted small' }, note),
     );
   }
 

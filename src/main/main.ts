@@ -50,10 +50,18 @@ import qrcode from 'qrcode-generator';
 import { LITTERBOX_EXPIRIES, UPLOAD_HOSTS, uploadHost } from '../shared/uploads';
 import { setupUploadSession, UPLOAD_PARTITION, uploadContents, UploadWindow } from './upload-window';
 import { isPlausibleLoginKey, LOGIN_KEY_COOKIE, LOGIN_KEY_PAGE, verifyLoginKey } from './login-key';
-import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
+import { DGG_ORIGIN, isDggHost, isMainProcessUrl, proxyRequest } from './http-proxy';
 import { exportSkinFile, importSkinFile, pickSkinImage, SkinStore } from './skin-store';
 import { SKIN_ID_RE } from '../shared/skin-files';
-import { parseExternalChats, SOURCE_LABELS, EXTERNAL_SOURCES } from '../shared/external-chats';
+import {
+  EXTERNAL_SOURCES,
+  parseExternalChats,
+  SOURCE_LABELS,
+  type ExternalChatMessage,
+  type ExternalSourceId,
+  type ExternalStatus,
+} from '../shared/external-chats';
+import { YouTubeChatReader, type ApiResponse } from './youtube-chat';
 import { KeyStore } from './key-store';
 import { isReleaseTag } from '../renderer/core/releases';
 import { PORTABLE_FAILURE_ARG } from './portable-worker';
@@ -825,11 +833,91 @@ function setExternalChats(value: unknown): void {
   saveSettingsNow(); // a user preference: on disk right away, so it survives any kind of exit
   buildMenu();
   broadcast(IPC.prefsChanged, appPrefs());
+  reconcileExternalChats();
 }
 
 function externalKeysChanged(ok: boolean): boolean {
-  if (ok) broadcast(IPC.prefsChanged, appPrefs());
+  if (ok) {
+    broadcast(IPC.prefsChanged, appPrefs());
+    reconcileExternalChats(true);
+  }
   return ok;
+}
+
+const externalStatus = new Map<ExternalSourceId, ExternalStatus>(
+  EXTERNAL_SOURCES.map((source) => [source, { source, state: 'off', detail: '' }]),
+);
+
+function setExternalStatus(status: ExternalStatus): void {
+  const before = externalStatus.get(status.source);
+  if (before?.state === status.state && before.detail === status.detail) return;
+  externalStatus.set(status.source, status);
+  broadcast(IPC.externalStatus, status);
+}
+
+function deliverExternalMessages(messages: ExternalChatMessage[]): void {
+  for (const m of messages) broadcast(IPC.externalMessage, m);
+}
+
+/**
+ * Requests for the power-user chats: only hosts marked 'main' in
+ * http-proxy.ts, in a cookie-less in-memory session, the key in a header.
+ */
+async function externalApiGet(url: string, apiKey: string): Promise<ApiResponse> {
+  if (!isMainProcessUrl(url)) return { status: 0, body: null };
+  try {
+    const response = await session.fromPartition('external-chats').fetch(url, {
+      headers: { 'X-Goog-Api-Key': apiKey, Accept: 'application/json' },
+      credentials: 'omit',
+      signal: AbortSignal.timeout(20_000),
+    });
+    const text = await response.text();
+    let body: unknown = null;
+    try {
+      body = text.length <= 2 * 1024 * 1024 ? JSON.parse(text) : null;
+    } catch {
+      body = null;
+    }
+    return { status: response.status, body };
+  } catch {
+    return { status: 0, body: null };
+  }
+}
+
+const youtubeReader = new YouTubeChatReader({
+  get: externalApiGet,
+  onMessages: deliverExternalMessages,
+  onStatus: setExternalStatus,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+});
+/** What the YouTube reader was started with, so unrelated changes don't restart it. */
+let youtubeRunning = '';
+
+/** Starts or stops each power-user chat to match the prefs and keys. */
+function reconcileExternalChats(keysChanged = false): void {
+  if (!app.isReady()) return;
+  const yt = settings.externalChats.youtube;
+  const wanted = settings.externalChats.powerUser && yt.show;
+  const key = wanted ? keyStore().get('youtubeApiKey') : null;
+  const ready = wanted && yt.mode === 'stream' && !!yt.stream && !!key;
+  const signature = ready ? `${yt.stream}|${yt.pollSeconds}` : '';
+  if (signature === youtubeRunning && !keysChanged && (!ready || youtubeReader.running)) return;
+  youtubeReader.stop();
+  youtubeRunning = signature;
+  if (ready && key) {
+    youtubeReader.start({ videoId: yt.stream, apiKey: key, minIntervalMs: yt.pollSeconds * 1000 });
+    return;
+  }
+  setExternalStatus({
+    source: 'youtube',
+    state: 'off',
+    detail: !wanted
+      ? ''
+      : !key
+        ? 'Add your YouTube API key in Settings › Power user.'
+        : 'Choose a YouTube stream in Settings › Power user.',
+  });
 }
 
 const PREF_KEYS: readonly AppPrefKey[] = [
@@ -1419,6 +1507,14 @@ function registerIpc(): void {
   ipcMain.on(IPC.prefsSetSkin, (event, id: unknown) => fromChatUi(event) && setSkin(id));
   ipcMain.on(IPC.prefsSetReleaseNotified, (event, tag: unknown) => fromChatUi(event) && setReleaseNotified(tag));
   ipcMain.on(IPC.prefsSetExternalChats, (event, value: unknown) => fromChatUi(event) && setExternalChats(value));
+  ipcMain.handle(IPC.copyText, async (event, text: unknown) => {
+    // Short plain text only (a setup value such as Kick's redirect URL).
+    if (!fromChatUi(event) || typeof text !== 'string' || text.length > 2000) return false;
+    // Awaited: this Electron version's clipboard calls may return a Promise.
+    await clipboard.writeText(text);
+    return true;
+  });
+  ipcMain.handle(IPC.externalStatusGet, (event) => (fromChatUi(event) ? [...externalStatus.values()] : []));
   ipcMain.handle(IPC.externalKeySet, (event, field: unknown, value: unknown) =>
     fromChatUi(event) ? externalKeysChanged(keyStore().set(field, value)) : false,
   );
@@ -1758,6 +1854,8 @@ app.whenReady().then(() => {
   for (const state of settings.extraWindows) createChatWindow({ state, startHidden });
   lastFocused = chatWindows[0] ?? null;
   setupNewWindowShortcuts();
+  reconcileExternalChats(); // power-user chats the user left on
+
   if (process.env.PORTABLE_EXECUTABLE_FILE && process.argv.includes(PORTABLE_FAILURE_ARG)) {
     void dialog.showMessageBox({
       type: 'warning',

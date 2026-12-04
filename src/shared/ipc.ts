@@ -3,7 +3,13 @@
 // process goes through `DesktopBridge`, exposed by the preload as
 // `window.dggDesktop`.
 
-import type { ExternalChatMessage, ExternalChatPrefs, ExternalKeyField, ExternalSourceId } from './external-chats';
+import type {
+  ExternalChatMessage,
+  ExternalChatPrefs,
+  ExternalKeyField,
+  ExternalSourceId,
+  ExternalStatus,
+} from './external-chats';
 import type { SkinImageKind } from './skin-files';
 import type { LitterboxExpiry, UploadHostId } from './uploads';
 
@@ -60,6 +66,10 @@ export const IPC = {
   externalKeysRemove: 'dgg:external-keys-remove',
   /** Main → chat window: a message from Kick or YouTube (power-user chats). */
   externalMessage: 'dgg:external-message',
+  /** Main → chat window: a power-user chat's connection changed (ExternalStatus). */
+  externalStatus: 'dgg:external-status',
+  externalStatusGet: 'dgg:external-status-get',
+  copyText: 'dgg:copy-text',
 } as const;
 
 /** Events the main process forwards from the chat websocket. */
@@ -215,6 +225,8 @@ export interface DesktopBridge {
     onChanged(listener: () => void): () => void;
   };
   openExternal(url: string): void;
+  /** Desktop: put plain text on the clipboard (works without the window having focus). */
+  copyText?(text: string): Promise<boolean>;
   openDggPage(url: string): void;
   attention(): void;
   focusWindow(): void;
@@ -250,6 +262,9 @@ export interface DesktopBridge {
     /** Delete every saved key of one service. */
     removeKeys(source: ExternalSourceId): Promise<boolean>;
     onMessage(listener: (message: ExternalChatMessage) => void): () => void;
+    /** Each chat's current connection state. */
+    status(): Promise<ExternalStatus[]>;
+    onStatus(listener: (status: ExternalStatus) => void): () => void;
   };
   upload: {
     /** Open the chosen file host in an upload window. */

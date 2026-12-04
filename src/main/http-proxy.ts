@@ -2,8 +2,11 @@ import { net, type Session } from 'electron';
 import type { HttpRequest, HttpResponse } from '../shared/ipc';
 import { RELEASE_CDN_HOSTS, RELEASE_DOWNLOAD_HOST } from '../shared/release-hosts';
 
-/** The renderer HTTP proxy and the native package installer have different host permissions. */
-const ALLOWED_HOSTS = new Map<string, 'http' | 'installer'>([
+/**
+ * The renderer HTTP proxy, the native package installer and the main process's
+ * own requests ('main': never reachable from the renderer) have different host permissions.
+ */
+const ALLOWED_HOSTS = new Map<string, 'http' | 'installer' | 'main'>([
   ['www.destiny.gg', 'http'],
   ['destiny.gg', 'http'],
   ['cdn.destiny.gg', 'http'],
@@ -16,6 +19,9 @@ const ALLOWED_HOSTS = new Map<string, 'http' | 'installer'>([
   ['api.github.com', 'http'],
   // Only the native release installer retrieves binaries from GitHub and its asset CDN.
   [RELEASE_DOWNLOAD_HOST, 'installer'],
+  // Power-user YouTube chat (main/youtube-chat.ts): the YouTube Data API with the user's own key.
+  // Main process only, so the key never passes through the renderer.
+  ['www.googleapis.com', 'main'],
   ...Array.from(RELEASE_CDN_HOSTS, (host) => [host, 'installer'] as const),
 ]);
 
@@ -39,6 +45,18 @@ export function isAllowedUrl(raw: string): URL | null {
   if (url.protocol !== 'https:' || url.username || url.password) return null;
   if (ALLOWED_HOSTS.get(url.hostname) !== 'http') return null;
   return url;
+}
+
+/** A URL the main process may request itself (ALLOWED_HOSTS entries marked 'main'). */
+export function isMainProcessUrl(raw: string): URL | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) return null;
+  return ALLOWED_HOSTS.get(url.hostname) === 'main' ? url : null;
 }
 
 export function proxyRequest(ses: Session, req: HttpRequest): Promise<HttpResponse> {

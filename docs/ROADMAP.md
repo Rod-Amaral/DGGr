@@ -11,7 +11,7 @@ Planned work, roughly in priority order. Move items to `CHANGELOG.md` when they 
   - phase 3: tablet layout, battery options, a signed APK in GitHub Releases, maybe Google Play.
 - **Other chats in the same window: Kick and YouTube, for power users** (desktop; see ARCHITECTURE.md › Other chats). Official APIs only, with the user's own keys; DGGr ships none.
   - phase 1 (done): the Power user switch, Settings › Power user, encrypted key storage, the message shape and IPC channel, source icons, View › Chat Sources;
-  - phase 2: YouTube reading with the user's API key (`videos.list`, `liveChatMessages.streamList`);
+  - phase 2 (done): YouTube reading with the user's API key (`videos.list`, then polling `liveChatMessages.list`; `streamList` once its HTTP framing is documented);
   - phase 3: Kick reading through webhooks to a local listener behind the user's own tunnel, with signature checks;
   - phase 4: sending: Kick and Google sign-in in the system browser, the target icon in the input, Ctrl+. / Ctrl+Shift+. and "All", per-chat "Send messages here";
   - later: Android, Kick/YouTube emotes as images, Twitch.

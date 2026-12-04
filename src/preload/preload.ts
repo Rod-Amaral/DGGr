@@ -15,6 +15,7 @@ import type {
   ExternalChatPrefs,
   ExternalKeyField,
   ExternalSourceId,
+  ExternalStatus,
 } from '../shared/external-chats';
 import type { SkinImageKind } from '../shared/skin-files';
 import type { LitterboxExpiry, UploadHostId } from '../shared/uploads';
@@ -53,6 +54,7 @@ const bridge: DesktopBridge = {
     onChanged: (listener: () => void) => subscribe<void>(IPC.authChanged, () => listener()),
   },
   openExternal: (url: string) => ipcRenderer.send(IPC.openExternal, String(url)),
+  copyText: async (text: string) => (await ipcRenderer.invoke(IPC.copyText, String(text))) === true,
   openDggPage: (url: string) => ipcRenderer.send(IPC.openDggPage, String(url)),
   attention: () => ipcRenderer.send(IPC.attention),
   focusWindow: () => ipcRenderer.send(IPC.focusWindow),
@@ -91,6 +93,8 @@ const bridge: DesktopBridge = {
       (await ipcRenderer.invoke(IPC.externalKeysRemove, String(source))) === true,
     onMessage: (listener: (message: ExternalChatMessage) => void) =>
       subscribe<ExternalChatMessage>(IPC.externalMessage, listener),
+    status: () => ipcRenderer.invoke(IPC.externalStatusGet),
+    onStatus: (listener: (status: ExternalStatus) => void) => subscribe<ExternalStatus>(IPC.externalStatus, listener),
   },
   upload: {
     open: () => ipcRenderer.send(IPC.uploadOpen),

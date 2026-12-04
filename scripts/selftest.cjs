@@ -1452,6 +1452,85 @@ module.exports = function selftest(ctx) {
       );
       await shot(wc, '6c-power-user-lines');
 
+      // The real YouTube reader with a fake key: Google refuses it, and DGGr says so
+      // in Settings and in the chat instead of retrying (nothing else is sent).
+      check(
+        'power user: a fake YouTube key is saved',
+        await R("return await window.dggDesktop.externalChats.setKey('youtubeApiKey', 'selftest-not-a-real-key')"),
+      );
+      await R(
+        `window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, youtube: { ...c.externalChats.youtube, show: true, stream: 'dQw4w9WgXcQ', pollSeconds: 30 } }); return true`,
+      );
+      const refused = await waitFor(
+        async () =>
+          (await R('return await window.dggDesktop.externalChats.status()')).some(
+            (st) => st.source === 'youtube' && st.state === 'error' && /API key/.test(st.detail),
+          ),
+        20000,
+      );
+      const refusedUi =
+        await R(`const chatLine = c.mainWindow.messages.some((m) => /^YouTube chat: Google didn’t accept your YouTube API key/.test(m.message));
+        document.querySelector('[data-tool=settings]').click();
+        await new Promise((r) => setTimeout(r, 300));
+        const el = document.querySelector('[data-menu=settings] .other-chat[data-source=youtube] .other-chats-connection');
+        const poll = document.querySelector('[data-menu=settings] select[name=app-youtube-poll]')?.value;
+        const out = { chatLine, state: el?.dataset.state, text: el?.textContent, poll };
+        document.querySelector('[data-tool=settings]').click();
+        return out;`);
+      check(
+        'power user: YouTube with a rejected key reports it in Settings and the chat, and stops',
+        refused &&
+          refusedUi.chatLine &&
+          refusedUi.state === 'error' &&
+          /API key/.test(refusedUi.text) &&
+          refusedUi.poll === '30',
+        refusedUi,
+      );
+      await R(`document.querySelector('[data-tool=settings]').click();
+        await new Promise((r) => setTimeout(r, 300));
+        document.querySelector('[data-menu=settings] .other-chat[data-source=youtube]').scrollIntoView();
+        return true`);
+      await wait(200);
+      await shot(wc, '6d-power-user-youtube');
+
+      // The setup guides: folded at first; their buttons open the pages in the
+      // browser, and Kick's redirect URL can be copied.
+      const openedBefore = opened.length;
+      // The clipboard only accepts writes from the focused page, as when the user clicks.
+      win.show();
+      win.focus();
+      wc.focus();
+      await wait(200);
+      const guides = await R(`const g = [...document.querySelectorAll('[data-menu=settings] .other-chat-guide')];
+        const folded = g.every((d) => !d.open);
+        g.forEach((d) => (d.open = true));
+        const kick = g.find((d) => d.closest('[data-source=kick]'));
+        kick.scrollIntoView();
+        kick.querySelector('.guide-copy button').click();
+        [...document.querySelectorAll('[data-menu=settings] .other-chat-guide button.btn-link')].forEach((b) => b.click());
+        await new Promise((r) => setTimeout(r, 300));
+        return { count: g.length, folded, steps: g.map((d) => d.querySelectorAll('li').length),
+          redirect: kick.querySelector('.guide-copy code')?.textContent,
+          button: kick.querySelector('.guide-copy button')?.textContent };`);
+      await wait(200);
+      await shot(wc, '6e-power-user-guide');
+      const guideLinks = opened.slice(openedBefore);
+      // Electron's clipboard.readText() returns a Promise in this version.
+      const clip = await require('electron').clipboard.readText();
+      check(
+        'power user: setup guides start folded, open their pages in the browser and copy the redirect URL',
+        guides.count === 2 &&
+          guides.folded &&
+          guides.steps[0] >= 6 &&
+          guides.steps[1] >= 5 &&
+          guides.redirect === 'http://localhost:47821/callback' &&
+          clip === 'http://localhost:47821/callback' &&
+          guideLinks.includes('https://kick.com/settings/developer') &&
+          guideLinks.includes('https://console.cloud.google.com/apis/library/youtube.googleapis.com'),
+        { guides, clip, links: guideLinks.length },
+      );
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+
       await R(`window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, powerUser: false }); return true`);
       await waitFor(() => settings().externalChats.powerUser === false, 3000);
       await wait(200);
@@ -1462,11 +1541,12 @@ module.exports = function selftest(ctx) {
             "return !document.getElementById('app').classList.contains('chat-multi-source') && getComputedStyle(document.querySelector('.chat-lines .msg-user .source-icon-dgg')).display === 'none'",
           )),
       );
+      await R("return await window.dggDesktop.externalChats.removeKeys('youtube')");
       const removed = await R("return await window.dggDesktop.externalChats.removeKeys('kick')");
       const left = await R('return (await window.dggDesktop.prefs.get()).externalKeysSaved');
       check('power user: Remove keys deletes them', removed && left.length === 0, left);
       await R(
-        `window.dggDesktop.prefs.setExternalChats({ powerUser: false, kick: { show: false, send: false, mode: 'channel', channel: '' }, youtube: { show: false, send: false, mode: 'stream', stream: '' } }); return true`,
+        `window.dggDesktop.prefs.setExternalChats({ powerUser: false, kick: { show: false, send: false, mode: 'channel', channel: '' }, youtube: { show: false, send: false, mode: 'stream', stream: '', pollSeconds: 10 } }); return true`,
       );
     }
 
@@ -2837,7 +2917,7 @@ function restartPhase(ctx, phase) {
       );
       // Power-user chats and one of the user's own keys (fake): both must survive.
       await R(
-        "window.dggDesktop.prefs.setExternalChats({ powerUser: true, kick: { show: true, send: false, mode: 'channel', channel: 'destiny' }, youtube: { show: false, send: false, mode: 'stream', stream: 'dQw4w9WgXcQ' } }); return true",
+        "window.dggDesktop.prefs.setExternalChats({ powerUser: true, kick: { show: true, send: false, mode: 'channel', channel: 'destiny' }, youtube: { show: false, send: false, mode: 'stream', stream: 'dQw4w9WgXcQ', pollSeconds: 20 } }); return true",
       );
       check(
         'saved a power-user key (fake)',
@@ -3038,6 +3118,7 @@ function restartPhase(ctx, phase) {
         prefs.externalChats.kick.show === true &&
         prefs.externalChats.kick.channel === 'destiny' &&
         prefs.externalChats.youtube.stream === 'dQw4w9WgXcQ' &&
+        prefs.externalChats.youtube.pollSeconds === 20 &&
         prefs.externalKeysSaved?.includes('youtubeApiKey') &&
         (await R("return document.getElementById('app').classList.contains('chat-multi-source')")),
       { externalChats: prefs.externalChats, keys: prefs.externalKeysSaved },

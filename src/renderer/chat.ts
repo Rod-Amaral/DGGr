@@ -6,7 +6,9 @@ import { FEEDBACK_NICK, FEEDBACK_NOTE } from '../shared/feedback';
 import {
   DEFAULT_EXTERNAL_CHATS,
   normalizeExternalMessage,
+  parseExternalStatus,
   shownSources,
+  SOURCE_LABELS,
   type ExternalChatPrefs,
 } from '../shared/external-chats';
 import type { AppPrefs, ClientConfig, DesktopBridge } from '../shared/ipc';
@@ -291,6 +293,7 @@ export class Chat implements RenderContext {
     this.bridge.prefs.onChanged((p) => this.applyAppPrefs(p));
     // Power-user chats (Kick, YouTube): their lines come from the main process.
     this.bridge.externalChats?.onMessage((m) => this.addExternalMessage(m));
+    this.bridge.externalChats?.onStatus((st) => this.onExternalStatus(st));
     this.bridge.auth.onChanged(() => {
       this.settingsSync.pause();
       this.reconnect();
@@ -411,6 +414,16 @@ export class Chat implements RenderContext {
    * A line from Kick or YouTube. Checked again here (the renderer trusts
    * nothing from outside), and dropped unless that chat is shown.
    */
+  /** A power-user chat connected, stopped or needs the user: one info line in the chat. */
+  onExternalStatus(raw: unknown): void {
+    const status = parseExternalStatus(raw);
+    if (!status || !status.detail || status.state === 'connecting') return;
+    if (!shownSources(this.externalChats).includes(status.source)) return;
+    const text = `${SOURCE_LABELS[status.source]} chat: ${status.detail}`;
+    if (status.state === 'error') this.error(text, this.mainWindow);
+    else this.info(text, this.mainWindow);
+  }
+
   addExternalMessage(raw: unknown): boolean {
     const message = normalizeExternalMessage(raw);
     if (!message || !shownSources(this.externalChats).includes(message.source)) return false;

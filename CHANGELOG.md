@@ -6,8 +6,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Added
 
-- Desktop: a **Power user** option in Settings (off by default) that prepares Kick and YouTube chat next to destiny.gg chat, using your own Kick and Google API keys. This first part saves your choices and keys (encrypted on your computer), shows which chat each line came from, and adds View › Chat Sources. Connecting to Kick and YouTube comes in later updates.
+- Desktop: a **Power user** option in Settings (off by default) that prepares Kick and YouTube chat next to destiny.gg chat, using your own Kick and Google API keys. This first part saves your choices and keys (encrypted on your computer), shows which chat each line came from, and adds View › Chat Sources. Connecting to Kick and sending messages come in later updates.
 - Privacy policy: describes the power-user keys and choices DGGr stores on your computer.
+- Desktop, power users: read a YouTube live chat next to destiny.gg chat with your own YouTube Data API key. Pick the stream and how often to check (which decides how long your daily quota lasts); Settings and the chat say when the stream isn't live, the key is refused or the quota is used up.
+- Privacy policy: lists Google (`www.googleapis.com`) for power users who connect YouTube.
+- Desktop, power users: Settings › Power user has a step-by-step guide for creating your Kick and YouTube keys, with buttons that open the right pages and a Copy button for Kick's redirect URL.
 - Android: the message you were writing is still there if Android closed DGGr while you were in another app.
 - Privacy policy: says that, on Android, an unsent message is kept on the phone while you're away from the app.
 

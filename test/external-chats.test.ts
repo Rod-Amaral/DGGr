@@ -30,7 +30,7 @@ describe('power-user chat preferences', () => {
     expect(prefs).toEqual({
       powerUser: true,
       kick: { show: true, send: false, mode: 'mine', channel: 'destiny' },
-      youtube: { show: true, send: true, mode: 'stream', stream: '' },
+      youtube: { show: true, send: true, mode: 'stream', stream: '', pollSeconds: 10 },
     });
     expect(shownSources(prefs)).toEqual(['dgg', 'kick', 'youtube']);
   });
