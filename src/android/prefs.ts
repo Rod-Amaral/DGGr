@@ -3,6 +3,7 @@
 // means "Stay connected in the background" here (off by default); start at
 // login doesn't exist on Android, so it's always off.
 
+import { DEFAULT_EXTERNAL_CHATS } from '../shared/external-chats';
 import type { AppPrefs } from '../shared/ipc';
 import { isReleaseTag } from '../renderer/core/releases';
 import { SKIN_ID_RE } from '../shared/skin-files';
@@ -24,6 +25,9 @@ export const DEFAULT_ANDROID_PREFS: AppPrefs = {
   skin: 'default',
   emotesAsText: false,
   releaseNotified: '',
+  // Power-user chats are desktop only for now: always off here.
+  externalChats: DEFAULT_EXTERNAL_CHATS,
+  externalKeysSaved: [],
 };
 
 interface StorageLike {

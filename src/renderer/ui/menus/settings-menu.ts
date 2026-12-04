@@ -5,6 +5,7 @@ import { LITTERBOX_EXPIRIES, UPLOAD_HOSTS } from '../../../shared/uploads';
 import { h } from '../dom';
 import { ReleaseActions } from '../update-check';
 import { Menu } from './base';
+import { OtherChatsSection } from './other-chats-section';
 
 type Field =
   | { kind: 'check'; key: string; label: string; title?: string; inverted?: boolean }
@@ -93,6 +94,7 @@ export class SettingsMenu extends Menu {
   private expirySelect!: HTMLSelectElement;
   private expiryRow!: HTMLElement;
   private skinSelect!: HTMLSelectElement;
+  private otherChats: OtherChatsSection | null = null;
 
   private readonly updateBanner: HTMLElement;
   private readonly updateTitle = h('p', { class: 'update-banner-title', 'aria-live': 'polite' });
@@ -131,6 +133,11 @@ export class SettingsMenu extends Menu {
     }
     this.body.append(this.buildSkinSection());
     this.body.append(this.buildAppSection());
+    // Kick and YouTube chat for power users: desktop only for now.
+    if (!this.android()) {
+      this.otherChats = new OtherChatsSection(chat.bridge);
+      this.body.append(this.otherChats.el);
+    }
     this.account = h('div', { class: 'settings-account' });
     this.body.append(h('section', { class: 'settings-section' }, h('h4', null, 'Account & app'), this.account));
     chat.bridge.prefs.onChanged((prefs) => this.applyPrefs(prefs));
@@ -284,6 +291,7 @@ export class SettingsMenu extends Menu {
 
   private applyPrefs(prefs: AppPrefs | null): void {
     if (!prefs) return;
+    this.otherChats?.apply(prefs);
     for (const [key, input] of this.prefInputs) input.checked = prefs[key] === true;
     // "…only from people I've tagged" only means something when its notification is on.
     const mentionsOn = prefs.notifyMentions && (!this.android() || prefs.closeToTray);

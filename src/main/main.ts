@@ -7,6 +7,7 @@ import {
   Menu,
   powerMonitor,
   protocol,
+  safeStorage,
   screen,
   session,
   shell,
@@ -52,6 +53,8 @@ import { isPlausibleLoginKey, LOGIN_KEY_COOKIE, LOGIN_KEY_PAGE, verifyLoginKey }
 import { DGG_ORIGIN, isDggHost, proxyRequest } from './http-proxy';
 import { exportSkinFile, importSkinFile, pickSkinImage, SkinStore } from './skin-store';
 import { SKIN_ID_RE } from '../shared/skin-files';
+import { parseExternalChats, SOURCE_LABELS, EXTERNAL_SOURCES } from '../shared/external-chats';
+import { KeyStore } from './key-store';
 import { isReleaseTag } from '../renderer/core/releases';
 import { PORTABLE_FAILURE_ARG } from './portable-worker';
 import { createDesktopInstaller } from './desktop-release';
@@ -795,7 +798,38 @@ function appPrefs(): AppPrefs {
     skin: settings.skin,
     emotesAsText: settings.emotesAsText,
     releaseNotified: settings.releaseNotified,
+    externalChats: settings.externalChats,
+    externalKeysSaved: keyStore().savedFields(),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Power-user chats (Kick, YouTube): app-only choices and the user's own keys
+// ---------------------------------------------------------------------------
+
+let keys: KeyStore | null = null;
+/** The user's own Kick and Google keys, encrypted (key-store.ts). Only valid after app ready. */
+function keyStore(): KeyStore {
+  keys ??= new KeyStore(path.join(app.getPath('userData'), 'external-keys.json'), {
+    available: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (plain) => safeStorage.encryptString(plain),
+    decrypt: (data) => safeStorage.decryptString(data),
+  });
+  return keys;
+}
+
+function setExternalChats(value: unknown): void {
+  const next = parseExternalChats(value);
+  if (JSON.stringify(next) === JSON.stringify(settings.externalChats)) return;
+  settings.externalChats = next;
+  saveSettingsNow(); // a user preference: on disk right away, so it survives any kind of exit
+  buildMenu();
+  broadcast(IPC.prefsChanged, appPrefs());
+}
+
+function externalKeysChanged(ok: boolean): boolean {
+  if (ok) broadcast(IPC.prefsChanged, appPrefs());
+  return ok;
 }
 
 const PREF_KEYS: readonly AppPrefKey[] = [
@@ -1384,6 +1418,13 @@ function registerIpc(): void {
   ipcMain.on(IPC.prefsSetLitterboxExpiry, (event, id: unknown) => fromChatUi(event) && setLitterboxExpiry(id));
   ipcMain.on(IPC.prefsSetSkin, (event, id: unknown) => fromChatUi(event) && setSkin(id));
   ipcMain.on(IPC.prefsSetReleaseNotified, (event, tag: unknown) => fromChatUi(event) && setReleaseNotified(tag));
+  ipcMain.on(IPC.prefsSetExternalChats, (event, value: unknown) => fromChatUi(event) && setExternalChats(value));
+  ipcMain.handle(IPC.externalKeySet, (event, field: unknown, value: unknown) =>
+    fromChatUi(event) ? externalKeysChanged(keyStore().set(field, value)) : false,
+  );
+  ipcMain.handle(IPC.externalKeysRemove, (event, source: unknown) =>
+    fromChatUi(event) ? externalKeysChanged(keyStore().remove(source)) : false,
+  );
   ipcMain.handle(IPC.installRelease, (event, tag: unknown) => {
     if (!fromChatUi(event)) return { ok: false, message: 'Updates are only available from the chat window.' };
     if (isWindowsStore()) return { ok: false, message: 'This copy of DGGr is updated by the Microsoft Store.' };
@@ -1490,6 +1531,32 @@ function registerIpc(): void {
 // Application menu
 // ---------------------------------------------------------------------------
 
+/** View › Chat Sources: shown only to power users (Settings › Power user). */
+function chatSourcesMenu(): MenuItemConstructorOptions[] {
+  const chats = settings.externalChats;
+  if (!chats.powerUser) return [];
+  const show = (source: 'kick' | 'youtube', on: boolean) =>
+    setExternalChats({ ...chats, [source]: { ...chats[source], show: on } });
+  return [
+    {
+      label: 'Chat Sources',
+      submenu: [
+        { label: 'destiny.gg (always shown)', type: 'checkbox', checked: true, enabled: false },
+        // "Send Messages to …" joins these once sending exists (phase 4 in docs/ROADMAP.md).
+        ...EXTERNAL_SOURCES.map((source): MenuItemConstructorOptions => ({
+          label: `Show ${SOURCE_LABELS[source]} Chat`,
+          type: 'checkbox',
+          checked: chats[source].show,
+          click: (item) => show(source, item.checked),
+        })),
+        { type: 'separator' },
+        { label: 'Other Chats Settings…', click: () => sendMenuCommand('open-settings') },
+      ],
+    },
+    { type: 'separator' },
+  ];
+}
+
 function buildMenu(): void {
   const isMac = process.platform === 'darwin';
   const template: MenuItemConstructorOptions[] = [
@@ -1550,6 +1617,7 @@ function buildMenu(): void {
     {
       label: 'View',
       submenu: [
+        ...chatSourcesMenu(),
         { label: 'Chat Settings', accelerator: 'CmdOrCtrl+,', click: () => sendMenuCommand('open-settings') },
         { label: 'Skins…', click: () => sendMenuCommand('open-skins') },
         { label: 'Reconnect', accelerator: 'CmdOrCtrl+Shift+R', click: () => sendMenuCommand('reconnect') },

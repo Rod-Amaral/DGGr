@@ -10,6 +10,12 @@ import {
   type NotificationClick,
   type WsEvent,
 } from '../shared/ipc';
+import type {
+  ExternalChatMessage,
+  ExternalChatPrefs,
+  ExternalKeyField,
+  ExternalSourceId,
+} from '../shared/external-chats';
 import type { SkinImageKind } from '../shared/skin-files';
 import type { LitterboxExpiry, UploadHostId } from '../shared/uploads';
 
@@ -73,7 +79,18 @@ const bridge: DesktopBridge = {
     setLitterboxExpiry: (id: LitterboxExpiry) => ipcRenderer.send(IPC.prefsSetLitterboxExpiry, String(id)),
     setSkin: (id: string) => ipcRenderer.send(IPC.prefsSetSkin, String(id)),
     setReleaseNotified: (tag: string) => ipcRenderer.send(IPC.prefsSetReleaseNotified, String(tag)),
+    // Plain data only; the main process checks every field (parseExternalChats).
+    setExternalChats: (prefs: ExternalChatPrefs) =>
+      ipcRenderer.send(IPC.prefsSetExternalChats, JSON.parse(JSON.stringify(prefs ?? {}))),
     onChanged: (listener: (prefs: AppPrefs) => void) => subscribe<AppPrefs>(IPC.prefsChanged, listener),
+  },
+  externalChats: {
+    setKey: async (field: ExternalKeyField, value: string) =>
+      (await ipcRenderer.invoke(IPC.externalKeySet, String(field), String(value))) === true,
+    removeKeys: async (source: ExternalSourceId) =>
+      (await ipcRenderer.invoke(IPC.externalKeysRemove, String(source))) === true,
+    onMessage: (listener: (message: ExternalChatMessage) => void) =>
+      subscribe<ExternalChatMessage>(IPC.externalMessage, listener),
   },
   upload: {
     open: () => ipcRenderer.send(IPC.uploadOpen),

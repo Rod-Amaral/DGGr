@@ -3,6 +3,12 @@
 
 import * as linkify from 'linkifyjs';
 import { FEEDBACK_NICK, FEEDBACK_NOTE } from '../shared/feedback';
+import {
+  DEFAULT_EXTERNAL_CHATS,
+  normalizeExternalMessage,
+  shownSources,
+  type ExternalChatPrefs,
+} from '../shared/external-chats';
 import type { AppPrefs, ClientConfig, DesktopBridge } from '../shared/ipc';
 import { Api } from './core/api';
 import {
@@ -54,6 +60,7 @@ import {
   UserMessage,
   type MessageType,
   type RenderContext,
+  ExternalMessage,
 } from './ui/messages';
 import { MutedTimer } from './ui/muted-timer';
 import { PinnedView } from './ui/pinned';
@@ -282,6 +289,8 @@ export class Chat implements RenderContext {
       .then((p) => this.applyAppPrefs(p))
       .catch(() => {});
     this.bridge.prefs.onChanged((p) => this.applyAppPrefs(p));
+    // Power-user chats (Kick, YouTube): their lines come from the main process.
+    this.bridge.externalChats?.onMessage((m) => this.addExternalMessage(m));
     this.bridge.auth.onChanged(() => {
       this.settingsSync.pause();
       this.reconnect();
@@ -390,6 +399,23 @@ export class Chat implements RenderContext {
   applyAppPrefs(prefs: AppPrefs | null): void {
     if (!prefs) return;
     this.layout.root.classList.toggle('emotes-as-text', prefs.emotesAsText === true);
+    this.externalChats = prefs.externalChats ?? DEFAULT_EXTERNAL_CHATS;
+    // The source icon in front of each line only shows while more than one chat is on.
+    this.layout.root.classList.toggle('chat-multi-source', shownSources(this.externalChats).length > 1);
+  }
+
+  /** Power-user chats: what the user chose (app prefs, never synced to destiny.gg). */
+  externalChats: ExternalChatPrefs = DEFAULT_EXTERNAL_CHATS;
+
+  /**
+   * A line from Kick or YouTube. Checked again here (the renderer trusts
+   * nothing from outside), and dropped unless that chat is shown.
+   */
+  addExternalMessage(raw: unknown): boolean {
+    const message = normalizeExternalMessage(raw);
+    if (!message || !shownSources(this.externalChats).includes(message.source)) return false;
+    this.addMessage(new ExternalMessage(message), this.mainWindow);
+    return true;
   }
 
   /** The skin in use changed its emotes. */

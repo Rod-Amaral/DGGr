@@ -65,6 +65,17 @@ The user can open up to eight chat windows (`MAX_CHAT_WINDOWS`, `src/main/window
 3. `Chat.onMSG` decides combo / own-message echo / new line, then `Chat.addMessage`. That step sets `/me`, mentions, tags, highlight, continuation, ignore and censor state.
 4. `ChatWindow.addMessage` calls `message.render(ctx)` (`ui/messages.ts`). It formats text through `formatText` → tokens → DOM, with the classes the dgg stylesheets need (see [PROTOCOL.md](PROTOCOL.md#the-emoteflair-stylesheet-contract)).
 
+## Other chats (power users, desktop)
+
+Kick and YouTube chat can appear next to destiny.gg chat. It's off unless the user turns on **Settings › Power user**, and it uses only the official APIs (Kick's public API, the YouTube Data API) with keys the user creates. DGGr ships no keys. Undocumented endpoints (Kick's Pusher socket, `kick.com/api/v2`, YouTube's page data) are not used: Kick's terms §1.4 and YouTube's terms forbid that kind of access, and AGENTS.md rule 8 rules out getting around their bot checks.
+
+- **Preferences:** `shared/external-chats.ts` (`ExternalChatPrefs`: `powerUser`, and per service `show`, `send`, `mode`, channel or stream). App-only, kept in `window-settings.json` (`WindowSettings.externalChats`), checked field by field on load.
+- **Keys:** `src/main/key-store.ts` keeps them in `<userData>/external-keys.json`, each encrypted with `safeStorage`. Nothing is stored when encryption isn't available. The chat window can set or remove keys (`externalChats.setKey` / `removeKeys`) but never reads them; `AppPrefs.externalKeysSaved` only names the saved fields.
+- **Messages:** the main process sends each line as `ExternalChatMessage` on `IPC.externalMessage`. The chat window checks it again (`normalizeExternalMessage`), drops it unless that chat is shown, and renders an `ExternalMessage`: no destiny.gg user, so no flairs, user card, focus, mentions or emotes; links are formatted like destiny.gg's, without affiliate tags. The service's id is the line's key, so a repeat is dropped.
+- **Source icon:** every destiny.gg and external line carries a `.source-icon`; it's visible only while `#app.chat-multi-source` is set (more than one chat shown). destiny.gg's icon is its favicon, loaded by the stylesheet at runtime; Kick's is an original "K" mark (its terms don't allow the logo); YouTube's is the YouTube icon.
+- **Menu:** View › Chat Sources (power users only) turns each chat on or off.
+- **Connections** (phases 2–4 in ROADMAP.md) will live in the main process like `dgg-socket.ts`; their hosts go into `ALLOWED_HOSTS` and PRIVACY.md when they're added.
+
 ## Extension points
 
 ### Emote providers (custom emotes)

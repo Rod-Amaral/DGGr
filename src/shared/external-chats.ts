@@ -1,0 +1,212 @@
+// Kick and YouTube chat next to destiny.gg chat: a power-user feature, off by
+// default (see docs/ARCHITECTURE.md › Other chats). It only uses the official
+// APIs (Kick's public API, the YouTube Data API) with keys the user creates
+// themself; DGGr ships no keys of its own. This module holds the app-only
+// preferences and the message shape that both the main process and the chat
+// window use, and validates everything that comes from storage or the network.
+
+export type ExternalSourceId = 'kick' | 'youtube';
+export type ChatSourceId = 'dgg' | ExternalSourceId;
+
+export const EXTERNAL_SOURCES: readonly ExternalSourceId[] = ['kick', 'youtube'];
+
+export const SOURCE_LABELS: Record<ChatSourceId, string> = {
+  dgg: 'destiny.gg',
+  kick: 'Kick',
+  youtube: 'YouTube',
+};
+
+export interface KickChatPrefs {
+  /** Show this chat's messages. */
+  show: boolean;
+  /** Offer it as a place to send to (input icon, shortcuts, "All"). */
+  send: boolean;
+  /** 'mine': the signed-in user's own channel. 'channel': the one named below. */
+  mode: 'mine' | 'channel';
+  /** Kick channel name (slug), for mode 'channel'. */
+  channel: string;
+}
+
+export interface YouTubeChatPrefs {
+  show: boolean;
+  send: boolean;
+  /** 'mine': the signed-in user's current broadcast. 'stream': the one below. */
+  mode: 'mine' | 'stream';
+  /** Video id of the live stream, for mode 'stream'. */
+  stream: string;
+}
+
+export interface ExternalChatPrefs {
+  /** The power-user switch: while off, no other chats, menus or connections. */
+  powerUser: boolean;
+  kick: KickChatPrefs;
+  youtube: YouTubeChatPrefs;
+}
+
+export const DEFAULT_EXTERNAL_CHATS: ExternalChatPrefs = {
+  powerUser: false,
+  kick: { show: false, send: false, mode: 'channel', channel: '' },
+  youtube: { show: false, send: false, mode: 'stream', stream: '' },
+};
+
+/** Kick channel slugs: letters, digits, `_` and `-`; the public API allows 25 characters. */
+const KICK_SLUG = /^[A-Za-z0-9_-]{1,25}$/;
+const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+
+export function isKickChannel(value: unknown): value is string {
+  return typeof value === 'string' && KICK_SLUG.test(value);
+}
+
+/** A Kick channel from what the user typed: a name or a kick.com link. Null if it isn't one. */
+export function parseKickChannel(input: string): string | null {
+  const raw = input.trim();
+  if (isKickChannel(raw)) return raw.toLowerCase();
+  const url = parseWebUrl(raw);
+  if (!url || (url.hostname !== 'kick.com' && url.hostname !== 'www.kick.com')) return null;
+  const slug = url.pathname.split('/').filter(Boolean)[0] ?? '';
+  return isKickChannel(slug) ? slug.toLowerCase() : null;
+}
+
+/**
+ * A YouTube video id from what the user typed: the id itself, or a
+ * youtube.com/watch, /live/, /shorts/ or youtu.be link. Null if it isn't one.
+ */
+export function parseYouTubeStream(input: string): string | null {
+  const raw = input.trim();
+  if (YOUTUBE_VIDEO_ID.test(raw)) return raw;
+  const url = parseWebUrl(raw);
+  if (!url) return null;
+  const host = url.hostname.replace(/^(www|m)\./, '');
+  let id: string | null = null;
+  if (host === 'youtu.be') id = url.pathname.split('/')[1] ?? null;
+  else if (host === 'youtube.com') {
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts[0] === 'watch') id = url.searchParams.get('v');
+    else if (parts[0] === 'live' || parts[0] === 'shorts') id = parts[1] ?? null;
+  }
+  return id && YOUTUBE_VIDEO_ID.test(id) ? id : null;
+}
+
+function parseWebUrl(raw: string): URL | null {
+  if (!raw.includes('.')) return null;
+  try {
+    const url = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+
+function bool(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+/** Saved or received preferences, checked field by field; unknown values fall back to the defaults. */
+export function parseExternalChats(value: unknown): ExternalChatPrefs {
+  const saved = record(value);
+  const kick = record(saved.kick);
+  const youtube = record(saved.youtube);
+  const d = DEFAULT_EXTERNAL_CHATS;
+  return {
+    powerUser: bool(saved.powerUser, d.powerUser),
+    kick: {
+      show: bool(kick.show, d.kick.show),
+      send: bool(kick.send, d.kick.send),
+      mode: kick.mode === 'mine' || kick.mode === 'channel' ? kick.mode : d.kick.mode,
+      channel: isKickChannel(kick.channel) ? kick.channel.toLowerCase() : '',
+    },
+    youtube: {
+      show: bool(youtube.show, d.youtube.show),
+      send: bool(youtube.send, d.youtube.send),
+      mode: youtube.mode === 'mine' || youtube.mode === 'stream' ? youtube.mode : d.youtube.mode,
+      stream: typeof youtube.stream === 'string' && YOUTUBE_VIDEO_ID.test(youtube.stream) ? youtube.stream : '',
+    },
+  };
+}
+
+/** The chats whose messages are shown: destiny.gg always, the others only for power users. */
+export function shownSources(prefs: ExternalChatPrefs): ChatSourceId[] {
+  if (!prefs.powerUser) return ['dgg'];
+  return ['dgg', ...EXTERNAL_SOURCES.filter((s) => prefs[s].show)];
+}
+
+// ---------------------------------------------------------------------------
+// The user's own API keys
+// ---------------------------------------------------------------------------
+
+export type ExternalKeyField =
+  'kickClientId' | 'kickClientSecret' | 'youtubeApiKey' | 'youtubeClientId' | 'youtubeClientSecret';
+
+export const EXTERNAL_KEY_FIELDS: readonly ExternalKeyField[] = [
+  'kickClientId',
+  'kickClientSecret',
+  'youtubeApiKey',
+  'youtubeClientId',
+  'youtubeClientSecret',
+];
+
+export function keyFieldSource(field: ExternalKeyField): ExternalSourceId {
+  return field.startsWith('kick') ? 'kick' : 'youtube';
+}
+
+export function isExternalKeyField(value: unknown): value is ExternalKeyField {
+  return typeof value === 'string' && (EXTERNAL_KEY_FIELDS as readonly string[]).includes(value);
+}
+
+/**
+ * A plausible key: printable ASCII without spaces, of a sane length. The
+ * services check the real thing; this only keeps pasted junk (a whole page, a
+ * line break) out of storage.
+ */
+export function isPlausibleKey(field: ExternalKeyField, value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const max = field === 'youtubeClientId' ? 200 : 128;
+  return value.length >= 8 && value.length <= max && /^[\x21-\x7e]+$/.test(value);
+}
+
+// ---------------------------------------------------------------------------
+// Messages from other chats
+// ---------------------------------------------------------------------------
+
+/** One chat line from Kick or YouTube, in the shape the chat window renders. */
+export interface ExternalChatMessage {
+  source: ExternalSourceId;
+  /** The service's message id (used to drop duplicates). */
+  id: string;
+  user: { name: string; color: string | null };
+  text: string;
+  /** Milliseconds since the epoch. */
+  timestamp: number;
+}
+
+const MAX_TEXT = 2048;
+const MAX_NAME = 64;
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+function cleanText(value: unknown, max: number): string {
+  // Control characters (other than tab) never belong in a chat line.
+  return typeof value === 'string'
+    ? value
+        .replace(/[\u0000-\u0008\u000a-\u001f\u007f]/g, ' ')
+        .trim()
+        .slice(0, max)
+    : '';
+}
+
+/** Checks a message from another chat; null if it isn't usable. */
+export function normalizeExternalMessage(value: unknown, now = Date.now()): ExternalChatMessage | null {
+  const m = record(value);
+  const user = record(m.user);
+  if (m.source !== 'kick' && m.source !== 'youtube') return null;
+  const id = cleanText(m.id, 128);
+  const name = cleanText(user.name, MAX_NAME);
+  const text = cleanText(m.text, MAX_TEXT);
+  if (!id || !name || !text) return null;
+  const color = typeof user.color === 'string' && HEX_COLOR.test(user.color) ? user.color.toLowerCase() : null;
+  const ts = typeof m.timestamp === 'number' && Number.isFinite(m.timestamp) && m.timestamp > 0 ? m.timestamp : now;
+  return { source: m.source, id, user: { name, color }, text, timestamp: Math.min(ts, now + 60_000) };
+}

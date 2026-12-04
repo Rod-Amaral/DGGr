@@ -3,6 +3,7 @@
 // process goes through `DesktopBridge`, exposed by the preload as
 // `window.dggDesktop`.
 
+import type { ExternalChatMessage, ExternalChatPrefs, ExternalKeyField, ExternalSourceId } from './external-chats';
 import type { SkinImageKind } from './skin-files';
 import type { LitterboxExpiry, UploadHostId } from './uploads';
 
@@ -54,6 +55,11 @@ export const IPC = {
   skinsPickImage: 'dgg:skins-pick-image',
   /** Main → chat window: another window saved or removed a skin file. */
   skinsChanged: 'dgg:skins-changed',
+  prefsSetExternalChats: 'dgg:prefs-set-external-chats',
+  externalKeySet: 'dgg:external-key-set',
+  externalKeysRemove: 'dgg:external-keys-remove',
+  /** Main → chat window: a message from Kick or YouTube (power-user chats). */
+  externalMessage: 'dgg:external-message',
 } as const;
 
 /** Events the main process forwards from the chat websocket. */
@@ -162,6 +168,10 @@ export interface AppPrefs {
   emotesAsText: boolean;
   /** Tag of the release the "new version" pop-up was last shown for ('' = none). */
   releaseNotified: string;
+  /** Kick and YouTube chats for power users (shared/external-chats.ts). Desktop only. */
+  externalChats: ExternalChatPrefs;
+  /** Which of the user's own API keys are saved (never the keys themselves). */
+  externalKeysSaved: ExternalKeyField[];
 }
 
 export type AppPrefKey =
@@ -226,7 +236,20 @@ export interface DesktopBridge {
     setSkin(id: string): void;
     /** Remember that the "new version" pop-up was shown for this release tag. */
     setReleaseNotified(tag: string): void;
+    /** Power-user chats: the whole set of choices, validated by the main process. */
+    setExternalChats(prefs: ExternalChatPrefs): void;
     onChanged(listener: (prefs: AppPrefs) => void): () => void;
+  };
+  /**
+   * Kick and YouTube chats for power users. Desktop only; Android leaves it out.
+   * Keys go in and are never handed back: `prefs` only says which are saved.
+   */
+  externalChats?: {
+    /** Encrypt and save one of the user's keys. False if it isn't plausible or can't be stored safely. */
+    setKey(field: ExternalKeyField, value: string): Promise<boolean>;
+    /** Delete every saved key of one service. */
+    removeKeys(source: ExternalSourceId): Promise<boolean>;
+    onMessage(listener: (message: ExternalChatMessage) => void): () => void;
   };
   upload: {
     /** Open the chosen file host in an upload window. */

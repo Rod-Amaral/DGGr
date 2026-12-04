@@ -1309,6 +1309,167 @@ module.exports = function selftest(ctx) {
     );
     await dggSession().cookies.remove('https://www.destiny.gg', 'selftestcookie');
 
+    // --- power-user chats (Kick, YouTube) ---------------------------------------
+    // Off by default. Lines from other chats are injected locally through the
+    // real IPC channel; nothing connects to Kick or YouTube, and the key is fake.
+    {
+      const { Menu } = require('electron');
+      const chatSources = () =>
+        Menu.getApplicationMenu()
+          ?.items.find((i) => i.label === 'View')
+          ?.submenu?.items.find((i) => i.label === 'Chat Sources');
+      const sendExternal = (m) => wc.send('dgg:external-message', m);
+      const inSettings = (sel) => `document.querySelector('[data-menu=settings] ${sel}')`;
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+      await wait(300);
+      const off = await R(`const s = ${inSettings('.settings-power-user')};
+        return { found: !!s, checked: s?.querySelector('input[name=app-powerUser]')?.checked,
+          hidden: s?.querySelector('.other-chats')?.hidden,
+          multi: document.getElementById('app').classList.contains('chat-multi-source') }`);
+      check(
+        'power user: off by default, its options hidden, no View › Chat Sources',
+        off.found &&
+          off.checked === false &&
+          off.hidden === true &&
+          !off.multi &&
+          !chatSources() &&
+          settings().externalChats.powerUser === false,
+        off,
+      );
+      sendExternal({ source: 'kick', id: 'pu-0', user: { name: 'KickViewer' }, text: 'should not show' });
+      await wait(300);
+      check(
+        'power user: a Kick line is dropped while the feature is off',
+        !(await R("return !!document.querySelector('.chat-lines .msg-external')")),
+      );
+
+      await R(`${inSettings('input[name=app-powerUser]')}.click(); return true`);
+      await waitFor(() => settings().externalChats.powerUser === true, 3000);
+      await R(`${inSettings('input[name=app-kick-show]')}.click(); return true`);
+      await waitFor(() => settings().externalChats.kick.show === true, 3000);
+      await R(`const i = ${inSettings('input[name=app-kick-channel]')}; i.value = 'https://kick.com/Destiny';
+        i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); return true`);
+      await waitFor(() => settings().externalChats.kick.channel === 'destiny', 3000);
+      await R(`const i = ${inSettings('input[name=app-key-kickClientId]')}; i.value = 'selftest-not-a-real-id';
+        [...i.closest('.other-chat').querySelectorAll('button')].find((b) => /^Save/.test(b.textContent)).click(); return true`);
+      const keySaved = await waitFor(
+        async () =>
+          (await R('return (await window.dggDesktop.prefs.get()).externalKeysSaved')).includes('kickClientId'),
+        3000,
+      );
+      const keyFile = path.join(app.getPath('userData'), 'external-keys.json');
+      const keyOnDisk = fs.existsSync(keyFile) ? fs.readFileSync(keyFile, 'utf8') : '';
+      const keyUi = await R(`const i = ${inSettings('input[name=app-key-kickClientId]')};
+        return { value: i.value, placeholder: i.placeholder,
+          status: i.closest('.other-chat').querySelector('.other-chats-status').textContent }`);
+      check(
+        'power user: Settings saves the channel and the key encrypted, and never shows the key again',
+        keySaved &&
+          keyOnDisk.includes('kickClientId') &&
+          !keyOnDisk.includes('selftest-not-a-real-id') &&
+          keyUi.value === '' &&
+          /^Saved/.test(keyUi.placeholder) &&
+          settings().externalChats.kick.channel === 'destiny',
+        { keySaved, keyUi },
+      );
+      check(
+        'power user: View › Chat Sources appears with Kick shown',
+        !!chatSources()?.submenu?.items.some((i) => i.label === 'Show Kick Chat' && i.checked),
+      );
+      await R(`${inSettings('.settings-power-user')}.scrollIntoView(); return true`);
+      await wait(150);
+      await shot(wc, '6b-power-user-settings');
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+
+      const at = Date.now();
+      await R(`c.source.dispatchRaw('MSG ' + JSON.stringify({ nick: 'DggViewer', id: 4242, features: [], data: 'hello from destiny.gg', timestamp: ${at} }));
+        return true`);
+      const kickLine = {
+        source: 'kick',
+        id: 'pu-1',
+        user: { name: 'KickViewer', color: '#53fc18' },
+        text: 'hello from Kick https://example.com <b>not bold</b>',
+        timestamp: at + 1,
+      };
+      sendExternal(kickLine);
+      sendExternal(kickLine); // the same message twice: shown once
+      sendExternal({ source: 'youtube', id: 'pu-2', user: { name: 'YtViewer' }, text: 'hidden', timestamp: at + 2 });
+      await wait(400);
+      const shown = await R(`const vis = (el) => !!el && getComputedStyle(el).display !== 'none';
+        const ext = [...document.querySelectorAll('.chat-lines .msg-external')];
+        const k = ext[0];
+        const d = [...document.querySelectorAll('.chat-lines .msg-user')].pop();
+        return { count: ext.length, source: k?.dataset.source, name: k?.querySelector('.user')?.textContent,
+          color: k?.querySelector('.user')?.style.color, html: !!k?.querySelector('.text b'),
+          text: k?.querySelector('.text')?.textContent, link: !!k?.querySelector('.text a.externallink'),
+          kickIcon: vis(k?.querySelector('.source-icon-kick')), dggIcon: vis(d?.querySelector('.source-icon-dgg')),
+          dggBg: d ? getComputedStyle(d.querySelector('.source-icon-dgg')).backgroundImage : '',
+          multi: document.getElementById('app').classList.contains('chat-multi-source') }`);
+      check(
+        'power user: a Kick line shows once, with its icon, name colour and text as text; YouTube stays hidden',
+        shown.count === 1 &&
+          shown.source === 'kick' &&
+          shown.name === 'KickViewer' &&
+          shown.color === 'rgb(83, 252, 24)' &&
+          !shown.html &&
+          shown.text.includes('<b>not bold</b>') &&
+          shown.link &&
+          shown.kickIcon &&
+          shown.multi,
+        shown,
+      );
+      check(
+        'power user: destiny.gg lines get the destiny.gg icon while two chats are on',
+        shown.dggIcon && /destiny\.gg\/favicon\.ico/.test(shown.dggBg),
+        shown.dggBg,
+      );
+      await R(
+        "document.querySelector('.chat-lines .msg-external .user').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 50, clientY: 50 })); return true",
+      );
+      await wait(200);
+      check(
+        'power user: right-clicking a Kick name opens no destiny.gg user card',
+        !(await R("return c.menus.get('user-info').visible")),
+      );
+      await R(
+        `window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, youtube: { ...c.externalChats.youtube, show: true } }); return true`,
+      );
+      await waitFor(() => settings().externalChats.youtube.show === true, 3000);
+      await wait(200);
+      sendExternal({
+        source: 'youtube',
+        id: 'pu-3',
+        user: { name: 'YtViewer' },
+        text: 'hello from YouTube',
+        timestamp: at + 3,
+      });
+      await wait(300);
+      check(
+        'power user: YouTube lines show once YouTube is turned on',
+        await R(
+          "const y = document.querySelector('.chat-lines .msg-source-youtube'); return !!y && getComputedStyle(y.querySelector('.source-icon-youtube')).display !== 'none'",
+        ),
+      );
+      await shot(wc, '6c-power-user-lines');
+
+      await R(`window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, powerUser: false }); return true`);
+      await waitFor(() => settings().externalChats.powerUser === false, 3000);
+      await wait(200);
+      check(
+        'power user: turning it off hides the source icons and View › Chat Sources',
+        !chatSources() &&
+          (await R(
+            "return !document.getElementById('app').classList.contains('chat-multi-source') && getComputedStyle(document.querySelector('.chat-lines .msg-user .source-icon-dgg')).display === 'none'",
+          )),
+      );
+      const removed = await R("return await window.dggDesktop.externalChats.removeKeys('kick')");
+      const left = await R('return (await window.dggDesktop.prefs.get()).externalKeysSaved');
+      check('power user: Remove keys deletes them', removed && left.length === 0, left);
+      await R(
+        `window.dggDesktop.prefs.setExternalChats({ powerUser: false, kick: { show: false, send: false, mode: 'channel', channel: '' }, youtube: { show: false, send: false, mode: 'stream', stream: '' } }); return true`,
+      );
+    }
+
     // --- login windows ----------------------------------------------------------
     openLoginWindow();
     const lw = getLoginWindow();
@@ -2674,8 +2835,17 @@ function restartPhase(ctx, phase) {
       await R(
         "window.dggDesktop.prefs.setUploadHost('imgur'); window.dggDesktop.prefs.setLitterboxExpiry('72h'); window.dggDesktop.prefs.set('notifyWhispers', false); window.dggDesktop.prefs.set('notifyMentionsTaggedOnly', true); c.set('showtime', true); return true",
       );
+      // Power-user chats and one of the user's own keys (fake): both must survive.
+      await R(
+        "window.dggDesktop.prefs.setExternalChats({ powerUser: true, kick: { show: true, send: false, mode: 'channel', channel: 'destiny' }, youtube: { show: false, send: false, mode: 'stream', stream: 'dQw4w9WgXcQ' } }); return true",
+      );
+      check(
+        'saved a power-user key (fake)',
+        await R("return await window.dggDesktop.externalChats.setKey('youtubeApiKey', 'selftest-not-a-real-key')"),
+      );
       await waitFor(
         () =>
+          settings().externalChats.powerUser === true &&
           settings().uploadHost === 'imgur' &&
           settings().litterboxExpiry === '72h' &&
           settings().notifyWhispers === false,
@@ -2861,6 +3031,16 @@ function restartPhase(ctx, phase) {
       'upload site survived the restart',
       settings().uploadHost === 'imgur' && prefs.uploadHost === 'imgur',
       prefs.uploadHost,
+    );
+    check(
+      'power-user chats and the saved key survived the restart',
+      prefs.externalChats?.powerUser === true &&
+        prefs.externalChats.kick.show === true &&
+        prefs.externalChats.kick.channel === 'destiny' &&
+        prefs.externalChats.youtube.stream === 'dQw4w9WgXcQ' &&
+        prefs.externalKeysSaved?.includes('youtubeApiKey') &&
+        (await R("return document.getElementById('app').classList.contains('chat-multi-source')")),
+      { externalChats: prefs.externalChats, keys: prefs.externalKeysSaved },
     );
     check(
       'notification preferences survived the restart',
