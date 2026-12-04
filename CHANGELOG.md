@@ -10,6 +10,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Privacy policy: describes the power-user keys and choices DGGr stores on your computer.
 - Desktop, power users: read a YouTube live chat next to destiny.gg chat with your own YouTube Data API key. Pick the stream and how often to check (which decides how long your daily quota lasts); Settings and the chat say when the stream isn't live, the key is refused or the quota is used up.
 - Privacy policy: lists Google (`www.googleapis.com`) for power users who connect YouTube.
+- Desktop, power users: read a Kick chat next to destiny.gg chat with your own Kick app. Kick delivers chat through a tunnel you run (ngrok or Cloudflare Tunnel) to DGGr on your computer; DGGr only accepts messages Kick signed. The guide in Settings walks through the setup.
+- Privacy policy: lists Kick (`id.kick.com`, `api.kick.com`) for power users who connect Kick.
 - Desktop, power users: Settings › Power user has a step-by-step guide for creating your Kick and YouTube keys, with buttons that open the right pages and a Copy button for Kick's redirect URL.
 - Android: the message you were writing is still there if Android closed DGGr while you were in another app.
 - Privacy policy: says that, on Android, an unsent message is kept on the phone while you're away from the app.

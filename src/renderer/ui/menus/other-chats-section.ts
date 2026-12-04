@@ -6,6 +6,9 @@
 import {
   DEFAULT_EXTERNAL_CHATS,
   KICK_REDIRECT_URI,
+  KICK_WEBHOOK_ADDRESS,
+  KICK_WEBHOOK_HOST,
+  KICK_WEBHOOK_PORT,
   parseKickChannel,
   parseExternalStatus,
   parseYouTubeStream,
@@ -19,6 +22,8 @@ import type { AppPrefs, DesktopBridge } from '../../../shared/ipc';
 import { h } from '../dom';
 
 const KICK_DEVELOPER_PAGE = 'https://kick.com/settings/developer';
+const NGROK_SIGNUP = 'https://ngrok.com';
+const NGROK_DASHBOARD = 'https://dashboard.ngrok.com';
 const GOOGLE_NEW_PROJECT = 'https://console.cloud.google.com/projectcreate';
 const GOOGLE_YOUTUBE_API = 'https://console.cloud.google.com/apis/library/youtube.googleapis.com';
 const GOOGLE_CREDENTIALS_PAGE = 'https://console.cloud.google.com/apis/credentials';
@@ -45,19 +50,55 @@ const KICK_GUIDE: GuidePart[][] = [
     '. “Read user information” is always on. Leave the rest off.',
   ],
   [
-    { b: 'Webhooks:' },
-    ' leave them off for now. Reading Kick chat will need a public address from a tunnel such as Cloudflare Tunnel or ngrok; DGGr will explain it when Kick reading arrives.',
-  ],
-  [
     'Create the app. Copy its ',
     { b: 'Client ID' },
     ' and ',
     { b: 'Client Secret' },
     ' below and click Save Kick keys.',
   ],
+  [
+    { b: 'Get a tunnel' },
+    ' so Kick can reach DGGr on this computer. Create a free account at ',
+    { open: 'ngrok.com', url: NGROK_SIGNUP },
+    ', then install ngrok in PowerShell (reopen PowerShell afterwards):',
+    { copy: 'winget install ngrok -s msstore' },
+  ],
+  [
+    'In the ',
+    { open: 'ngrok dashboard', url: NGROK_DASHBOARD },
+    ', copy ',
+    { b: 'Your Authtoken' },
+    ' and run this once with it (it’s like a password; keep it to yourself):',
+    { copy: 'ngrok config add-authtoken YOUR_TOKEN' },
+  ],
+  [
+    'Start the tunnel and leave the window open while you read Kick chat:',
+    { copy: `ngrok http ${KICK_WEBHOOK_HOST}:${KICK_WEBHOOK_PORT}` },
+    'ngrok uses your account’s free fixed domain on its own. The address is on the ',
+    { b: 'Forwarding' },
+    ' line, like https://something.ngrok-free.app, and stays the same every time.',
+  ],
+  [
+    'Open your Kick app for editing (if the options are greyed out, you’re not editing yet), turn on ',
+    { b: 'Enable webhooks' },
+    ', enter that https address and save. It doesn’t change, so this is a one-time step.',
+  ],
+  [
+    'Enter the ',
+    { b: 'Channel' },
+    ' below and tick Show Kick chat. The status says “Subscribed…” and turns green when the first message arrives. Next time, just start the tunnel (step 9) and open DGGr.',
+  ],
+];
+const KICK_GUIDE_EXTRA: GuidePart[] = [
+  { b: 'No ngrok account?' },
+  ' Cloudflare’s quick tunnel needs none, but its address changes every time it starts, so you’d update the webhook URL in Kick each time. Install it with',
+  { copy: 'winget install --id Cloudflare.cloudflared' },
+  'and start it with',
+  { copy: `cloudflared tunnel --url ${KICK_WEBHOOK_ADDRESS}` },
+  'It prints an https://….trycloudflare.com address to use as the webhook URL.',
 ];
 const KICK_GUIDE_NOTE =
-  'Treat the client secret like a password. If it leaks, regenerate it on Kick and save the new one here.';
+  'Treat the client secret like a password. If it leaks, regenerate it on Kick and save the new one here. DGGr only accepts messages signed by Kick, so the tunnel can’t be used to put anything else into your chat.';
 
 const YOUTUBE_GUIDE: GuidePart[][] = [
   ['Create a Google Cloud project (', { open: 'new project', url: GOOGLE_NEW_PROJECT }, '), or pick one you have.'],
@@ -143,7 +184,7 @@ export class OtherChatsSection {
       h(
         'p',
         { class: 'muted small' },
-        'Kick and YouTube chat use their official APIs with keys you create yourself. DGGr ships no keys of its own, and yours stay on this computer, encrypted. YouTube chat can be read now; Kick and sending messages come in later updates.',
+        'Kick and YouTube chat use their official APIs with keys you create yourself. DGGr ships no keys of its own, and yours stay on this computer, encrypted. Reading Kick and YouTube chat works now; sending messages comes in a later update.',
       ),
       this.serviceBlock(
         'kick',
@@ -154,7 +195,7 @@ export class OtherChatsSection {
           ['kickClientId', 'Client ID'],
           ['kickClientSecret', 'Client secret'],
         ],
-        this.guide('How to get your Kick keys', KICK_GUIDE, KICK_GUIDE_NOTE),
+        this.guide('How to set up Kick', KICK_GUIDE, KICK_GUIDE_NOTE, KICK_GUIDE_EXTRA),
       ),
       this.serviceBlock(
         'youtube',
@@ -180,7 +221,7 @@ export class OtherChatsSection {
           ['youtubeClientId', 'OAuth client ID'],
           ['youtubeClientSecret', 'OAuth client secret'],
         ],
-        this.guide('How to get your YouTube keys', YOUTUBE_GUIDE, YOUTUBE_GUIDE_NOTE),
+        this.guide('How to set up YouTube', YOUTUBE_GUIDE, YOUTUBE_GUIDE_NOTE),
       ),
     );
     this.el = h(
@@ -320,7 +361,7 @@ export class OtherChatsSection {
   }
 
   /** A folded step-by-step guide, with buttons for the pages it mentions and values to copy. */
-  private guide(title: string, steps: GuidePart[][], note: string): HTMLElement {
+  private guide(title: string, steps: GuidePart[][], note: string, extra: GuidePart[] = []): HTMLElement {
     const part = (p: GuidePart): Node => {
       if (typeof p === 'string') return document.createTextNode(p);
       if ('b' in p) return h('b', null, p.b);
@@ -359,6 +400,7 @@ export class OtherChatsSection {
         null,
         steps.map((step) => h('li', null, step.map(part))),
       ),
+      extra.length ? h('p', { class: 'guide-extra' }, extra.map(part)) : null,
       h('p', { class: 'muted small' }, note),
     );
   }

@@ -2486,9 +2486,22 @@ a {
   border-radius: 3px;
   background: var(--bg-hover);
   user-select: all;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+/* A value to copy (redirect URL, tunnel command): on its own line, next to its Copy button. */
+.other-chat-guide .guide-copy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0;
 }
 .btn.btn-small {
   padding: 1px 6px;
   font-size: 0.85em;
+}
+
+/* "No ngrok account?": the alternative under the Kick steps. */
+.other-chat-guide .guide-extra {
+  margin: 6px 0 4px;
+  line-height: 1.4;
 }

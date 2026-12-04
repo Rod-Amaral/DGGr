@@ -74,6 +74,14 @@ const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
  */
 export const KICK_REDIRECT_URI = 'http://localhost:47821/callback';
 
+/**
+ * Where DGGr receives Kick's chat webhooks (phase 3). The user's tunnel
+ * forwards its public https address here; it listens on 127.0.0.1 only.
+ */
+export const KICK_WEBHOOK_HOST = '127.0.0.1';
+export const KICK_WEBHOOK_PORT = 47822;
+export const KICK_WEBHOOK_ADDRESS = `http://${KICK_WEBHOOK_HOST}:${KICK_WEBHOOK_PORT}`;
+
 export function isKickChannel(value: unknown): value is string {
   return typeof value === 'string' && KICK_SLUG.test(value);
 }

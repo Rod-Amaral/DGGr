@@ -1486,6 +1486,56 @@ module.exports = function selftest(ctx) {
           refusedUi.poll === '30',
         refusedUi,
       );
+      // The real Kick reader with fake app keys: Kick refuses them and DGGr says so.
+      // The local webhook listener is up meanwhile and refuses an unsigned delivery.
+      check(
+        'power user: a fake Kick client secret is saved',
+        await R(
+          "return await window.dggDesktop.externalChats.setKey('kickClientSecret', 'selftest-not-a-real-secret')",
+        ),
+      );
+      const kickRefused = await waitFor(
+        async () =>
+          (await R('return await window.dggDesktop.externalChats.status()')).some(
+            (st) => st.source === 'kick' && st.state === 'error' && /client ID or secret/.test(st.detail),
+          ),
+        30000,
+      );
+      const unsigned = await new Promise((resolve) => {
+        const req = require('node:http').request(
+          {
+            host: '127.0.0.1',
+            port: 47822,
+            method: 'POST',
+            path: '/',
+            headers: { 'Kick-Event-Type': 'chat.message.sent' },
+          },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode);
+          },
+        );
+        req.on('error', (e) => resolve(e.code));
+        req.end(
+          JSON.stringify({
+            message_id: 'x',
+            content: 'forged',
+            sender: { username: 'x' },
+            broadcaster: { user_id: 1 },
+          }),
+        );
+      });
+      await wait(200);
+      check(
+        'power user: Kick with refused keys reports it in the chat; the listener refuses unsigned deliveries',
+        kickRefused &&
+          unsigned === 401 &&
+          (await R(
+            'return c.mainWindow.messages.some((m) => /^Kick chat: Kick didn’t accept your client ID or secret/.test(m.message))',
+          )) &&
+          !(await R("return c.mainWindow.messages.some((m) => m.message === 'forged')")),
+        { kickRefused, unsigned },
+      );
       await R(`document.querySelector('[data-tool=settings]').click();
         await new Promise((r) => setTimeout(r, 300));
         document.querySelector('[data-menu=settings] .other-chat[data-source=youtube]').scrollIntoView();
@@ -1514,6 +1564,11 @@ module.exports = function selftest(ctx) {
           button: kick.querySelector('.guide-copy button')?.textContent };`);
       await wait(200);
       await shot(wc, '6e-power-user-guide');
+      await R(
+        "document.querySelector('[data-menu=settings] .other-chat[data-source=kick] .guide-extra').scrollIntoView({ block: 'end' }); return true",
+      );
+      await wait(150);
+      await shot(wc, '6f-power-user-kick-tunnel');
       const guideLinks = opened.slice(openedBefore);
       // Electron's clipboard.readText() returns a Promise in this version.
       const clip = await require('electron').clipboard.readText();

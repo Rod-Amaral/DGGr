@@ -55,6 +55,11 @@ import { exportSkinFile, importSkinFile, pickSkinImage, SkinStore } from './skin
 import { SKIN_ID_RE } from '../shared/skin-files';
 import {
   EXTERNAL_SOURCES,
+  isExternalKeyField,
+  keyFieldSource,
+  KICK_WEBHOOK_ADDRESS,
+  KICK_WEBHOOK_HOST,
+  KICK_WEBHOOK_PORT,
   parseExternalChats,
   SOURCE_LABELS,
   type ExternalChatMessage,
@@ -62,6 +67,8 @@ import {
   type ExternalStatus,
 } from '../shared/external-chats';
 import { YouTubeChatReader, type ApiResponse } from './youtube-chat';
+import { KickChatReader, type KickRequest } from './kick-chat';
+import { KickWebhookServer } from './kick-webhook-server';
 import { KeyStore } from './key-store';
 import { isReleaseTag } from '../renderer/core/releases';
 import { PORTABLE_FAILURE_ARG } from './portable-worker';
@@ -836,10 +843,10 @@ function setExternalChats(value: unknown): void {
   reconcileExternalChats();
 }
 
-function externalKeysChanged(ok: boolean): boolean {
+function externalKeysChanged(ok: boolean, changedSource: ExternalSourceId | null): boolean {
   if (ok) {
     broadcast(IPC.prefsChanged, appPrefs());
-    reconcileExternalChats(true);
+    reconcileExternalChats(changedSource);
   }
   return ok;
 }
@@ -859,22 +866,32 @@ function deliverExternalMessages(messages: ExternalChatMessage[]): void {
   for (const m of messages) broadcast(IPC.externalMessage, m);
 }
 
+interface ExternalRequest {
+  method: 'GET' | 'POST' | 'DELETE';
+  url: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
 /**
  * Requests for the power-user chats: only hosts marked 'main' in
- * http-proxy.ts, in a cookie-less in-memory session, the key in a header.
+ * http-proxy.ts (never reachable from the renderer), from a cookie-less
+ * in-memory session. Keys and tokens travel in headers, never in URLs.
  */
-async function externalApiGet(url: string, apiKey: string): Promise<ApiResponse> {
-  if (!isMainProcessUrl(url)) return { status: 0, body: null };
+async function externalRequest(req: ExternalRequest): Promise<ApiResponse> {
+  if (!isMainProcessUrl(req.url)) return { status: 0, body: null };
   try {
-    const response = await session.fromPartition('external-chats').fetch(url, {
-      headers: { 'X-Goog-Api-Key': apiKey, Accept: 'application/json' },
+    const response = await session.fromPartition('external-chats').fetch(req.url, {
+      method: req.method,
+      headers: { Accept: 'application/json', ...req.headers },
+      body: req.body,
       credentials: 'omit',
       signal: AbortSignal.timeout(20_000),
     });
     const text = await response.text();
     let body: unknown = null;
     try {
-      body = text.length <= 2 * 1024 * 1024 ? JSON.parse(text) : null;
+      body = text && text.length <= 2 * 1024 * 1024 ? JSON.parse(text) : null;
     } catch {
       body = null;
     }
@@ -884,19 +901,53 @@ async function externalApiGet(url: string, apiKey: string): Promise<ApiResponse>
   }
 }
 
+function kickRequest(req: KickRequest): Promise<ApiResponse> {
+  const headers: Record<string, string> = {};
+  let body: string | undefined;
+  if (req.token) headers.Authorization = `Bearer ${req.token}`;
+  if (req.form) {
+    headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    body = new URLSearchParams(req.form).toString();
+  } else if (req.json !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(req.json);
+  }
+  return externalRequest({ method: req.method, url: req.url, headers, body });
+}
+
+const timers = {
+  setTimer: (fn: () => void, ms: number) => setTimeout(fn, ms),
+  clearTimer: (timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+};
+
 const youtubeReader = new YouTubeChatReader({
-  get: externalApiGet,
+  get: (url, apiKey) => externalRequest({ method: 'GET', url, headers: { 'X-Goog-Api-Key': apiKey } }),
   onMessages: deliverExternalMessages,
   onStatus: setExternalStatus,
-  setTimer: (fn, ms) => setTimeout(fn, ms),
-  clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+  ...timers,
 });
 /** What the YouTube reader was started with, so unrelated changes don't restart it. */
 let youtubeRunning = '';
 
+const kickServer = new KickWebhookServer(KICK_WEBHOOK_HOST, KICK_WEBHOOK_PORT);
+const kickReader = new KickChatReader({
+  request: kickRequest,
+  onMessages: deliverExternalMessages,
+  onStatus: setExternalStatus,
+  now: () => Date.now(),
+  listenAddress: KICK_WEBHOOK_ADDRESS,
+  ...timers,
+});
+let kickRunning = '';
+
 /** Starts or stops each power-user chat to match the prefs and keys. */
-function reconcileExternalChats(keysChanged = false): void {
+function reconcileExternalChats(keysChanged: ExternalSourceId | null = null): void {
   if (!app.isReady()) return;
+  reconcileYouTube(keysChanged === 'youtube');
+  void reconcileKick(keysChanged === 'kick');
+}
+
+function reconcileYouTube(keysChanged: boolean): void {
   const yt = settings.externalChats.youtube;
   const wanted = settings.externalChats.powerUser && yt.show;
   const key = wanted ? keyStore().get('youtubeApiKey') : null;
@@ -918,6 +969,39 @@ function reconcileExternalChats(keysChanged = false): void {
         ? 'Add your YouTube API key in Settings › Power user.'
         : 'Choose a YouTube stream in Settings › Power user.',
   });
+}
+
+async function reconcileKick(keysChanged: boolean): Promise<void> {
+  const kick = settings.externalChats.kick;
+  const wanted = settings.externalChats.powerUser && kick.show;
+  const clientId = wanted ? keyStore().get('kickClientId') : null;
+  const clientSecret = wanted ? keyStore().get('kickClientSecret') : null;
+  // "My channel" needs Kick sign-in (phase 4); until then the channel is always the one typed in.
+  const ready = wanted && !!kick.channel && !!clientId && !!clientSecret;
+  const signature = ready ? kick.channel : '';
+  if (signature === kickRunning && !keysChanged && (!ready || kickReader.running)) return;
+  kickReader.stop();
+  kickRunning = signature;
+  if (!ready || !clientId || !clientSecret) {
+    kickServer.stop();
+    setExternalStatus({
+      source: 'kick',
+      state: 'off',
+      detail: !wanted
+        ? ''
+        : !clientId || !clientSecret
+          ? 'Add your Kick client ID and secret in Settings › Power user.'
+          : 'Choose a Kick channel in Settings › Power user.',
+    });
+    return;
+  }
+  const problem = await kickServer.start((headers, body) => kickReader.handleWebhook(headers, body));
+  if (kickRunning !== signature) return; // changed again while the port was opening
+  if (problem) {
+    setExternalStatus({ source: 'kick', state: 'error', detail: problem });
+    return;
+  }
+  kickReader.start({ channel: kick.channel, clientId, clientSecret });
 }
 
 const PREF_KEYS: readonly AppPrefKey[] = [
@@ -1516,10 +1600,14 @@ function registerIpc(): void {
   });
   ipcMain.handle(IPC.externalStatusGet, (event) => (fromChatUi(event) ? [...externalStatus.values()] : []));
   ipcMain.handle(IPC.externalKeySet, (event, field: unknown, value: unknown) =>
-    fromChatUi(event) ? externalKeysChanged(keyStore().set(field, value)) : false,
+    fromChatUi(event)
+      ? externalKeysChanged(keyStore().set(field, value), isExternalKeyField(field) ? keyFieldSource(field) : null)
+      : false,
   );
   ipcMain.handle(IPC.externalKeysRemove, (event, source: unknown) =>
-    fromChatUi(event) ? externalKeysChanged(keyStore().remove(source)) : false,
+    fromChatUi(event)
+      ? externalKeysChanged(keyStore().remove(source), source === 'kick' || source === 'youtube' ? source : null)
+      : false,
   );
   ipcMain.handle(IPC.installRelease, (event, tag: unknown) => {
     if (!fromChatUi(event)) return { ok: false, message: 'Updates are only available from the chat window.' };
@@ -1911,4 +1999,9 @@ app.on('before-quit', () => {
   freezeWindowSet();
   persistAll();
   for (const c of liveChatWindows()) c.socket.disconnect();
+  // Power-user chats. Kick's subscription stays if the quit is faster than its removal;
+  // the next start reuses it, and Kick drops subscriptions whose webhook keeps failing.
+  youtubeReader.stop();
+  kickReader.stop();
+  kickServer.stop();
 });

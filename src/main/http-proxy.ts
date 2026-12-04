@@ -22,6 +22,10 @@ const ALLOWED_HOSTS = new Map<string, 'http' | 'installer' | 'main'>([
   // Power-user YouTube chat (main/youtube-chat.ts): the YouTube Data API with the user's own key.
   // Main process only, so the key never passes through the renderer.
   ['www.googleapis.com', 'main'],
+  // Power-user Kick chat (main/kick-chat.ts): Kick's public API with the user's own Kick app.
+  // OAuth tokens from id.kick.com; channels and event subscriptions on api.kick.com. Main process only.
+  ['id.kick.com', 'main'],
+  ['api.kick.com', 'main'],
   ...Array.from(RELEASE_CDN_HOSTS, (host) => [host, 'installer'] as const),
 ]);
 
