@@ -1134,6 +1134,46 @@ module.exports = function selftest(ctx) {
     );
     await R("c.input.setValue(''); return true");
 
+    const uploadAutocomplete = await R(`
+      c.autocomplete.add('DggrUploadCheck');
+      c.input.setValue('DggrUpload');
+      c.input.el.focus();
+      c.input.el.dispatchEvent(new Event('input'));
+      return c.autocomplete.results.some((result) => result.data === 'DggrUploadCheck');
+    `);
+    const simulatedUploadLink = 'https://litter.catbox.moe/abc123.png';
+    deliverUploadLinks([simulatedUploadLink]);
+    await waitFor(() => R(`return c.input.el.value.includes(${JSON.stringify(simulatedUploadLink)})`), 3000);
+    const afterTab = await R(`
+      const suggestions = c.autocomplete.results.length;
+      c.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      return { suggestions, value: c.input.el.value };
+    `);
+    check(
+      'an upload link clears old autocomplete suggestions and stays in the draft after Tab',
+      uploadAutocomplete && afterTab.suggestions === 0 && afterTab.value === `DggrUpload ${simulatedUploadLink} `,
+      afterTab,
+    );
+
+    const recalledForUpload = await R(`
+      c.input.history.add('Recalled message');
+      c.input.setValue('Unsent draft');
+      c.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+      return c.input.el.value;
+    `);
+    deliverUploadLinks([simulatedUploadLink]);
+    await waitFor(() => R(`return c.input.el.value.includes(${JSON.stringify(simulatedUploadLink)})`), 3000);
+    const afterDown = await R(`
+      c.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      return c.input.el.value;
+    `);
+    check(
+      'an upload link stays in the draft when the previous text came from sent-message history',
+      recalledForUpload === 'Recalled message' && afterDown === `Recalled message ${simulatedUploadLink} `,
+      afterDown,
+    );
+    await R("c.input.setValue(''); return true");
+
     // "Upload pasted images and videos": off by default; on, a pasted image goes to the
     // upload site through its window (a real, tiny 1-hour Litterbox upload) and the link
     // lands in the message. Text still pastes as usual.
@@ -3478,7 +3518,7 @@ module.exports = function selftest(ctx) {
 const FAKE_KEY = 'z'.repeat(40);
 
 function restartPhase(ctx, phase) {
-  const { app, getMainWindow, getChatWindows, openNewWindow, dggSession, settings } = ctx;
+  const { app, background, getMainWindow, getChatWindows, onSecondInstance, openNewWindow, dggSession, settings } = ctx;
   const { screen } = require('electron');
   const windowsOnDisk = () =>
     JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'window-settings.json'), 'utf8')).extraWindows;
@@ -3509,6 +3549,23 @@ function restartPhase(ctx, phase) {
   };
 
   (async () => {
+    if (phase === 'startup-hidden') {
+      const windows = getChatWindows();
+      check('both saved windows were created', windows.length === 2, windows.length);
+      if (background().tray) {
+        check(
+          'saved maximized windows start hidden',
+          windows.every((win) => !win.isVisible()),
+        );
+        onSecondInstance([]);
+      }
+      check(
+        'both saved windows are maximized when shown',
+        await waitFor(() => windows.every((win) => win.isVisible() && win.isMaximized()), 7000),
+      );
+      app.exit(failed ? 1 : 0);
+      return;
+    }
     const wc = getMainWindow().webContents;
     const R = (code) => wc.executeJavaScript(`(async () => { const c = window.__dggChat; ${code} })()`);
     await waitFor(() => wc.executeJavaScript('!!window.__dggChat'));

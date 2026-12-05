@@ -352,10 +352,21 @@ async function main() {
     ),
   );
 
-  // Back gesture: closes the sheet, not the app.
+  // Back gesture: closes one layer at a time.
   await R("c.menus.toggle('emotes'); return true");
   await waitFor(() => R("return c.menus.get('emotes').visible"), 3000);
   await wait(1000);
+  const previewOpen = await R(`
+    const emote = document.querySelector('[data-menu=emotes] .emote-item .emote');
+    emote?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    return c.menus.get('emote-tooltip').visible;
+  `);
+  check(
+    'back closes the emote preview and keeps its sheet open',
+    previewOpen &&
+      (await pressBack(() => R("return !c.menus.get('emote-tooltip').visible"))) &&
+      (await R("return c.menus.get('emotes').visible")),
+  );
   check(
     'back closes the emote sheet and keeps the app open',
     (await pressBack(() => R("return !c.menus.get('emotes').visible"))) && resumed(),

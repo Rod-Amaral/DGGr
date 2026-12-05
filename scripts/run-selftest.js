@@ -1,8 +1,9 @@
 'use strict';
 
 // Launches the built app (dist-app/) in self-test mode with throwaway profiles:
-//   1. the full end-to-end test (fresh profile);
-//   2. a restart test: launches sharing one profile, checking that saved
+//   1. startup with the last windows maximized and the --hidden flag;
+//   2. the full end-to-end test (fresh profile);
+//   3. a restart test: launches sharing one profile, checking that saved
 //      logins, preferences and skins survive (see restartPhase in scripts/selftest.cjs).
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -12,9 +13,9 @@ const electron = require('electron');
 
 const out = process.argv[2] || path.join(os.tmpdir(), 'dgg-selftest');
 
-function launch(profile, phase) {
+function launch(profile, phase, args = []) {
   return new Promise((resolve) => {
-    const child = spawn(electron, [path.join(__dirname, '..')], {
+    const child = spawn(electron, [path.join(__dirname, '..'), ...args], {
       stdio: 'inherit',
       env: {
         ...process.env,
@@ -37,6 +38,15 @@ function cleanup(profile) {
 }
 
 (async () => {
+  const hiddenProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'dgg-selftest-hidden-'));
+  const maximized = { bounds: { width: 440, height: 600 }, maximized: true };
+  fs.writeFileSync(
+    path.join(hiddenProfile, 'window-settings.json'),
+    JSON.stringify({ ...maximized, extraWindows: [maximized] }),
+  );
+  const hidden = await launch(hiddenProfile, 'startup-hidden', ['--hidden']);
+  cleanup(hiddenProfile);
+
   const fullProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'dgg-selftest-profile-'));
   // Exercise startup recovery using a throwaway profile with invalid saved window settings.
   fs.writeFileSync(
@@ -52,7 +62,9 @@ function cleanup(profile) {
   const third = second === 0 ? await launch(restartProfile, 'restart-3') : 1;
   cleanup(restartProfile);
 
-  const ok = full === 0 && first === 0 && second === 0 && third === 0;
-  console.log(ok ? 'restart test passed' : `restart test: phase exit codes ${first}/${second}/${third}`);
+  console.log(hidden === 0 ? 'hidden startup test passed' : `hidden startup test: exit code ${hidden}`);
+  const restart = first === 0 && second === 0 && third === 0;
+  console.log(restart ? 'restart test passed' : `restart test: phase exit codes ${first}/${second}/${third}`);
+  const ok = hidden === 0 && full === 0 && restart;
   process.exit(ok ? 0 : 1);
 })();

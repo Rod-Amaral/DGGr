@@ -23,8 +23,12 @@ export class InputHistory {
     if (!(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       return this.show(e.key === 'ArrowUp' ? -1 : 1);
     }
-    this.index = -1;
+    this.reset();
     return false;
+  }
+
+  reset(): void {
+    this.index = -1;
   }
 
   private show(direction: -1 | 1): boolean {
@@ -53,7 +57,7 @@ export class InputHistory {
   }
 
   add(message: string): void {
-    this.index = -1;
+    this.reset();
     if (this.history[this.history.length - 1] === message) return;
     this.history.push(message);
     if (this.history.length > MAX_HISTORY) this.history.splice(0, this.history.length - MAX_HISTORY);
@@ -158,9 +162,12 @@ export class ChatInput {
     this.el.placeholder = text;
   }
 
-  setValue(value: string): void {
+  setValue(value: string, caret = value.length): void {
+    // A programmatic edit (such as an upload finishing) can arrive while these still hold the old draft.
+    this.chat.autocomplete.reset();
+    this.history.reset();
     this.el.value = value;
-    this.el.setSelectionRange(value.length, value.length);
+    this.el.setSelectionRange(caret, caret);
     this.resize();
     this.updateCount();
   }
@@ -178,12 +185,8 @@ export class ChatInput {
     const after = value.slice(end);
     const lead = before && !/\s$/.test(before) ? ' ' : '';
     const trail = !after || !/^\s/.test(after) ? ' ' : '';
-    const next = `${before}${lead}${text}${trail}${after}`;
-    this.el.value = next;
     const caret = before.length + lead.length + text.length + trail.length;
-    this.el.setSelectionRange(caret, caret);
-    this.resize();
-    this.updateCount();
+    this.setValue(`${before}${lead}${text}${trail}${after}`, caret);
   }
 
   /** Grow the textarea with its content, up to the CSS max-height. */

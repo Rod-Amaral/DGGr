@@ -45,6 +45,17 @@ describe('initial desktop window visibility', () => {
     expect(win.isVisible()).toBe(false);
   });
 
+  it('runs a custom first show once after the renderer is ready', () => {
+    const win = new TestWindow();
+    const show = vi.fn(() => win.show());
+    showWindowWhenReady(win, show);
+    expect(show).not.toHaveBeenCalled();
+    win.emit('ready-to-show');
+    vi.advanceTimersByTime(5000);
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(win.isVisible()).toBe(true);
+  });
+
   it('cancels startup when closed before the renderer becomes ready', () => {
     const win = new TestWindow();
     showWindowWhenReady(win);

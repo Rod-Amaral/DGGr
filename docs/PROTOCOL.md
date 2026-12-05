@@ -112,7 +112,7 @@ Message hash (spotlight key, dedup): `md5("" + timestampMs + (userId ?? "") + te
 - **Link preview retries (deviation):** DGGr keeps successful previews for reuse across messages. A failed preview can be retried by dismissing and reopening it.
 - **Scrollback (deviation):** reconnect history follows the latest lines only if the chat was already following them. Switching chat tabs keeps the reader's position, and resuming live chat trims any excess lines that accumulated while reading.
 - **Sent-message history** differs from the web client. Up stays on the oldest entry when it reaches the end of history. Down past the newest entry restores the draft and its selection. Arrow keys still move the caret between lines inside a multiline draft.
-- **Autocomplete (deviation):** spaces, line breaks and tabs separate words in a draft. Completing a word keeps adjacent line breaks and tabs in place.
+- **Autocomplete (deviation):** spaces, line breaks and tabs separate words in a draft. Completing a word keeps adjacent line breaks and tabs in place. When DGGr updates the draft, such as when it inserts an upload link, it clears the old suggestions and ends history browsing so they can't overwrite the edit.
 - **`/help` (deviation):** after the command list, the app adds a line saying feature requests and bug reports go to `rod_rod` by whisper (`src/shared/feedback.ts`).
 - **`/host`:** `--title` and `--display-name` accept quoted values in both `--option value` and `--option=value` form.
 - **Mute countdown (deviation):** DGGr uses the original timestamp and duration of a `MUTE` or `DEATH` frame to display the time left. The countdown also accounts for time while the app was suspended.
