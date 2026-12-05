@@ -1375,6 +1375,50 @@ module.exports = function selftest(ctx) {
         mineUi.hidden === true && otherUi.hidden === false,
         { mineUi, otherUi },
       );
+      // "Start ngrok with DGGr", with a path where no ngrok is: DGGr says so (the real ngrok on
+      // this computer is never started by the self-test). A path to another program is refused.
+      const fakeNgrok = 'C:/DGGrSelftest/ngrok.exe';
+      await R(
+        `window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, kick: { ...c.externalChats.kick, ngrokPath: '${fakeNgrok}' } }); return true`,
+      );
+      await waitFor(() => settings().externalChats.kick.ngrokPath === fakeNgrok, 3000);
+      await R(`${inSettings('input[name=app-kick-startNgrok]')}.click(); return true`);
+      await waitFor(() => settings().externalChats.kick.startNgrok === true, 3000);
+      let ngrokUi = null;
+      await waitFor(async () => {
+        ngrokUi = await R(`const st = ${inSettings('.ngrok-status')};
+          return { pathShown: !${inSettings('input[name=app-kick-ngrokPath]')}.closest('label').hidden,
+            path: ${inSettings('input[name=app-kick-ngrokPath]')}.value, state: st.dataset.state, text: st.textContent,
+            visible: !st.hidden, main: await window.dggDesktop.externalChats.ngrokStatus() }`);
+        return ngrokUi.state === 'error';
+      }, 5000);
+      await R(`${inSettings('.ngrok-status')}.scrollIntoView({ block: 'center' }); return true`);
+      await wait(150);
+      await shot(wc, '6b2-power-user-ngrok');
+      await R(`const i = ${inSettings('input[name=app-kick-ngrokPath]')}; i.value = 'C:/Windows/notepad.exe';
+        i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); return true`);
+      await wait(200);
+      const ngrokRefused = {
+        saved: settings().externalChats.kick.ngrokPath,
+        message: await R(
+          `return ${inSettings('.other-chat[data-source=kick]')}.textContent.includes('full path to ngrok.exe')`,
+        ),
+      };
+      await R(`${inSettings('input[name=app-kick-startNgrok]')}.click(); return true`);
+      await waitFor(() => settings().externalChats.kick.startNgrok === false, 3000);
+      const ngrokOff = await R('return await window.dggDesktop.externalChats.ngrokStatus()');
+      check(
+        'power user: “Start ngrok with DGGr” shows the ngrok field and says when ngrok isn’t there; only a file called ngrok is accepted',
+        ngrokUi?.pathShown &&
+          ngrokUi.path === fakeNgrok &&
+          ngrokUi.visible &&
+          /no ngrok at the path/.test(ngrokUi.text) &&
+          ngrokUi.main?.state === 'error' &&
+          ngrokRefused.saved === fakeNgrok &&
+          ngrokRefused.message &&
+          ngrokOff?.state === 'off',
+        { ngrokUi, ngrokRefused, ngrokOff },
+      );
       check(
         'power user: Kick turned on without keys says what’s missing, in Settings too',
         kickMissing &&
@@ -3324,7 +3368,7 @@ function restartPhase(ctx, phase) {
       );
       // Power-user chats and one of the user's own keys (fake): both must survive.
       await R(
-        "window.dggDesktop.prefs.setExternalChats({ powerUser: true, kick: { show: true, send: false, mode: 'channel', channel: 'destiny' }, youtube: { show: false, send: false, mode: 'mine', stream: 'dQw4w9WgXcQ', pollSeconds: 20 }, sendTarget: 'all', shortcuts: { nextChat: 'F8', allChats: '' } }); return true",
+        "window.dggDesktop.prefs.setExternalChats({ powerUser: true, kick: { show: true, send: false, mode: 'channel', channel: 'destiny', startNgrok: true, ngrokPath: 'C:/DGGrSelftest/ngrok.exe' }, youtube: { show: false, send: false, mode: 'mine', stream: 'dQw4w9WgXcQ', pollSeconds: 20 }, sendTarget: 'all', shortcuts: { nextChat: 'F8', allChats: '' } }); return true",
       );
       check(
         'saved a power-user key (fake)',
@@ -3524,6 +3568,8 @@ function restartPhase(ctx, phase) {
       prefs.externalChats?.powerUser === true &&
         prefs.externalChats.kick.show === true &&
         prefs.externalChats.kick.channel === 'destiny' &&
+        prefs.externalChats.kick.startNgrok === true &&
+        prefs.externalChats.kick.ngrokPath === 'C:/DGGrSelftest/ngrok.exe' &&
         prefs.externalChats.youtube.stream === 'dQw4w9WgXcQ' &&
         prefs.externalChats.youtube.pollSeconds === 20 &&
         prefs.externalChats.youtube.mode === 'mine' &&
@@ -3533,6 +3579,13 @@ function restartPhase(ctx, phase) {
         prefs.externalKeysSaved?.includes('youtubeApiKey') &&
         (await R("return document.getElementById('app').classList.contains('chat-multi-source')")),
       { externalChats: prefs.externalChats, keys: prefs.externalKeysSaved },
+    );
+    // "Start ngrok with DGGr" acts at startup too (here: the fake path, so no real ngrok runs).
+    const ngrokAtStart = await R('return await window.dggDesktop.externalChats.ngrokStatus()');
+    check(
+      'Start ngrok with DGGr: at startup DGGr tries to start ngrok and says what happened',
+      ngrokAtStart?.state === 'error' && /no ngrok at the path/.test(ngrokAtStart.detail),
+      ngrokAtStart,
     );
     // Kick is on with a channel but no Kick keys: the status must say so right from the start.
     const startStatus = await R('return await window.dggDesktop.externalChats.status()');

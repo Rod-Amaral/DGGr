@@ -18,6 +18,7 @@ import {
   type WebContents,
 } from 'electron';
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import {
   IPC,
@@ -82,6 +83,7 @@ import {
   type YouTubeModeration,
 } from '../shared/moderation';
 import { youtubeModerate, type BanIds } from './youtube-moderation';
+import { fileExists, findNgrok, NgrokRunner } from './ngrok';
 import { kickOwnChannel, youtubeOwnBroadcast } from './own-channel';
 import { KeyStore } from './key-store';
 import { isReleaseTag } from '../renderer/core/releases';
@@ -683,6 +685,7 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
     quitting = true;
     freezeWindowSet();
     persistAll();
+    ngrok.stop();
   });
   win.on('closed', () => {
     cw.socket.disconnect();
@@ -1110,8 +1113,30 @@ let kickRunning = '';
 /** Starts or stops each power-user chat to match the prefs and keys. */
 function reconcileExternalChats(keysChanged: ExternalSourceId | null = null): void {
   if (!app.isReady()) return;
+  reconcileNgrok();
   void reconcileYouTube(keysChanged === 'youtube');
   void reconcileKick(keysChanged === 'kick');
+}
+
+// "Start ngrok with DGGr": the user's own ngrok runs while Kick chat is on (see ngrok.ts).
+const ngrok = new NgrokRunner({
+  find: (saved) =>
+    findNgrok(saved, {
+      pathEnv: process.env.PATH ?? '',
+      platform: process.platform,
+      localAppData: process.env.LOCALAPPDATA ?? '',
+      exists: (f) => fileExists(fs.lstatSync, f),
+    }),
+  spawn: (file, args, options) => spawn(file, args, options),
+  onStatus: (status) => broadcast(IPC.ngrokStatus, status),
+});
+// ngrok is a separate program: it must not outlive DGGr, however DGGr ends.
+process.on('exit', () => ngrok.stop());
+
+function reconcileNgrok(): void {
+  const { powerUser, kick } = settings.externalChats;
+  if (powerUser && kick.show && kick.startNgrok) ngrok.start(kick.ngrokPath);
+  else ngrok.stop();
 }
 
 // Reading the keys is async (safeStorage); only the latest check for each chat may act.
@@ -1859,6 +1884,7 @@ function registerIpc(): void {
     return true;
   });
   ipcMain.handle(IPC.externalStatusGet, (event) => (fromChatUi(event) ? [...externalStatus.values()] : []));
+  ipcMain.handle(IPC.ngrokStatusGet, (event) => (fromChatUi(event) ? ngrok.status : null));
   ipcMain.handle(IPC.externalKeySet, async (event, field: unknown, value: unknown) =>
     fromChatUi(event)
       ? externalKeysChanged(
@@ -2320,4 +2346,5 @@ app.on('before-quit', () => {
   youtubeReader.stop();
   kickReader.stop();
   kickServer.stop();
+  ngrok.stop();
 });

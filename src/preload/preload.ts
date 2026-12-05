@@ -16,6 +16,7 @@ import type {
   ExternalKeyField,
   ExternalSourceId,
   ExternalStatus,
+  NgrokStatus,
 } from '../shared/external-chats';
 import type { SkinImageKind } from '../shared/skin-files';
 import type { LitterboxExpiry, UploadHostId } from '../shared/uploads';
@@ -95,6 +96,8 @@ const bridge: DesktopBridge = {
       subscribe<ExternalChatMessage>(IPC.externalMessage, listener),
     status: () => ipcRenderer.invoke(IPC.externalStatusGet),
     onStatus: (listener: (status: ExternalStatus) => void) => subscribe<ExternalStatus>(IPC.externalStatus, listener),
+    ngrokStatus: () => ipcRenderer.invoke(IPC.ngrokStatusGet),
+    onNgrokStatus: (listener: (status: NgrokStatus) => void) => subscribe<NgrokStatus>(IPC.ngrokStatus, listener),
     signIn: (source: ExternalSourceId) => ipcRenderer.invoke(IPC.externalSignIn, String(source)),
     cancelSignIn: async () => (await ipcRenderer.invoke(IPC.externalSignInCancel)) === true,
     signOut: async (source: ExternalSourceId) =>

@@ -43,7 +43,7 @@ describe('power-user chat preferences', () => {
     });
     expect(prefs).toEqual({
       powerUser: true,
-      kick: { show: true, send: false, mode: 'mine', channel: 'destiny' },
+      kick: { show: true, send: false, mode: 'mine', channel: 'destiny', startNgrok: false, ngrokPath: '' },
       youtube: { show: true, send: true, mode: 'stream', stream: '', pollSeconds: 10 },
       sendTarget: 'dgg',
       shortcuts: DEFAULT_SHORTCUTS,

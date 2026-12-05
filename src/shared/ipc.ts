@@ -9,6 +9,7 @@ import type {
   ExternalKeyField,
   ExternalSourceId,
   ExternalStatus,
+  NgrokStatus,
 } from './external-chats';
 import type { SkinImageKind } from './skin-files';
 import type { LitterboxExpiry, UploadHostId } from './uploads';
@@ -74,6 +75,8 @@ export const IPC = {
   externalSignOut: 'dgg:external-sign-out',
   externalSignInCancel: 'dgg:external-sign-in-cancel',
   externalSend: 'dgg:external-send',
+  ngrokStatus: 'dgg:ngrok-status',
+  ngrokStatusGet: 'dgg:ngrok-status-get',
   externalModerate: 'dgg:external-moderate',
 } as const;
 
@@ -281,6 +284,9 @@ export interface DesktopBridge {
     /** Each chat's current connection state. */
     status(): Promise<ExternalStatus[]>;
     onStatus(listener: (status: ExternalStatus) => void): () => void;
+    /** The ngrok DGGr starts for Kick chat ("Start ngrok with DGGr"). */
+    ngrokStatus(): Promise<NgrokStatus | null>;
+    onNgrokStatus(listener: (status: NgrokStatus) => void): () => void;
     /** Sign in to the service in the system browser (for sending). */
     signIn(source: ExternalSourceId): Promise<{ ok: boolean; error?: string }>;
     /** Stop waiting for a sign-in that's open in the browser. False if none was. */
