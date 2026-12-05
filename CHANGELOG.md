@@ -4,11 +4,21 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-05
+
+### Summary
+
+- Desktop: Read, send and moderate Kick and YouTube chats from Power user settings using your own keys.
+- Paste images and videos to upload them. Desktop also supports drag and drop.
+- Android: Your draft comes back if Android closes DGGr in the background.
+- Android: DGGr recovers when Android reclaims the chat page, reconnects when networks change and closes one layer at a time on Back.
+- Bug fixes
+
 ### Added
 
 - Desktop: drag and drop images and videos onto the chat or the message box to upload them, like pasting (same setting, now called **Upload pasted and dropped images and videos**). While you drag, DGGr shows which site they go to.
-- **Upload pasted images and videos** (Settings; on desktop also File › Upload Pasted Images and Videos; off by default). Paste an image or video into the message box and DGGr uploads it to your upload site and puts the link in your message. You still send it yourself. On desktop the upload runs in the background; its window only opens if the site needs you. On Android this works with femboy.beauty and Litterbox, up to 25 MB per file, including images from the keyboard (Gboard's clipboard, GIFs and stickers) on Android 12 and newer.
-- Desktop: a **Power user** option in Settings (off by default) that prepares Kick and YouTube chat next to destiny.gg chat, using your own Kick and Google API keys. This first part saves your choices and keys (encrypted on your computer), shows which chat each line came from, and adds View › Chat Sources. Connecting to Kick and sending messages come in later updates.
+- **Upload pasted images and videos** in Android Settings, or **Upload pasted and dropped images and videos** in desktop Settings and File › Upload Pasted and Dropped Images and Videos (off by default). Paste an image or video into the message box and DGGr uploads it to your upload site and puts the link in your message. You still send it yourself. On desktop the upload runs in the background; its window only opens if the site needs you. On Android this works with femboy.beauty and Litterbox, up to 25 MB per file, including images from the keyboard (Gboard's clipboard, GIFs and stickers) on Android 12 and newer.
+- Desktop: a **Power user** option in Settings (off by default) that adds Kick and YouTube chat next to destiny.gg chat, using your own Kick and Google keys. DGGr saves your choices and keys (encrypted on your computer), shows which chat each line came from, and adds View › Chat Sources.
 - Privacy policy: describes the power-user keys and choices DGGr stores on your computer.
 - Desktop, power users: read a YouTube live chat next to destiny.gg chat with your own YouTube Data API key. Pick the stream and how often to check (which decides how long your daily quota lasts); Settings and the chat say when the stream isn't live, the key is refused or the quota is used up.
 - Privacy policy: lists Google (`www.googleapis.com`) for power users who connect YouTube.
