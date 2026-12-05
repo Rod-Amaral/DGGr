@@ -22,6 +22,7 @@ import {
   bytesToBase64,
   litterboxExpiry,
   PASTE_UPLOAD_MAX_BYTES_ANDROID,
+  pasteFileName,
   uploadHost,
   type LitterboxExpiry,
   type PastedFile,
@@ -357,12 +358,12 @@ export function createAndroidBridge(): DesktopBridge {
         void (async () => {
           const links: string[] = [];
           let failed = '';
-          for (const file of files) {
+          for (const [index, file] of files.entries()) {
             try {
               const res = await DggNative.uploadBytes({
                 host: hostId,
                 time: prefs.litterboxExpiry,
-                name: file.name,
+                name: pasteFileName(file.name, file.type, index),
                 type: file.type,
                 data: bytesToBase64(file.data),
               });

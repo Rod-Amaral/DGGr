@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { checkPastedFiles, clearPastedFiles, uniqueNames, writePastedFiles } from '../src/main/paste-upload';
 import { parseWindowSettings } from '../src/main/window-settings';
 import { loadPrefs } from '../src/android/prefs';
@@ -101,8 +101,7 @@ describe('temporary copies for the upload window', () => {
       expect(copies.paths.every((p) => path.dirname(path.dirname(p)) === root)).toBe(true);
       expect(fs.readFileSync(copies.paths[1]).length).toBe(5);
       copies.release();
-      for (let i = 0; i < 50 && fs.existsSync(copies.paths[0]); i++) await new Promise((r) => setTimeout(r, 20));
-      expect(fs.existsSync(path.dirname(copies.paths[0]))).toBe(false);
+      await vi.waitFor(() => expect(fs.existsSync(path.dirname(copies.paths[0]))).toBe(false));
     } finally {
       clearPastedFiles(root);
     }

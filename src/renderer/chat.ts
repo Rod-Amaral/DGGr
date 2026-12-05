@@ -1394,7 +1394,8 @@ export class Chat implements RenderContext {
       this.input.setValue(String(pre));
       Store.remove('chat.preLoginText');
     }
-    this.loadCachedSettings();
+    // Extra windows read the shared cache at startup and keep their own edits across reconnects.
+    if (!this.isExtraWindow) this.loadCachedSettings();
     this.applySettings(false);
     if (this.authenticated) {
       void this.loadSettings();

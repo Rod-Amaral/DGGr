@@ -393,7 +393,9 @@ export class SkinManager {
       this.userSkins.push(saved);
       if (stillEditing) {
         this.current = saved;
-        this.chat.bridge.prefs.setSkin(saved.id);
+        // Keep the new copy selected when another window changes the skin files.
+        this.chosenId = saved.id;
+        if (!this.chat.isExtraWindow) this.chat.bridge.prefs.setSkin(saved.id);
       } else this.emit();
     }
     if (stillEditing) this.apply();

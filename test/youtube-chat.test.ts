@@ -11,6 +11,7 @@ import { parseExternalChats, youtubeHoursPerDay } from '../src/shared/external-c
 import type { ExternalChatMessage, ExternalStatus } from '../src/shared/external-chats';
 
 const KEY = 'AIzaSy-fake-key-for-tests';
+const CHANNEL_ID = `UC${'a'.repeat(22)}`;
 
 function text(id: string, body: string, extra: Record<string, unknown> = {}) {
   return {
@@ -126,14 +127,84 @@ describe('YouTube chat reader', () => {
     expect(h.timers[0]?.ms).toBe(30 * 60_000);
   });
 
-  it('goes back to looking for the stream when its chat ends', async () => {
-    const h = harness([{ status: 200, body: live }, err(403, 'liveChatEnded'), { status: 200, body: live }]);
+  it.each(['liveChatEnded', 'liveChatNotFound', 'liveChatDisabled'])(
+    'clears the destination and authors after %s before looking for the stream again',
+    async (reason) => {
+      const h = harness([
+        { status: 200, body: live },
+        { status: 200, body: page([text('a', 'hello', { channelId: CHANNEL_ID })]) },
+        err(403, reason),
+        { status: 200, body: live },
+      ]);
+      h.reader.start({ videoId: 'dQw4w9WgXcQ', apiKey: KEY, minIntervalMs: 10_000 });
+      await h.flush();
+      expect(h.reader.liveChatId).toBe('chat1');
+      expect(h.reader.channelIdOf('user-a')).toBe(CHANNEL_ID);
+
+      expect(await h.tick()).toBe(10_000);
+      expect(h.reader.liveChatId).toBeNull();
+      expect(h.reader.channelIdOf('user-a')).toBeNull();
+      expect(h.statuses.at(-1)?.state).toBe('waiting');
+      expect(await h.tick()).toBe(60_000);
+      expect(h.urls[3]).toContain('/videos?');
+    },
+  );
+
+  it('delivers the final lines of an offline chat and clears the destination and authors', async () => {
+    const h = harness([
+      { status: 200, body: live },
+      {
+        status: 200,
+        body: { ...page([text('a', 'last line', { channelId: CHANNEL_ID })]), offlineAt: '2026-12-05T21:00:00Z' },
+      },
+    ]);
     h.reader.start({ videoId: 'dQw4w9WgXcQ', apiKey: KEY, minIntervalMs: 10_000 });
     await h.flush();
-    await h.flush();
+
+    expect(h.messages.map((m) => m.text)).toEqual(['last line']);
     expect(h.statuses.at(-1)?.state).toBe('waiting');
-    expect(await h.tick()).toBe(60_000);
-    expect(h.urls[2]).toContain('/videos?');
+    expect(h.reader.liveChatId).toBeNull();
+    expect(h.reader.channelIdOf('user-a')).toBeNull();
+  });
+
+  it('forgets authors when the reader stops and switches to another stream', async () => {
+    const anotherStream = {
+      items: [{ id: 'vid2', liveStreamingDetails: { activeLiveChatId: 'chat2' } }],
+    };
+    const h = harness([
+      { status: 200, body: live },
+      { status: 200, body: page([text('a', 'hello', { channelId: CHANNEL_ID })]) },
+      { status: 200, body: anotherStream },
+      { status: 200, body: page([]) },
+    ]);
+    const start = { videoId: 'streamId001', apiKey: KEY, minIntervalMs: 10_000 };
+    h.reader.start(start);
+    await h.flush();
+    expect(h.reader.channelIdOf('user-a')).toBe(CHANNEL_ID);
+
+    h.reader.start({ ...start, videoId: 'streamId002' });
+    expect(h.reader.liveChatId).toBeNull();
+    expect(h.reader.channelIdOf('user-a')).toBeNull();
+    await h.flush();
+    expect(h.reader.liveChatId).toBe('chat2');
+    expect(h.reader.channelIdOf('user-a')).toBeNull();
+  });
+
+  it('keeps the active chat and authors while retrying a network failure', async () => {
+    const h = harness([
+      { status: 200, body: live },
+      { status: 200, body: page([text('a', 'hello', { channelId: CHANNEL_ID })]) },
+      { status: 0, body: null },
+      { status: 200, body: page([]) },
+    ]);
+    h.reader.start({ videoId: 'dQw4w9WgXcQ', apiKey: KEY, minIntervalMs: 10_000 });
+    await h.flush();
+
+    expect(await h.tick()).toBe(10_000);
+    expect(h.reader.liveChatId).toBe('chat1');
+    expect(h.reader.channelIdOf('user-a')).toBe(CHANNEL_ID);
+    expect(await h.tick()).toBe(5_000);
+    expect(h.urls[3]).toContain('pageToken=p2');
   });
 
   it('backs off on network failures', async () => {

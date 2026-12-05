@@ -8,7 +8,7 @@ import laterExport from './fixtures/skins/v1-3.1.2.dggr-skin.json';
 import v2Export from './fixtures/skins/v2.dggr-skin.json';
 import v2CrtExport from './fixtures/skins/v2-crt.dggr-skin.json';
 
-function setup(stored: { id: string; json: string } | null = null) {
+function setup(stored: { id: string; json: string } | null = null, isExtraWindow = false) {
   const appendStyle = vi.fn<(style: { textContent: string }) => void>();
   vi.stubGlobal('document', {
     createElement: () => ({ appendChild() {}, setAttribute() {} }),
@@ -27,14 +27,17 @@ function setup(stored: { id: string; json: string } | null = null) {
   );
   const save = vi.fn<(id: string, json: string) => Promise<boolean>>().mockResolvedValue(true);
   const remove = vi.fn<(id: string) => Promise<boolean>>().mockResolvedValue(true);
+  const list = vi.fn<() => Promise<string[]>>().mockResolvedValue(stored ? [stored.json] : []);
+  const onSkinsChanged = vi.fn<(listener: () => void) => void>();
   const exportFile = vi.fn<(name: string, json: string) => Promise<boolean>>().mockResolvedValue(true);
   const setSkin = vi.fn();
   const onPrefsChanged = vi.fn<(listener: (prefs: { skin: string }) => void) => void>();
   const error = vi.fn();
   const chat = {
+    isExtraWindow,
     layout: { output: {} },
     bridge: {
-      skins: { save, remove, exportFile, list: async () => (stored ? [stored.json] : []) },
+      skins: { save, remove, exportFile, list, onChanged: onSkinsChanged },
       prefs: { setSkin, set: vi.fn(), get: async () => ({ skin: stored?.id }), onChanged: onPrefsChanged },
     },
     onSkinEmotesChanged: vi.fn(),
@@ -47,6 +50,8 @@ function setup(stored: { id: string; json: string } | null = null) {
     emotes,
     save,
     remove,
+    list,
+    onSkinsChanged,
     exportFile,
     setSkin,
     onPrefsChanged,
@@ -55,7 +60,10 @@ function setup(stored: { id: string; json: string } | null = null) {
   };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe('selecting newly saved skins', () => {
   it.each(['create', 'duplicate', 'import'] as const)(
@@ -113,6 +121,27 @@ describe('selecting newly saved skins', () => {
     expect(skins.active.colors.accent).toBe('#234567');
     expect(skins.all).toHaveLength(count + 1);
     expect(setSkin).toHaveBeenCalledExactlyOnceWith(skins.active.id);
+  });
+
+  it.each([
+    { window: 'main', extra: false },
+    { window: 'extra', extra: true },
+  ])('keeps an edited copy selected in the $window window after the skin files change', async ({ extra }) => {
+    vi.useFakeTimers();
+    const { skins, save, setSkin, list, onSkinsChanged } = setup(null, extra);
+    await skins.load();
+    await skins.update((skin) => (skin.colors.accent = '#123456'));
+    const [[id, json]] = save.mock.calls;
+    expect(skins.active.id).toBe(id);
+    expect(setSkin.mock.calls).toEqual(extra ? [] : [[id]]);
+
+    const changed = { ...JSON.parse(json), colors: { accent: '#654321' } };
+    list.mockResolvedValue([JSON.stringify(changed)]);
+    onSkinsChanged.mock.lastCall![0]();
+    await vi.runAllTimersAsync();
+    expect(skins.active.id).toBe(id);
+    expect(skins.active.colors.accent).toBe('#654321');
+    expect(setSkin.mock.calls).toEqual(extra ? [] : [[id]]);
   });
 
   it('keeps a more recent selection when a new skin finishes saving', async () => {

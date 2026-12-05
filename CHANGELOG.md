@@ -9,6 +9,15 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Android users can sign in through the destiny.gg website inside DGGr. A website session enables settings sync and the whisper inbox.
 - The privacy policy describes what the Android sign-in window stores and when DGGr clears it.
 
+### Fixed
+
+- Extra chat windows keep their own chat settings across reconnects.
+- Desktop reserves room for the main window, restores small windows at their saved size, and saves view preferences immediately.
+- Android can upload pasted images and videos with names containing spaces or parentheses.
+- Editing a built-in skin in an extra window keeps the copy active there and preserves the main window’s skin choice.
+- Kick chat recovers when it is turned off or restarted while a subscription is being created or removed.
+- YouTube chat clears the previous send target and moderation names when a stream ends or changes.
+
 ## [3.6.0] - 2026-12-05
 
 ### Summary
