@@ -3563,13 +3563,14 @@ const FAKE_KEY = 'z'.repeat(40);
 
 function restartPhase(ctx, phase) {
   const { app, background, getMainWindow, getChatWindows, onSecondInstance, openNewWindow, dggSession, settings } = ctx;
-  const { screen } = require('electron');
-  const windowsOnDisk = () =>
-    JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'window-settings.json'), 'utf8')).extraWindows;
+  const { Menu, screen } = require('electron');
+  const settingsOnDisk = () =>
+    JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'window-settings.json'), 'utf8'));
+  const windowsOnDisk = () => settingsOnDisk().extraWindows;
   // Where restart-1 puts its second window (inside the primary display, so it isn't moved back on screen).
   const secondBounds = () => {
     const a = screen.getPrimaryDisplay().workArea;
-    return { x: a.x + 60, y: a.y + 40, width: 500, height: 640 };
+    return { x: a.x + 60, y: a.y + 40, width: 310, height: 380 };
   };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (fn, timeout = 30000) => {
@@ -3606,6 +3607,22 @@ function restartPhase(ctx, phase) {
       check(
         'both saved windows are maximized when shown',
         await waitFor(() => windows.every((win) => win.isVisible() && win.isMaximized()), 7000),
+      );
+      for (let i = windows.length; i < 8; i++) openNewWindow();
+      check('eight chat windows can be opened', getChatWindows().length === 8);
+      settings().closeToTray = false;
+      getMainWindow().close();
+      check(
+        'seven extra windows leave a slot for the closed main window',
+        (await waitFor(() => !getMainWindow(), 3000)) &&
+          getChatWindows().length === 7 &&
+          openNewWindow() === null &&
+          windowsOnDisk()?.length === 7,
+      );
+      onSecondInstance([]);
+      check(
+        'reopening the main window retains all extras within the eight-window limit',
+        !!getMainWindow() && getChatWindows().length === 8 && windowsOnDisk()?.length === 7,
       );
       app.exit(failed ? 1 : 0);
       return;
@@ -3662,7 +3679,7 @@ function restartPhase(ctx, phase) {
           settings().notifyWhispers === false,
         5000,
       );
-      const onDisk = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'window-settings.json'), 'utf8'));
+      const onDisk = settingsOnDisk();
       check(
         'changed preferences are written to disk at once',
         onDisk.uploadHost === 'imgur' && onDisk.litterboxExpiry === '72h' && onDisk.notifyWhispers === false,
@@ -3775,8 +3792,9 @@ function restartPhase(ctx, phase) {
       const second = openNewWindow();
       check('a second window is saved at once', !!second && windowsOnDisk()?.length === 1);
       await waitFor(() => second.webContents.executeJavaScript('!!window.__dggChat'), 20000);
-      second.setBounds(secondBounds());
-      await waitFor(() => settings().extraWindows[0]?.bounds.width === 500, 3000);
+      const small = secondBounds();
+      second.setBounds(small);
+      await waitFor(() => settings().extraWindows[0]?.bounds.width === small.width, 3000);
       // Its own setting and skin: they must not be saved, nor change the main window's.
       await waitFor(() => second.webContents.executeJavaScript('window.__dggChat.skins.isLoaded'), 5000);
       await second.webContents.executeJavaScript(
@@ -3788,6 +3806,18 @@ function restartPhase(ctx, phase) {
         settings().skin === mySkin && (await R("return c.settings.get('showtime') === true")),
         { saved: settings().skin, mySkin },
       );
+      // Check each menu action before any other save could flush the preference.
+      const viewItems = Menu.getApplicationMenu()?.items.find((item) => item.label === 'View')?.submenu?.items;
+      const clickView = (label) =>
+        viewItems?.find((item) => item.label.startsWith(label))?.click({}, getMainWindow(), wc);
+      clickView('Always on Top');
+      check('Always on Top is saved at once', settingsOnDisk().alwaysOnTop === true);
+      if (process.platform !== 'darwin') {
+        clickView('Hide Menu Bar');
+        check('Hide Menu Bar is saved at once', settingsOnDisk().hideMenuBar === true);
+      }
+      clickView('Zoom In');
+      check('Zoom In is saved at once', settingsOnDisk().zoomFactor === 1.1);
       // Quit like the user would (File/tray "Quit"): must exit, not hide to the tray.
       if (failed) {
         app.exit(1);
@@ -3805,7 +3835,7 @@ function restartPhase(ctx, phase) {
     const want = secondBounds();
     const got = reopened[1]?.getBounds();
     check(
-      'both chat windows came back, the second one where it was',
+      'both chat windows came back, with the second window retaining its small size and position',
       reopened.length === 2 &&
         got &&
         got.x === want.x &&
@@ -3814,6 +3844,10 @@ function restartPhase(ctx, phase) {
         got.height === want.height,
       { windows: reopened.length, got, want },
     );
+    check('Always on Top survived the restart', settings().alwaysOnTop && getMainWindow().isAlwaysOnTop());
+    if (process.platform !== 'darwin')
+      check('Hide Menu Bar survived the restart', settings().hideMenuBar && !getMainWindow().isMenuBarVisible());
+    check('Zoom survived the restart', Math.abs(wc.getZoomFactor() - 1.1) < 0.001);
     check(
       'the reopened second window runs the chat',
       !!reopened[1] && (await waitFor(() => reopened[1].webContents.executeJavaScript('!!window.__dggChat'), 20000)),

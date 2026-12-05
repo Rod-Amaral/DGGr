@@ -47,7 +47,7 @@ Reopening the same Litterbox window applies a newly saved expiry preference. Ope
 
 ## Several chat windows (desktop)
 
-The user can open up to eight chat windows (`MAX_CHAT_WINDOWS`, `src/main/window-set.ts`), each a full copy of the renderer. `main.ts` keeps a `ChatWindow` record per window: its `BrowserWindow`, **its own `DggSocket`**, whether it's the **main** window, its saved place and its unread count.
+The user can open up to eight chat windows (`MAX_CHAT_WINDOWS`, `src/main/window-set.ts`), each a full copy of the renderer. One slot is reserved for the main window, even while it is closed. `main.ts` keeps a `ChatWindow` record per window: its `BrowserWindow`, **its own `DggSocket`**, whether it's the **main** window, its saved place and its unread count.
 
 - **Opening:** File › New Window (Ctrl+Shift+N), the tray's "New Window", the Windows jump-list task / macOS Dock menu (`--new-window`), and a second launch. The single-instance lock stays: a second launch goes to `onSecondInstance`, which brings back the main window (reopening it if it was closed) or a window in the tray, or else opens a new window. `--hidden` (start at login) opens nothing. A new window opens 32 px below and right of the active one.
 - **Main and extra windows:** the first window is the main one. Windows opened later are extra windows, loaded as `app://chat/index.html?window=extra` (`Chat.isExtraWindow`). An extra window starts with the main window's chat settings and skin, and keeps its own changes **in memory only**. It doesn't write `chat.settings` or the skin's start-up CSS cache, doesn't upload settings or read them from the profile, and doesn't set `AppPrefs.skin`. It ignores the main window's skin changes. Settings › shows a note saying so.
@@ -56,7 +56,7 @@ The user can open up to eight chat windows (`MAX_CHAT_WINDOWS`, `src/main/window
 - **IPC:** handlers find the sending window with `senderChatWindow(event)` (any chat window on `app://chat`). Socket frames, uploads, attention, dialogs and `appInfo.visible` belong to the sending window. Menu commands go to the window in front (`activeChatWindow`).
 - **Notifications:** every window sees the same mentions and whispers, so the main process shows the same notification only once in five seconds (`NotificationDeduper`). A click goes to the window that asked. The tray dot shows the highest unread-whisper count of any window.
 - **Closing and quitting:** closing an extra window closes it for good, with its settings and skin. Closing the main window hides it to the tray as before (without a tray it closes, and comes back with the next start or "Open DGGr"). Quit closes all of them.
-- **Restored on restart (rule 12):** the main window's place is `bounds`/`maximized`, the extra windows' places are `extraWindows` in `window-settings.json`. Extra windows come back with the main window's saved settings and skin. Opening or closing a window saves at once; moves and resizes are saved after 500 ms and on close and quit. Quitting saves the set before the windows close (`freezeWindowSet`).
+- **Restored on restart (rule 12):** the main window's place is `bounds`/`maximized`, the extra windows' places are `extraWindows` in `window-settings.json`. Extra windows come back with the main window's saved settings and skin. Opening or closing a window saves at once, as do changes to zoom, always-on-top and menu-bar visibility. Moves and resizes are saved after 500 ms and on close and quit. Quitting saves the set before the windows close (`freezeWindowSet`).
 
 ## Data flow of a chat line
 

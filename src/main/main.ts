@@ -151,6 +151,8 @@ if (process.platform === 'win32' && !isWindowsStore()) app.setAppUserModelId(APP
 
 /** Command-line flag (and Windows jump-list task) that opens another chat window. */
 const NEW_WINDOW_ARG = '--new-window';
+const MIN_CHAT_WIDTH = 300;
+const MIN_CHAT_HEIGHT = 360;
 
 let settings = parseWindowSettings();
 let settingsPath = '';
@@ -177,7 +179,7 @@ function saveSettingsNow(): void {
   }
 }
 
-/** Debounced save, for values that change continuously (window bounds, zoom). */
+/** Debounced save while the window moves or resizes. */
 function saveSettings(): void {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveSettingsNow, 500);
@@ -605,16 +607,16 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
   const saved =
     options.state?.bounds ??
     cascadeBounds(from && !from.win.isMaximized() ? from.win.getBounds() : null, DEFAULT_SETTINGS.bounds);
-  const width = Math.max(320, Number(saved.width) || DEFAULT_SETTINGS.bounds.width);
-  const height = Math.max(400, Number(saved.height) || DEFAULT_SETTINGS.bounds.height);
+  const width = Math.max(MIN_CHAT_WIDTH, Number(saved.width) || DEFAULT_SETTINGS.bounds.width);
+  const height = Math.max(MIN_CHAT_HEIGHT, Number(saved.height) || DEFAULT_SETTINGS.bounds.height);
   const position = boundsVisible({ ...saved, width, height }) ? { x: saved.x, y: saved.y } : {};
 
   const win = new BrowserWindow({
     width,
     height,
     ...position,
-    minWidth: 300,
-    minHeight: 360,
+    minWidth: MIN_CHAT_WIDTH,
+    minHeight: MIN_CHAT_HEIGHT,
     title: options.main ? 'DGGr' : 'DGGr (extra window)',
     icon: process.platform === 'darwin' ? undefined : ICON_PATH,
     backgroundColor: '#111214',
@@ -747,7 +749,8 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
 
 /** File › New Window, Ctrl+Shift+N, the tray, the jump list or a second launch. */
 function openNewWindow(): ChatWindow | null {
-  if (liveChatWindows().length >= MAX_CHAT_WINDOWS) {
+  // Keep the main window's slot available while it is closed.
+  if (liveChatWindows().filter((c) => !c.main).length >= MAX_CHAT_WINDOWS - 1) {
     focusWindow(activeChatWindow());
     return null;
   }
@@ -1503,8 +1506,10 @@ function updateUnread(): void {
 /** Zoom is shared: every chat window uses the same size. */
 function setZoom(factor: number): void {
   const z = Math.round(Math.min(3, Math.max(0.5, factor)) * 10) / 10;
-  settings.zoomFactor = z;
-  saveSettings();
+  if (z !== settings.zoomFactor) {
+    settings.zoomFactor = z;
+    saveSettingsNow();
+  }
   for (const c of liveChatWindows()) c.win.webContents.setZoomFactor(z);
 }
 
@@ -2293,7 +2298,7 @@ function buildMenu(): void {
           accelerator: 'CmdOrCtrl+Shift+T',
           click: (item) => {
             settings.alwaysOnTop = item.checked;
-            saveSettings();
+            saveSettingsNow();
             for (const c of liveChatWindows()) c.win.setAlwaysOnTop(item.checked);
           },
         },
@@ -2306,7 +2311,7 @@ function buildMenu(): void {
                 checked: settings.hideMenuBar,
                 click: (item: Electron.MenuItem) => {
                   settings.hideMenuBar = item.checked;
-                  saveSettings();
+                  saveSettingsNow();
                   for (const c of liveChatWindows()) {
                     c.win.setAutoHideMenuBar(item.checked);
                     c.win.setMenuBarVisibility(!item.checked);
