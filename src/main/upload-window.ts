@@ -80,6 +80,11 @@ export class UploadWindow {
     loaded: boolean;
     /** Shows the window if a hidden upload hasn't started in time (cleared once it has). */
     watchdog?: NodeJS.Timeout;
+    /**
+     * Pasted or dropped files were handed over and their upload hasn't started yet:
+     * the window must stay open even if an earlier upload in it just finished.
+     */
+    awaiting: boolean;
   } | null = null;
 
   constructor(private readonly deps: Deps) {}
@@ -100,6 +105,7 @@ export class UploadWindow {
       }
       if (options.files?.length) {
         active.files = options.files;
+        active.awaiting = true;
         if (options.release) active.releases.push(options.release);
         if (options.quiet && !current.isVisible()) this.watch(current);
         if (active.loaded) void this.handFiles(current, active);
@@ -140,6 +146,7 @@ export class UploadWindow {
       releases: options.release ? [options.release] : [],
       loaded: false,
       watchdog: undefined as NodeJS.Timeout | undefined,
+      awaiting: !!options.files?.length,
     };
     this.active = upload;
     win.setMenuBarVisibility(false);
@@ -172,7 +179,10 @@ export class UploadWindow {
   /** Shows a hidden upload window: the site needs the user (or something went wrong). */
   private reveal(win: BrowserWindow): void {
     const active = this.active;
-    if (active?.win === win) clearTimeout(active.watchdog);
+    if (active?.win === win) {
+      clearTimeout(active.watchdog);
+      active.awaiting = false; // the user takes over in the window
+    }
     if (win.isDestroyed() || win.isVisible()) return;
     win.show();
     win.focus();
@@ -188,7 +198,9 @@ export class UploadWindow {
 
   /** An upload request started: the hidden window doesn't need to show. */
   private started(win: BrowserWindow): void {
-    if (this.active?.win === win) clearTimeout(this.active.watchdog);
+    if (this.active?.win !== win) return;
+    clearTimeout(this.active.watchdog);
+    this.active.awaiting = false;
   }
 
   /**
@@ -247,6 +259,8 @@ export class UploadWindow {
         if (busy > 0 || links.length === 0 || win.isDestroyed()) return;
         const urls = [...new Set(links.splice(0))];
         this.deps.onLinks(urls);
+        // More files were just pasted or dropped into this window: it closes after their upload instead.
+        if (this.active?.win === win && this.active.awaiting) return;
         win.close();
       }, SETTLE_MS);
     };

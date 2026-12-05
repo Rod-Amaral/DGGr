@@ -1403,7 +1403,7 @@ function pastedFilesFolder(): string {
   return path.join(app.getPath('userData'), 'pasted-uploads');
 }
 
-/** Images or videos pasted into a chat window's message box ("Upload pasted images and videos"). */
+/** Images or videos pasted into a chat window's message box or dropped on it ("Upload pasted and dropped images and videos"). */
 function uploadPasted(from: ChatWindow, value: unknown): void {
   if (!settings.pasteUpload) return;
   const files = checkPastedFiles(value);
@@ -2193,7 +2193,7 @@ function buildMenu(): void {
           })),
         },
         {
-          label: 'Upload Pasted Images and Videos',
+          label: 'Upload Pasted and Dropped Images and Videos',
           type: 'checkbox',
           checked: settings.pasteUpload,
           click: (item) => setPref('pasteUpload', item.checked),
