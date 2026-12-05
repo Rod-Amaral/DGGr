@@ -95,6 +95,12 @@ const bridge: DesktopBridge = {
       subscribe<ExternalChatMessage>(IPC.externalMessage, listener),
     status: () => ipcRenderer.invoke(IPC.externalStatusGet),
     onStatus: (listener: (status: ExternalStatus) => void) => subscribe<ExternalStatus>(IPC.externalStatus, listener),
+    signIn: (source: ExternalSourceId) => ipcRenderer.invoke(IPC.externalSignIn, String(source)),
+    cancelSignIn: async () => (await ipcRenderer.invoke(IPC.externalSignInCancel)) === true,
+    signOut: async (source: ExternalSourceId) =>
+      (await ipcRenderer.invoke(IPC.externalSignOut, String(source))) === true,
+    send: (source: ExternalSourceId, text: string) =>
+      ipcRenderer.invoke(IPC.externalSend, String(source), String(text)),
   },
   upload: {
     open: () => ipcRenderer.send(IPC.uploadOpen),

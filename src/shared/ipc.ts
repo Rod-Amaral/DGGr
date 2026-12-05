@@ -70,6 +70,10 @@ export const IPC = {
   externalStatus: 'dgg:external-status',
   externalStatusGet: 'dgg:external-status-get',
   copyText: 'dgg:copy-text',
+  externalSignIn: 'dgg:external-sign-in',
+  externalSignOut: 'dgg:external-sign-out',
+  externalSignInCancel: 'dgg:external-sign-in-cancel',
+  externalSend: 'dgg:external-send',
 } as const;
 
 /** Events the main process forwards from the chat websocket. */
@@ -182,6 +186,8 @@ export interface AppPrefs {
   externalChats: ExternalChatPrefs;
   /** Which of the user's own API keys are saved (never the keys themselves). */
   externalKeysSaved: ExternalKeyField[];
+  /** Services the user signed in to (for sending), with the account name ('' while unknown). */
+  externalAccounts: Partial<Record<ExternalSourceId, string>>;
 }
 
 export type AppPrefKey =
@@ -195,7 +201,16 @@ export type AppPrefKey =
 
 /** Commands the app menu sends to the renderer. */
 export type MenuCommand =
-  'reload-chat' | 'reconnect' | 'focus-input' | 'open-settings' | 'open-skins' | 'toggle-compact' | 'feedback';
+  | 'reload-chat'
+  | 'reconnect'
+  | 'focus-input'
+  | 'open-settings'
+  | 'open-skins'
+  | 'toggle-compact'
+  | 'feedback'
+  /** Power-user chats: Ctrl+. (next chat to send to) and Ctrl+Shift+. ("All" on/off). */
+  | 'send-next-chat'
+  | 'send-toggle-all';
 
 /** An image the user picked for a skin: a data: URL of a checked image type and size. */
 export type SkinImagePick = { cancelled: true } | { error: string } | { dataUrl: string; name: string };
@@ -265,6 +280,16 @@ export interface DesktopBridge {
     /** Each chat's current connection state. */
     status(): Promise<ExternalStatus[]>;
     onStatus(listener: (status: ExternalStatus) => void): () => void;
+    /** Sign in to the service in the system browser (for sending). */
+    signIn(source: ExternalSourceId): Promise<{ ok: boolean; error?: string }>;
+    /** Stop waiting for a sign-in that's open in the browser. False if none was. */
+    cancelSignIn(): Promise<boolean>;
+    signOut(source: ExternalSourceId): Promise<boolean>;
+    /** Send a chat message as the signed-in user; `message` is the line to show at once. */
+    send(
+      source: ExternalSourceId,
+      text: string,
+    ): Promise<{ ok: boolean; error?: string; message?: ExternalChatMessage | null }>;
   };
   upload: {
     /** Open the chosen file host in an upload window. */

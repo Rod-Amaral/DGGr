@@ -135,6 +135,12 @@ export class YouTubeChatReader {
     return this.options !== null;
   }
 
+  /** The live chat being read, once found (sending goes to the same one). */
+  get liveChatId(): string | null {
+    return this.options ? this.chatId : null;
+  }
+  private chatId: string | null = null;
+
   start(options: YouTubeStart): void {
     this.stop();
     this.options = options;
@@ -146,6 +152,7 @@ export class YouTubeChatReader {
   stop(): void {
     this.run++;
     this.options = null;
+    this.chatId = null;
     this.failures = 0;
     this.lastStatus = '';
     if (this.timer !== null) this.deps.clearTimer(this.timer);
@@ -246,6 +253,7 @@ export class YouTubeChatReader {
       this.later(run, NOT_LIVE_RETRY_MS, () => this.resolve(run));
       return;
     }
+    this.chatId = video.chatId;
     void this.poll(run, video.chatId, video.title, null);
   }
 

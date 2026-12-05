@@ -13,7 +13,8 @@ Planned work, roughly in priority order. Move items to `CHANGELOG.md` when they 
   - phase 1 (done): the Power user switch, Settings › Power user, encrypted key storage, the message shape and IPC channel, source icons, View › Chat Sources;
   - phase 2 (done): YouTube reading with the user's API key (`videos.list`, then polling `liveChatMessages.list`; `streamList` once its HTTP framing is documented);
   - phase 3 (done): Kick reading through webhooks to a local listener behind the user's own tunnel, with signature checks;
-  - phase 4: sending: Kick and Google sign-in in the system browser, the target icon in the input, Ctrl+. / Ctrl+Shift+. and "All", per-chat "Send messages here";
+  - phase 4 (done): sending: Kick and Google sign-in in the system browser, the target icon in the input, Ctrl+. / Ctrl+Shift+. and "All", per-chat "Send messages here";
+  - next: "My channel" / "My stream" (the signed-in account's own chat, without typing it);
   - later: Android, Kick/YouTube emotes as images, Twitch.
 
 ## Later

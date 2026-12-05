@@ -5,7 +5,7 @@ import { SKIN_ID_RE } from '../shared/skin-files';
 import { DEFAULT_LITTERBOX_EXPIRY, DEFAULT_UPLOAD_HOST, litterboxExpiry, uploadHost } from '../shared/uploads';
 import { parseExtraWindows, type WindowState } from './window-set';
 
-export interface WindowSettings extends Omit<AppPrefs, 'canStartAtLogin' | 'externalKeysSaved'> {
+export interface WindowSettings extends Omit<AppPrefs, 'canStartAtLogin' | 'externalKeysSaved' | 'externalAccounts'> {
   /** The first chat window's position and size. */
   bounds: { x?: number; y?: number; width: number; height: number };
   maximized: boolean;

@@ -143,6 +143,11 @@ export class KickChatReader {
     return this.options !== null;
   }
 
+  /** The channel being read, once looked up (sending goes to the same one). */
+  get broadcaster(): number | null {
+    return this.options ? this.broadcasterId : null;
+  }
+
   start(options: KickStart): void {
     this.stop();
     this.options = options;

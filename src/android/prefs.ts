@@ -28,6 +28,7 @@ export const DEFAULT_ANDROID_PREFS: AppPrefs = {
   // Power-user chats are desktop only for now: always off here.
   externalChats: DEFAULT_EXTERNAL_CHATS,
   externalKeysSaved: [],
+  externalAccounts: {},
 };
 
 interface StorageLike {

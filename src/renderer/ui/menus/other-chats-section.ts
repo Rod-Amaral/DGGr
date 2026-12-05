@@ -88,6 +88,12 @@ const KICK_GUIDE: GuidePart[][] = [
     { b: 'Channel' },
     ' below and tick Show Kick chat. The status says “Subscribed…” and turns green when the first message arrives. Next time, just start the tunnel (step 9) and open DGGr.',
   ],
+  [
+    { b: 'To send messages:' },
+    ' click ',
+    { b: 'Sign in to Kick' },
+    ', approve in your browser, and tick Send messages here.',
+  ],
 ];
 const KICK_GUIDE_EXTRA: GuidePart[] = [
   { b: 'No ngrok account?' },
@@ -119,12 +125,14 @@ const YOUTUBE_GUIDE: GuidePart[][] = [
   ],
   ['Paste a live stream’s link into ', { b: 'Stream' }, ', press Enter, and tick Show YouTube chat.'],
   [
-    { b: 'For sending (comes later):' },
+    { b: 'To send messages:' },
     ' set up the ',
     { open: 'OAuth consent screen', url: GOOGLE_CONSENT_SCREEN },
     ' (External, with yourself as a test user), then in Credentials choose ',
     { b: 'Create credentials › OAuth client ID › Desktop app' },
-    ' and copy its client ID and secret below.',
+    ' and copy its client ID and secret below. Save, click ',
+    { b: 'Sign in with Google' },
+    ', approve in your browser, and tick Send messages here.',
   ],
 ];
 const YOUTUBE_GUIDE_NOTE =
@@ -157,6 +165,19 @@ export class OtherChatsSection {
     kick: h('p', { class: 'other-chats-connection', role: 'status', dataset: { state: 'off' } }),
     youtube: h('p', { class: 'other-chats-connection', role: 'status', dataset: { state: 'off' } }),
   };
+  private readonly sendBoxes: Record<ExternalSourceId, HTMLInputElement> = {
+    kick: h('input', { type: 'checkbox', name: 'app-kick-send' }),
+    youtube: h('input', { type: 'checkbox', name: 'app-youtube-send' }),
+  };
+  private readonly account: Record<ExternalSourceId, HTMLElement> = {
+    kick: h('span', { class: 'other-chats-account' }),
+    youtube: h('span', { class: 'other-chats-account' }),
+  };
+  private readonly signButton: Record<ExternalSourceId, HTMLButtonElement> = {
+    kick: h('button', { class: 'btn', type: 'button', name: 'app-kick-sign' }),
+    youtube: h('button', { class: 'btn', type: 'button', name: 'app-youtube-sign' }),
+  };
+  private accounts: AppPrefs['externalAccounts'] = {};
   private readonly keyInputs: KeyInput[] = [];
   private readonly status: Record<ExternalSourceId, HTMLElement> = {
     kick: h('p', { class: 'muted small other-chats-status', role: 'status' }),
@@ -171,6 +192,12 @@ export class OtherChatsSection {
     this.showYouTube.addEventListener('change', () =>
       this.update({ youtube: { ...this.prefs.youtube, show: this.showYouTube.checked } }),
     );
+    for (const source of ['kick', 'youtube'] as const) {
+      this.sendBoxes[source].addEventListener('change', () =>
+        this.update({ [source]: { ...this.prefs[source], send: this.sendBoxes[source].checked } }),
+      );
+      this.signButton[source].addEventListener('click', () => void this.toggleSignIn(source));
+    }
     this.commitOnEnter(this.kickChannel, () => this.saveKickChannel());
     this.commitOnEnter(this.youtubeStream, () => this.saveYouTubeStream());
     this.pollSelect.addEventListener('change', () => {
@@ -184,7 +211,7 @@ export class OtherChatsSection {
       h(
         'p',
         { class: 'muted small' },
-        'Kick and YouTube chat use their official APIs with keys you create yourself. DGGr ships no keys of its own, and yours stay on this computer, encrypted. Reading Kick and YouTube chat works now; sending messages comes in a later update.',
+        'Kick and YouTube chat use their official APIs with keys you create yourself. DGGr ships no keys of its own, and yours stay on this computer, encrypted. You can read both chats, and send to them once you sign in.',
       ),
       this.serviceBlock(
         'kick',
@@ -248,6 +275,23 @@ export class OtherChatsSection {
     this.details.hidden = !this.prefs.powerUser;
     this.showKick.checked = this.prefs.kick.show;
     this.showYouTube.checked = this.prefs.youtube.show;
+    this.accounts = prefs.externalAccounts ?? {};
+    for (const source of ['kick', 'youtube'] as const) {
+      const signedIn = this.accounts[source] !== undefined;
+      const service = source === 'kick' ? 'Kick' : 'Google';
+      this.sendBoxes[source].checked = this.prefs[source].send;
+      this.account[source].textContent = signedIn
+        ? `Signed in${this.accounts[source] ? ` as ${this.accounts[source]}` : ''}.`
+        : 'Not signed in. Sending needs a sign-in.';
+      if (this.pendingSignIn === source) continue;
+      this.signButton[source].textContent = signedIn
+        ? 'Sign out'
+        : `Sign in ${source === 'kick' ? 'to Kick' : 'with Google'}`;
+      this.signButton[source].dataset.signedIn = String(signedIn);
+      this.signButton[source].title = signedIn
+        ? `Forget the ${service} sign-in (your keys stay)`
+        : `Opens ${service}’s sign-in page in your browser`;
+    }
     if (document.activeElement !== this.kickChannel) this.kickChannel.value = this.prefs.kick.channel;
     if (document.activeElement !== this.youtubeStream) this.youtubeStream.value = this.prefs.youtube.stream;
     for (const k of this.keyInputs) {
@@ -321,6 +365,37 @@ export class OtherChatsSection {
     this.status[source].textContent = ok ? 'Keys removed.' : 'The keys couldn’t be removed.';
   }
 
+  /** The chat whose sign-in is waiting for the browser; its button cancels it meanwhile. */
+  private pendingSignIn: ExternalSourceId | null = null;
+
+  private async toggleSignIn(source: ExternalSourceId): Promise<void> {
+    const api = this.bridge.externalChats;
+    if (!api) return;
+    const button = this.signButton[source];
+    if (this.pendingSignIn === source) {
+      await api.cancelSignIn();
+      return; // signIn() below resolves with "cancelled" and puts the button back
+    }
+    if (this.accounts[source] !== undefined) {
+      const ok = await api.signOut(source);
+      this.status[source].textContent = ok ? 'Signed out.' : 'Couldn’t sign out.';
+      return;
+    }
+    this.pendingSignIn = source;
+    const label = button.textContent;
+    button.textContent = 'Cancel sign-in';
+    button.title = 'Stop waiting for the browser';
+    this.status[source].textContent = 'Finish signing in in your browser, or click Cancel sign-in.';
+    try {
+      const result = await api.signIn(source);
+      this.status[source].textContent = result.ok ? 'Signed in.' : (result.error ?? 'Sign-in failed.');
+    } finally {
+      this.pendingSignIn = null;
+      // apply() sets the real label when the sign-in changed something; otherwise put the old one back.
+      if (button.textContent === 'Cancel sign-in') button.textContent = label;
+    }
+  }
+
   private serviceBlock(
     source: ExternalSourceId,
     name: string,
@@ -352,10 +427,20 @@ export class OtherChatsSection {
       h('h5', null, name),
       h('label', { class: 'setting check' }, show, h('span', null, `Show ${name} chat`)),
       this.connection[source],
+      h(
+        'label',
+        {
+          class: 'setting check',
+          title: `Lets the message box send to ${name} (the icon in it, Ctrl+. and Ctrl+Shift+.)`,
+        },
+        this.sendBoxes[source],
+        h('span', null, 'Send messages here'),
+      ),
       guide,
       target,
       ...keys,
       h('div', { class: 'setting other-chats-actions' }, save, remove),
+      h('div', { class: 'setting other-chats-actions' }, this.signButton[source], this.account[source]),
       this.status[source],
     );
   }

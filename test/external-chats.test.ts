@@ -6,7 +6,12 @@ import { KeyStore, parseKeyFile, type Cipher } from '../src/main/key-store';
 import { parseWindowSettings } from '../src/main/window-settings';
 import {
   DEFAULT_EXTERNAL_CHATS,
+  effectiveTarget,
   isPlausibleKey,
+  nextChat,
+  nextTarget,
+  sendableSources,
+  sendTargets,
   normalizeExternalMessage,
   parseExternalChats,
   parseKickChannel,
@@ -31,6 +36,7 @@ describe('power-user chat preferences', () => {
       powerUser: true,
       kick: { show: true, send: false, mode: 'mine', channel: 'destiny' },
       youtube: { show: true, send: true, mode: 'stream', stream: '', pollSeconds: 10 },
+      sendTarget: 'dgg',
     });
     expect(shownSources(prefs)).toEqual(['dgg', 'kick', 'youtube']);
   });
@@ -45,6 +51,48 @@ describe('power-user chat preferences', () => {
     expect(saved.externalChats.powerUser).toBe(true);
     expect(parseWindowSettings(JSON.stringify(saved)).externalChats).toEqual(saved.externalChats);
     expect(parseWindowSettings('{}').externalChats).toEqual(DEFAULT_EXTERNAL_CHATS);
+  });
+});
+
+describe('where the message box sends', () => {
+  const on = parseExternalChats({
+    powerUser: true,
+    kick: { show: true, send: true },
+    youtube: { show: true, send: true },
+    sendTarget: 'youtube',
+  });
+
+  it('offers only chats that are shown, have sending on and are signed in', () => {
+    expect(sendableSources(on, ['kick', 'youtube'])).toEqual(['dgg', 'kick', 'youtube']);
+    expect(sendableSources(on, ['kick'])).toEqual(['dgg', 'kick']);
+    expect(sendableSources({ ...on, kick: { ...on.kick, send: false } }, ['kick', 'youtube'])).toEqual([
+      'dgg',
+      'youtube',
+    ]);
+    expect(sendableSources({ ...on, powerUser: false }, ['kick', 'youtube'])).toEqual(['dgg']);
+  });
+
+  it('falls back to destiny.gg when the chosen chat can’t be sent to', () => {
+    expect(effectiveTarget(on, ['kick', 'youtube'])).toBe('youtube');
+    expect(effectiveTarget(on, ['kick'])).toBe('dgg');
+    expect(effectiveTarget({ ...on, sendTarget: 'all' }, ['kick'])).toBe('all');
+    expect(effectiveTarget({ ...on, sendTarget: 'all' }, [])).toBe('dgg');
+  });
+
+  it('cycles chats with Ctrl+. and every target, All included, with the icon', () => {
+    const sendable = sendableSources(on, ['kick', 'youtube']);
+    expect(sendTargets(sendable)).toEqual(['dgg', 'kick', 'youtube', 'all']);
+    expect(sendTargets(['dgg'])).toEqual(['dgg']);
+    expect(nextChat('dgg', sendable)).toBe('kick');
+    expect(nextChat('youtube', sendable)).toBe('dgg');
+    expect(nextChat('all', sendable)).toBe('dgg');
+    expect(nextTarget('youtube', sendable)).toBe('all');
+    expect(nextTarget('all', sendable)).toBe('dgg');
+  });
+
+  it('keeps a valid saved target and drops an unknown one', () => {
+    expect(parseExternalChats({ sendTarget: 'kick' }).sendTarget).toBe('kick');
+    expect(parseExternalChats({ sendTarget: 'twitch' }).sendTarget).toBe('dgg');
   });
 });
 
@@ -127,10 +175,10 @@ describe('the user’s own keys', () => {
     return path.join(dir, 'external-keys.json');
   }
   // Stands in for safeStorage: reversible, and never the plain text on disk.
-  const cipher = (available = true): Cipher => ({
-    available: () => available,
-    encrypt: (plain) => Buffer.from([...Buffer.from(plain)].reverse().map((b) => b ^ 0x5a)),
-    decrypt: (data) => Buffer.from([...data].map((b) => b ^ 0x5a).reverse()).toString(),
+  const cipher = (available = true, reencrypt = false): Cipher => ({
+    available: async () => available,
+    encrypt: async (plain) => Buffer.from([...Buffer.from(plain)].reverse().map((b) => b ^ 0x5a)),
+    decrypt: async (data) => ({ result: Buffer.from([...data].map((b) => b ^ 0x5a).reverse()).toString(), reencrypt }),
   });
 
   it('are plausible only as one printable token of a sane length', () => {
@@ -140,35 +188,80 @@ describe('the user’s own keys', () => {
     expect(isPlausibleKey('kickClientSecret', 'x'.repeat(129))).toBe(false);
   });
 
-  it('are saved encrypted, read back, and only reported by name', () => {
+  it('are saved encrypted, read back, and only reported by name', async () => {
     const file = tempFile();
     const store = new KeyStore(file, cipher());
-    expect(store.set('kickClientId', ' 01ABCDEFGHJK ')).toBe(true);
-    expect(store.set('youtubeApiKey', 'AIzaSyA-example_key_123')).toBe(true);
+    expect(await store.set('kickClientId', ' 01ABCDEFGHJK ')).toBe(true);
+    expect(await store.set('youtubeApiKey', 'AIzaSyA-example_key_123')).toBe(true);
     expect(fs.readFileSync(file, 'utf8')).not.toContain('01ABCDEFGHJK');
     const reopened = new KeyStore(file, cipher());
     expect(reopened.savedFields()).toEqual(['kickClientId', 'youtubeApiKey']);
-    expect(reopened.get('kickClientId')).toBe('01ABCDEFGHJK');
+    expect(await reopened.get('kickClientId')).toBe('01ABCDEFGHJK');
   });
 
-  it('are never stored when encryption isn’t available, or when not plausible', () => {
+  it('are never stored when encryption isn’t available, or when not plausible', async () => {
     const file = tempFile();
-    const store = new KeyStore(file, cipher(false));
-    expect(store.set('kickClientId', '01ABCDEFGHJK')).toBe(false);
-    expect(new KeyStore(file, cipher()).set('nope', '01ABCDEFGHJK')).toBe(false);
-    expect(new KeyStore(file, cipher()).set('kickClientId', 'bad key')).toBe(false);
+    expect(await new KeyStore(file, cipher(false)).set('kickClientId', '01ABCDEFGHJK')).toBe(false);
+    expect(await new KeyStore(file, cipher()).set('nope', '01ABCDEFGHJK')).toBe(false);
+    expect(await new KeyStore(file, cipher()).set('kickClientId', 'bad key')).toBe(false);
     expect(fs.existsSync(file)).toBe(false);
   });
 
-  it('are removed per service', () => {
+  it('are removed per service, sign-in included', async () => {
     const file = tempFile();
     const store = new KeyStore(file, cipher());
-    store.set('kickClientId', '01ABCDEFGHJK');
-    store.set('kickClientSecret', 'secret-value-1');
-    store.set('youtubeApiKey', 'AIzaSyA-example_key_123');
+    await store.set('kickClientId', '01ABCDEFGHJK');
+    await store.set('kickClientSecret', 'secret-value-1');
+    await store.set('youtubeApiKey', 'AIzaSyA-example_key_123');
+    await store.setTokens('kick', { access: 'a', refresh: 'r', expires: 1, account: 'me' });
+    expect(store.signedIn()).toEqual(['kick']);
     expect(store.remove('kick')).toBe(true);
-    expect(new KeyStore(file, cipher()).savedFields()).toEqual(['youtubeApiKey']);
+    const reopened = new KeyStore(file, cipher());
+    expect(reopened.savedFields()).toEqual(['youtubeApiKey']);
+    expect(reopened.signedIn()).toEqual([]);
     expect(store.remove('twitch')).toBe(false);
+  });
+
+  it('keep sign-in tokens encrypted, separate from the keys, until signed out', async () => {
+    const file = tempFile();
+    const store = new KeyStore(file, cipher());
+    const tokens = { access: 'access-123', refresh: 'refresh-456', expires: 99, account: 'Streamer' };
+    expect(await store.setTokens('youtube', tokens)).toBe(true);
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('refresh-456');
+    const reopened = new KeyStore(file, cipher());
+    expect(reopened.savedFields()).toEqual([]);
+    expect(reopened.signedIn()).toEqual(['youtube']);
+    expect(await reopened.getTokens('youtube')).toEqual(tokens);
+    expect(reopened.removeTokens('youtube')).toBe(true);
+    expect(new KeyStore(file, cipher()).signedIn()).toEqual([]);
+  });
+
+  it('change nothing in memory when the file can’t be written', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dggr-keys-'));
+    dirs.push(dir);
+    // A folder where the file should be: writing fails.
+    const file = path.join(dir, 'external-keys.json');
+    fs.mkdirSync(file);
+    const store = new KeyStore(file, cipher());
+    expect(await store.set('kickClientId', '01ABCDEFGHJK')).toBe(false);
+    expect(store.savedFields()).toEqual([]);
+  });
+
+  it('save a value again when the system asks for re-encryption', async () => {
+    const file = tempFile();
+    await new KeyStore(file, cipher()).set('kickClientId', '01ABCDEFGHJK');
+    let encrypts = 0;
+    const counting = cipher(true, true);
+    const encrypt = counting.encrypt;
+    counting.encrypt = async (plain) => {
+      encrypts++;
+      return encrypt(plain);
+    };
+    const store = new KeyStore(file, counting);
+    expect(await store.get('kickClientId')).toBe('01ABCDEFGHJK');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(encrypts).toBe(1);
+    expect(await new KeyStore(file, cipher()).get('kickClientId')).toBe('01ABCDEFGHJK');
   });
 
   it('ignore unknown or malformed entries in the file', () => {

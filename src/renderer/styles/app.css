@@ -2505,3 +2505,47 @@ a {
   margin: 6px 0 4px;
   line-height: 1.4;
 }
+
+/* The icon at the start of the message box: where a message goes (power-user chats). */
+.send-target {
+  position: absolute;
+  left: 7px;
+  top: 8px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+.send-target:hover,
+.send-target:focus-visible {
+  background: var(--bg-hover);
+}
+#chat-input-wrap.has-send-target #chat-input-control {
+  padding-left: 36px;
+}
+.send-target .source-icon {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  overflow: hidden;
+  background-size: cover;
+}
+.send-target .source-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.send-target .source-icon-dgg {
+  background-image: url('https://www.destiny.gg/favicon.ico');
+}
+.other-chats-account {
+  color: var(--text-muted);
+  font-size: 0.9em;
+}

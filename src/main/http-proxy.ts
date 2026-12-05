@@ -22,6 +22,9 @@ const ALLOWED_HOSTS = new Map<string, 'http' | 'installer' | 'main'>([
   // Power-user YouTube chat (main/youtube-chat.ts): the YouTube Data API with the user's own key.
   // Main process only, so the key never passes through the renderer.
   ['www.googleapis.com', 'main'],
+  // Google sign-in for sending to YouTube chat: token exchange and refresh (main/external-auth.ts).
+  // The sign-in page itself (accounts.google.com) opens in the user's own browser.
+  ['oauth2.googleapis.com', 'main'],
   // Power-user Kick chat (main/kick-chat.ts): Kick's public API with the user's own Kick app.
   // OAuth tokens from id.kick.com; channels and event subscriptions on api.kick.com. Main process only.
   ['id.kick.com', 'main'],

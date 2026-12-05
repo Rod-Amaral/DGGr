@@ -150,7 +150,16 @@ function svgShape(tag: string, attrs: Record<string, string>): SVGElement {
  * - Kick: an original "K" mark. Kick's terms (§3) don't allow its logo without permission.
  * - YouTube: the YouTube icon, as its brand guidelines allow for pointing at YouTube content.
  */
-export function sourceIcon(source: ChatSourceId): HTMLElement {
+export function sourceIcon(source: ChatSourceId | 'all'): HTMLElement {
+  // "All": DGGr's own icon, for a line sent to every chat at once.
+  if (source === 'all') {
+    return h('img', {
+      class: 'source-icon source-icon-all',
+      src: 'assets/icon.png',
+      alt: 'All chats',
+      title: 'All chats',
+    });
+  }
   const el = h('span', {
     class: ['source-icon', `source-icon-${source}`],
     title: SOURCE_LABELS[source],
@@ -387,6 +396,8 @@ export class SystemMessage extends ChatMessage {}
 // ---------------------------------------------------------------------------
 
 export class UserMessage extends ChatMessage {
+  /** Sent to every chat at once ("All"): one line, with DGGr's icon (chat.ts). */
+  allChats = false;
   id: string | number | null = null;
 
   constructor(message: string, user: ChatUser, timestamp: number | string | null = null, type: MessageType = 'USER') {
@@ -424,7 +435,7 @@ export class UserMessage extends ChatMessage {
       { class: classes, dataset },
       this.buildTime(ctx),
       ' ',
-      sourceIcon('dgg'),
+      sourceIcon(this.allChats ? 'all' : 'dgg'),
       features,
       usernameElement(user, ctx, this.title),
       h('span', { class: 'ctrl' }, ctrl),
@@ -466,6 +477,8 @@ function comboStep(count: number): string {
  * destiny.gg emotes are not (they mean nothing in the other chat).
  */
 export class ExternalMessage extends ChatMessage {
+  /** The one line for a message sent to every chat, when destiny.gg didn't get it. */
+  allChats = false;
   constructor(readonly external: ExternalChatMessage) {
     super(external.text, external.timestamp, 'EXTERNAL');
     // The service's own id: the same line arriving twice is dropped (containsMessage).
@@ -498,7 +511,7 @@ export class ExternalMessage extends ChatMessage {
       { class: this.wrapClasses([`msg-source-${source}`]), dataset: { source } },
       this.buildTime(ctx),
       ' ',
-      sourceIcon(source),
+      sourceIcon(this.allChats ? 'all' : source),
       name,
       h('span', { class: 'ctrl' }, ': '),
       ' ',

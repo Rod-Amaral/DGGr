@@ -69,6 +69,8 @@ import {
 import { YouTubeChatReader, type ApiResponse } from './youtube-chat';
 import { KickChatReader, type KickRequest } from './kick-chat';
 import { KickWebhookServer } from './kick-webhook-server';
+import { freshToken, GOOGLE_OAUTH, KICK_OAUTH, signIn, type AuthDeps } from './external-auth';
+import { checkText, sendToKick, sendToYouTube, type SendResult } from './external-send';
 import { KeyStore } from './key-store';
 import { isReleaseTag } from '../renderer/core/releases';
 import { PORTABLE_FAILURE_ARG } from './portable-worker';
@@ -815,6 +817,11 @@ function appPrefs(): AppPrefs {
     releaseNotified: settings.releaseNotified,
     externalChats: settings.externalChats,
     externalKeysSaved: keyStore().savedFields(),
+    externalAccounts: Object.fromEntries(
+      keyStore()
+        .signedIn()
+        .map((s) => [s, accountNames.get(s) ?? '']),
+    ),
   };
 }
 
@@ -826,11 +833,134 @@ let keys: KeyStore | null = null;
 /** The user's own Kick and Google keys, encrypted (key-store.ts). Only valid after app ready. */
 function keyStore(): KeyStore {
   keys ??= new KeyStore(path.join(app.getPath('userData'), 'external-keys.json'), {
-    available: () => safeStorage.isEncryptionAvailable(),
-    encrypt: (plain) => safeStorage.encryptString(plain),
-    decrypt: (data) => safeStorage.decryptString(data),
+    available: () => safeStorage.isAsyncEncryptionAvailable(),
+    encrypt: (plain) => safeStorage.encryptStringAsync(plain),
+    decrypt: async (data) => {
+      const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(data);
+      return { result, reencrypt: shouldReEncrypt };
+    },
   });
   return keys;
+}
+
+/** Signed-in account names, read from the encrypted tokens once (Settings shows them). */
+const accountNames = new Map<ExternalSourceId, string>();
+async function loadAccountNames(): Promise<void> {
+  for (const source of keyStore().signedIn()) {
+    const tokens = await keyStore().getTokens(source);
+    accountNames.set(source, tokens?.account ?? '');
+  }
+  broadcast(IPC.prefsChanged, appPrefs());
+}
+
+const OAUTH = { kick: KICK_OAUTH, youtube: GOOGLE_OAUTH } as const;
+const CLIENT_FIELDS = {
+  kick: ['kickClientId', 'kickClientSecret'],
+  youtube: ['youtubeClientId', 'youtubeClientSecret'],
+} as const;
+const authDeps = (): AuthDeps => ({
+  request: kickRequest,
+  openExternal: (url) => openExternalSafe(url),
+  now: () => Date.now(),
+});
+let signingIn: ExternalSourceId | null = null;
+/** Stops the sign-in that's waiting for the browser (Settings › Cancel sign-in). */
+let signInAbort: AbortController | null = null;
+
+function cancelExternalSignIn(): boolean {
+  if (!signInAbort) return false;
+  signInAbort.abort();
+  return true;
+}
+
+/** Sign-in for sending, in the system browser (external-auth.ts). */
+async function externalSignIn(source: ExternalSourceId): Promise<{ ok: boolean; error?: string }> {
+  if (signingIn) {
+    return {
+      ok: false,
+      error: `The ${SOURCE_LABELS[signingIn]} sign-in is still waiting for your browser. Finish it, or click Cancel sign-in.`,
+    };
+  }
+  const [idField, secretField] = CLIENT_FIELDS[source];
+  const clientId = await keyStore().get(idField);
+  const clientSecret = await keyStore().get(secretField);
+  if (!clientId || !clientSecret) {
+    return {
+      ok: false,
+      error:
+        source === 'kick'
+          ? 'Save your Kick client ID and secret first.'
+          : 'Save your Google OAuth client ID and secret first (see “How to set up YouTube”).',
+    };
+  }
+  signingIn = source;
+  const abort = new AbortController();
+  signInAbort = abort;
+  try {
+    const result = await signIn(OAUTH[source], clientId, clientSecret, authDeps(), abort.signal);
+    if (!result.ok) return result;
+    if (!(await keyStore().setTokens(source, result.tokens))) {
+      return { ok: false, error: 'Signed in, but DGGr couldn’t store the sign-in encrypted on this computer.' };
+    }
+    accountNames.set(source, result.tokens.account);
+    buildMenu();
+    broadcast(IPC.prefsChanged, appPrefs());
+    return { ok: true };
+  } finally {
+    signingIn = null;
+    if (signInAbort === abort) signInAbort = null;
+  }
+}
+
+function externalSignOut(source: ExternalSourceId): boolean {
+  const ok = keyStore().removeTokens(source);
+  if (ok) {
+    accountNames.delete(source);
+    buildMenu();
+    broadcast(IPC.prefsChanged, appPrefs());
+  }
+  return ok;
+}
+
+/** A current access token for sending, refreshed when it's about to expire; null when signing in again is needed. */
+async function sendToken(source: ExternalSourceId): Promise<{ token: string; account: string } | null> {
+  const stored = await keyStore().getTokens(source);
+  if (!stored) return null;
+  const [idField, secretField] = CLIENT_FIELDS[source];
+  const clientId = await keyStore().get(idField);
+  const clientSecret = await keyStore().get(secretField);
+  if (!clientId || !clientSecret) return null;
+  const token = await freshToken(OAUTH[source], stored, clientId, clientSecret, authDeps(), (t) =>
+    keyStore().setTokens(source, t),
+  );
+  return token ? { token, account: stored.account } : null;
+}
+
+/** Sends one message as the signed-in user, to the chat being read. */
+async function externalSend(source: ExternalSourceId, raw: string): Promise<SendResult> {
+  const chats = settings.externalChats;
+  if (!chats.powerUser || !chats[source].show || !chats[source].send) {
+    return { ok: false, error: `Sending to ${SOURCE_LABELS[source]} is off.` };
+  }
+  const checked = checkText(source, raw);
+  if ('error' in checked) return { ok: false, error: checked.error };
+  const auth = await sendToken(source);
+  if (!auth) {
+    return {
+      ok: false,
+      error: `Sign in to ${SOURCE_LABELS[source]} in Settings › Power user to send there. Nothing was sent to ${SOURCE_LABELS[source]}.`,
+    };
+  }
+  if (source === 'kick') {
+    const broadcaster = kickReader.broadcaster;
+    if (broadcaster === null) {
+      return { ok: false, error: 'Kick chat isn’t connected yet, so nothing was sent there.' };
+    }
+    return sendToKick(kickRequest, auth.token, broadcaster, checked.text, auth.account, Date.now());
+  }
+  const chatId = youtubeReader.liveChatId;
+  if (!chatId) return { ok: false, error: 'YouTube chat isn’t connected yet, so nothing was sent there.' };
+  return sendToYouTube(kickRequest, auth.token, chatId, checked.text, auth.account, Date.now());
 }
 
 function setExternalChats(value: unknown): void {
@@ -943,14 +1073,20 @@ let kickRunning = '';
 /** Starts or stops each power-user chat to match the prefs and keys. */
 function reconcileExternalChats(keysChanged: ExternalSourceId | null = null): void {
   if (!app.isReady()) return;
-  reconcileYouTube(keysChanged === 'youtube');
+  void reconcileYouTube(keysChanged === 'youtube');
   void reconcileKick(keysChanged === 'kick');
 }
 
-function reconcileYouTube(keysChanged: boolean): void {
+// Reading the keys is async (safeStorage); only the latest check for each chat may act.
+let youtubeCheck = 0;
+let kickCheck = 0;
+
+async function reconcileYouTube(keysChanged: boolean): Promise<void> {
+  const check = ++youtubeCheck;
   const yt = settings.externalChats.youtube;
   const wanted = settings.externalChats.powerUser && yt.show;
-  const key = wanted ? keyStore().get('youtubeApiKey') : null;
+  const key = wanted ? await keyStore().get('youtubeApiKey') : null;
+  if (check !== youtubeCheck) return;
   const ready = wanted && yt.mode === 'stream' && !!yt.stream && !!key;
   if (!ready || !key) {
     // Not startable: stop, and always say what's missing (also on the first check at startup,
@@ -976,10 +1112,12 @@ function reconcileYouTube(keysChanged: boolean): void {
 }
 
 async function reconcileKick(keysChanged: boolean): Promise<void> {
+  const check = ++kickCheck;
   const kick = settings.externalChats.kick;
   const wanted = settings.externalChats.powerUser && kick.show;
-  const clientId = wanted ? keyStore().get('kickClientId') : null;
-  const clientSecret = wanted ? keyStore().get('kickClientSecret') : null;
+  const clientId = wanted ? await keyStore().get('kickClientId') : null;
+  const clientSecret = wanted ? await keyStore().get('kickClientSecret') : null;
+  if (check !== kickCheck) return;
   // "My channel" needs Kick sign-in (phase 4); until then the channel is always the one typed in.
   const ready = wanted && !!kick.channel && !!clientId && !!clientSecret;
   if (!ready || !clientId || !clientSecret) {
@@ -1606,16 +1744,38 @@ function registerIpc(): void {
     return true;
   });
   ipcMain.handle(IPC.externalStatusGet, (event) => (fromChatUi(event) ? [...externalStatus.values()] : []));
-  ipcMain.handle(IPC.externalKeySet, (event, field: unknown, value: unknown) =>
+  ipcMain.handle(IPC.externalKeySet, async (event, field: unknown, value: unknown) =>
     fromChatUi(event)
-      ? externalKeysChanged(keyStore().set(field, value), isExternalKeyField(field) ? keyFieldSource(field) : null)
+      ? externalKeysChanged(
+          await keyStore().set(field, value),
+          isExternalKeyField(field) ? keyFieldSource(field) : null,
+        )
       : false,
   );
-  ipcMain.handle(IPC.externalKeysRemove, (event, source: unknown) =>
-    fromChatUi(event)
-      ? externalKeysChanged(keyStore().remove(source), source === 'kick' || source === 'youtube' ? source : null)
-      : false,
-  );
+  const sourceArg = (v: unknown): ExternalSourceId | null => (v === 'kick' || v === 'youtube' ? v : null);
+  ipcMain.handle(IPC.externalSignIn, async (event, source: unknown) => {
+    const s = sourceArg(source);
+    return fromChatUi(event) && s ? externalSignIn(s) : { ok: false, error: 'Unknown chat.' };
+  });
+  ipcMain.handle(IPC.externalSignInCancel, (event) => fromChatUi(event) && cancelExternalSignIn());
+  ipcMain.handle(IPC.externalSignOut, (event, source: unknown) => {
+    const s = sourceArg(source);
+    return fromChatUi(event) && s ? externalSignOut(s) : false;
+  });
+  ipcMain.handle(IPC.externalSend, async (event, source: unknown, text: unknown) => {
+    const s = sourceArg(source);
+    if (!fromChatUi(event) || !s || typeof text !== 'string') return { ok: false, error: 'Unknown chat.' };
+    return externalSend(s, text);
+  });
+  ipcMain.handle(IPC.externalKeysRemove, (event, source: unknown) => {
+    if (!fromChatUi(event)) return false;
+    const ok = externalKeysChanged(
+      keyStore().remove(source),
+      source === 'kick' || source === 'youtube' ? source : null,
+    );
+    if (ok && (source === 'kick' || source === 'youtube')) accountNames.delete(source);
+    return ok;
+  });
   ipcMain.handle(IPC.installRelease, (event, tag: unknown) => {
     if (!fromChatUi(event)) return { ok: false, message: 'Updates are only available from the chat window.' };
     if (isWindowsStore()) return { ok: false, message: 'This copy of DGGr is updated by the Microsoft Store.' };
@@ -1726,20 +1886,46 @@ function registerIpc(): void {
 function chatSourcesMenu(): MenuItemConstructorOptions[] {
   const chats = settings.externalChats;
   if (!chats.powerUser) return [];
-  const show = (source: 'kick' | 'youtube', on: boolean) =>
-    setExternalChats({ ...chats, [source]: { ...chats[source], show: on } });
+  const set = (source: 'kick' | 'youtube', field: 'show' | 'send', on: boolean) =>
+    setExternalChats({ ...chats, [source]: { ...chats[source], [field]: on } });
+  const signedIn = keyStore().signedIn();
   return [
     {
       label: 'Chat Sources',
       submenu: [
         { label: 'destiny.gg (always shown)', type: 'checkbox', checked: true, enabled: false },
-        // "Send Messages to …" joins these once sending exists (phase 4 in docs/ROADMAP.md).
-        ...EXTERNAL_SOURCES.map((source): MenuItemConstructorOptions => ({
-          label: `Show ${SOURCE_LABELS[source]} Chat`,
-          type: 'checkbox',
-          checked: chats[source].show,
-          click: (item) => show(source, item.checked),
-        })),
+        ...EXTERNAL_SOURCES.flatMap((source): MenuItemConstructorOptions[] => [
+          { type: 'separator' },
+          {
+            label: `Show ${SOURCE_LABELS[source]} Chat`,
+            type: 'checkbox',
+            checked: chats[source].show,
+            click: (item) => set(source, 'show', item.checked),
+          },
+          {
+            label: signedIn.includes(source)
+              ? `Send Messages to ${SOURCE_LABELS[source]}`
+              : `Send Messages to ${SOURCE_LABELS[source]} (sign in first)`,
+            type: 'checkbox',
+            checked: chats[source].send,
+            enabled: chats[source].show,
+            click: (item) => set(source, 'send', item.checked),
+          },
+        ]),
+        { type: 'separator' },
+        // The chat window handles the keys itself (it knows which chats can be sent to).
+        {
+          label: 'Send to the Next Chat',
+          accelerator: 'CmdOrCtrl+.',
+          registerAccelerator: false,
+          click: () => sendMenuCommand('send-next-chat'),
+        },
+        {
+          label: 'Send to All Chats On/Off',
+          accelerator: 'CmdOrCtrl+Shift+.',
+          registerAccelerator: false,
+          click: () => sendMenuCommand('send-toggle-all'),
+        },
         { type: 'separator' },
         { label: 'Other Chats Settings…', click: () => sendMenuCommand('open-settings') },
       ],
@@ -1950,6 +2136,7 @@ app.whenReady().then(() => {
   lastFocused = chatWindows[0] ?? null;
   setupNewWindowShortcuts();
   reconcileExternalChats(); // power-user chats the user left on
+  void loadAccountNames();
 
   if (process.env.PORTABLE_EXECUTABLE_FILE && process.argv.includes(PORTABLE_FAILURE_ARG)) {
     void dialog.showMessageBox({

@@ -55,12 +55,20 @@ export interface ExternalChatPrefs {
   powerUser: boolean;
   kick: KickChatPrefs;
   youtube: YouTubeChatPrefs;
+  /** Where the message box sends: one chat, or all that can be sent to. */
+  sendTarget: SendTarget;
 }
+
+export type SendTarget = ChatSourceId | 'all';
+
+/** Longest message each service takes (Kick: 500 characters; YouTube live chat: 200). */
+export const SEND_LIMITS: Record<ExternalSourceId, number> = { kick: 500, youtube: 200 };
 
 export const DEFAULT_EXTERNAL_CHATS: ExternalChatPrefs = {
   powerUser: false,
   kick: { show: false, send: false, mode: 'channel', channel: '' },
   youtube: { show: false, send: false, mode: 'stream', stream: '', pollSeconds: 10 },
+  sendTarget: 'dgg',
 };
 
 /** Kick channel slugs: letters, digits, `_` and `-`; the public API allows 25 characters. */
@@ -157,7 +165,42 @@ export function parseExternalChats(value: unknown): ExternalChatPrefs {
         ? (youtube.pollSeconds as YouTubePollSeconds)
         : d.youtube.pollSeconds,
     },
+    sendTarget: ['dgg', 'kick', 'youtube', 'all'].includes(saved.sendTarget as string)
+      ? (saved.sendTarget as SendTarget)
+      : d.sendTarget,
   };
+}
+
+/**
+ * The chats the message box can send to: destiny.gg always; Kick and YouTube
+ * when shown, "Send messages here" is on and the user is signed in.
+ */
+export function sendableSources(prefs: ExternalChatPrefs, signedIn: readonly ExternalSourceId[]): ChatSourceId[] {
+  if (!prefs.powerUser) return ['dgg'];
+  return ['dgg', ...EXTERNAL_SOURCES.filter((s) => prefs[s].show && prefs[s].send && signedIn.includes(s))];
+}
+
+/** Every target, in the order the input icon cycles through: each chat, then "All" when there are two or more. */
+export function sendTargets(sendable: readonly ChatSourceId[]): SendTarget[] {
+  return sendable.length > 1 ? [...sendable, 'all'] : [...sendable];
+}
+
+/** The target in effect: the chosen one while it's still possible, otherwise destiny.gg. */
+export function effectiveTarget(prefs: ExternalChatPrefs, signedIn: readonly ExternalSourceId[]): SendTarget {
+  return sendTargets(sendableSources(prefs, signedIn)).includes(prefs.sendTarget) ? prefs.sendTarget : 'dgg';
+}
+
+/** Ctrl+. : the next single chat (from "All", back to destiny.gg). */
+export function nextChat(current: SendTarget, sendable: readonly ChatSourceId[]): ChatSourceId {
+  if (current === 'all') return 'dgg';
+  const i = sendable.indexOf(current);
+  return sendable[(i + 1) % sendable.length] ?? 'dgg';
+}
+
+/** The input icon: every target in turn, "All" included. */
+export function nextTarget(current: SendTarget, sendable: readonly ChatSourceId[]): SendTarget {
+  const targets = sendTargets(sendable);
+  return targets[(targets.indexOf(current) + 1) % targets.length] ?? 'dgg';
 }
 
 /** The chats whose messages are shown: destiny.gg always, the others only for power users. */
