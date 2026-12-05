@@ -279,10 +279,10 @@ export class SettingsMenu extends Menu {
           class: 'setting check',
           title: android
             ? 'Pasting an image or video into the message box uploads it to the upload site (femboy.beauty or Litterbox) and puts the link in your message. You still tap Send.'
-            : 'Pasting an image or video into the message box uploads it to the upload site and puts the link in your message. You still press Enter to send it.',
+            : 'Pasting an image or video into the message box, or dropping one on the chat, uploads it to the upload site and puts the link in your message. You still press Enter to send it.',
         },
         paste,
-        h('span', null, 'Upload pasted images and videos'),
+        h('span', null, android ? 'Upload pasted images and videos' : 'Upload pasted and dropped images and videos'),
       ),
     );
 

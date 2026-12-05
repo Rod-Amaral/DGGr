@@ -6,6 +6,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Added
 
+- Desktop: drag and drop images and videos onto the chat or the message box to upload them, like pasting (same setting, now called **Upload pasted and dropped images and videos**). While you drag, DGGr shows which site they go to.
 - **Upload pasted images and videos** (Settings; on desktop also File › Upload Pasted Images and Videos; off by default). Paste an image or video into the message box and DGGr uploads it to your upload site and puts the link in your message. You still send it yourself. On desktop the upload runs in the background; its window only opens if the site needs you. On Android this works with femboy.beauty and Litterbox, up to 25 MB per file, including images from the keyboard (Gboard's clipboard, GIFs and stickers) on Android 12 and newer.
 - Desktop: a **Power user** option in Settings (off by default) that prepares Kick and YouTube chat next to destiny.gg chat, using your own Kick and Google API keys. This first part saves your choices and keys (encrypted on your computer), shows which chat each line came from, and adds View › Chat Sources. Connecting to Kick and sending messages come in later updates.
 - Privacy policy: describes the power-user keys and choices DGGr stores on your computer.

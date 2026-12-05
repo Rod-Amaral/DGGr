@@ -85,6 +85,7 @@ import { PinnedView } from './ui/pinned';
 import { PollView } from './ui/poll';
 import { SendTargetButton } from './ui/send-target';
 import { UserFocus } from './ui/focus';
+import { setupDropUpload } from './ui/drop-upload';
 import { isPasteUploadType, PASTE_UPLOAD_MAX_BYTES, PASTE_UPLOAD_MAX_FILES, uploadHost } from '../shared/uploads';
 
 export interface WhisperConversation {
@@ -318,6 +319,14 @@ export class Chat implements RenderContext {
     });
     this.bridge.onNotificationClick(({ kind, nick, ref }) => this.onNotificationClick(kind, nick, ref));
     this.bridge.upload.onLinks((urls) => this.insertUploadLinks(urls));
+    // Desktop: files dropped anywhere on the window upload like a paste (Android has no drag and drop).
+    if (!document.documentElement.classList.contains('platform-android')) {
+      setupDropUpload(this.layout.root, {
+        dropUploadOn: () => this.pasteUploadOn,
+        uploadSiteLabel: () => this.uploadHostLabel,
+        uploadDropped: (files) => this.uploadDropped(files),
+      });
+    }
     this.bridge.onMenuCommand((command) => {
       if (command === 'reconnect') this.reconnect();
       else if (command === 'open-settings') this.menus.toggle('settings');
@@ -1017,10 +1026,25 @@ export class Chat implements RenderContext {
     const files = [...(e.clipboardData?.files ?? [])].filter((f) => isPasteUploadType(f.type));
     if (!files.length) return;
     e.preventDefault();
+    this.uploadFiles(files, 'pasted');
+  }
+
+  /** Files dropped on the chat window (ui/drop-upload.ts): images and videos go to the upload site. */
+  uploadDropped(dropped: File[]): void {
+    const files = dropped.filter((f) => isPasteUploadType(f.type));
+    if (!files.length) {
+      this.info('Only images and videos can be dropped here. Use File › Upload a File… for other files.');
+      return;
+    }
+    this.uploadFiles(files, 'dropped');
+  }
+
+  /** Pasted or dropped images and videos: to the upload site, whose link comes back through insertUploadLinks. */
+  private uploadFiles(files: File[], how: 'pasted' | 'dropped'): void {
     const total = files.reduce((sum, f) => sum + f.size, 0);
     if (files.length > PASTE_UPLOAD_MAX_FILES || total > PASTE_UPLOAD_MAX_BYTES) {
       this.info(
-        `That paste is too big to upload (at most ${PASTE_UPLOAD_MAX_FILES} files and ${PASTE_UPLOAD_MAX_BYTES / 1024 / 1024} MB). Use File › Upload a File… instead.`,
+        `That's too much to upload at once (at most ${PASTE_UPLOAD_MAX_FILES} files and ${PASTE_UPLOAD_MAX_BYTES / 1024 / 1024} MB). Use File › Upload a File… instead.`,
       );
       return;
     }
@@ -1032,10 +1056,10 @@ export class Chat implements RenderContext {
         const what =
           files.length === 1 ? (files[0].type.startsWith('video/') ? 'video' : 'image') : `${files.length} files`;
         this.info(
-          `Uploading the pasted ${what} to ${this.uploadHostLabel}. The link goes into your message when it’s done.`,
+          `Uploading the ${how} ${what} to ${this.uploadHostLabel}. The link goes into your message when it’s done.`,
         );
       })
-      .catch(() => this.info('DGGr couldn’t read the pasted file.'));
+      .catch(() => this.info(`DGGr couldn’t read the ${how} file.`));
   }
 
   /** Links from the upload window: add them to the message being written. */

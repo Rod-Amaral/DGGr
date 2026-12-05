@@ -1231,6 +1231,83 @@ module.exports = function selftest(ctx) {
         else clipboard.clear();
       }
     }
+    // Drag and drop: files dropped on the chat or on the message box upload like a paste,
+    // with a highlight while they're dragged over the window.
+    const DRAG = (type, where, kind = 'image') =>
+      `const dt = new DataTransfer();
+       ${kind === 'image' ? "const png = Uint8Array.from(atob('" + LOGO + "'), (ch) => ch.charCodeAt(0)); dt.items.add(new File([png], 'dggr.png', { type: 'image/png' }));" : "dt.items.add(new File(['hello'], 'notes.txt', { type: 'text/plain' }));"}
+       const el = ${where === 'input' ? 'c.input.el' : "document.querySelector('.chat-lines, .chat-output, #chat-output') || document.body"};
+       const e = new DragEvent(${JSON.stringify(type)}, { dataTransfer: dt, bubbles: true, cancelable: true });
+       el.dispatchEvent(e);
+       return e.defaultPrevented;`;
+    const overlay = () =>
+      R(
+        "const o = document.querySelector('.drop-upload-overlay'); return { shown: !!o && !o.hidden, text: o?.textContent ?? '', off: !!o?.classList.contains('off') }",
+      );
+    await R(DRAG('dragenter', 'chat'));
+    const dragging = await overlay();
+    check(
+      'dragging a file over the window shows where it will be uploaded',
+      dragging.shown && dragging.text === 'Drop to upload to Litterbox (catbox.moe, temporary)' && !dragging.off,
+      dragging,
+    );
+    await new Promise((r) => setTimeout(r, 400)); // let it paint before the screenshot
+    const box = await R(
+      "const r = document.querySelector('.drop-upload-overlay').getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), vw: innerWidth, vh: innerHeight }",
+    );
+    check('the drop highlight covers the window', box.w >= box.vw - 20 && box.h >= box.vh - 20, box);
+    await shot(win.webContents, 'drop-upload-highlight');
+    await R("c.input.setValue('dropped on chat: '); return true");
+    check('dropping an image on the chat is taken for upload', (await R(DRAG('drop', 'chat'))) === true);
+    check('the highlight goes away after the drop', (await overlay()).shown === false);
+    check(
+      'an image dropped on the chat is uploaded and its link goes into the message',
+      await waitFor(
+        () => R("return c.input.el.value.startsWith('dropped on chat: https://litter.catbox.moe/')"),
+        60000,
+      ),
+      await R('return c.input.el.value'),
+    );
+    await waitFor(() => !getUploadWindow(), 5000);
+    await R("c.input.setValue('dropped on box: '); return true");
+    await R(DRAG('dragenter', 'input'));
+    check('dropping an image on the message box is taken for upload', (await R(DRAG('drop', 'input'))) === true);
+    check(
+      'an image dropped on the message box is uploaded and its link goes into the message',
+      await waitFor(() => R("return c.input.el.value.startsWith('dropped on box: https://litter.catbox.moe/')"), 60000),
+      await R('return c.input.el.value'),
+    );
+    await waitFor(() => !getUploadWindow(), 5000);
+    // Two drops right after each other: the second must not be lost when the first one's window closes.
+    await R("c.input.setValue('two: '); return true");
+    await R(DRAG('drop', 'chat'));
+    await waitFor(() => R("return c.input.el.value.includes('litter.catbox.moe')"), 60000);
+    await R(DRAG('drop', 'input'));
+    check(
+      'a second drop right after the first one also uploads',
+      await waitFor(() => R('return (c.input.el.value.match(/litter[.]catbox[.]moe/g) || []).length === 2'), 60000),
+      await R('return c.input.el.value'),
+    );
+    await waitFor(() => !getUploadWindow(), 5000);
+    await R("c.input.setValue(''); return true");
+    await R(DRAG('drop', 'chat', 'text'));
+    await new Promise((r) => setTimeout(r, 800));
+    check(
+      'a dropped file that is not an image or video is not uploaded, and DGGr says why',
+      !getUploadWindow() &&
+        (await R("return document.body.textContent.includes('Only images and videos can be dropped here')")),
+    );
+    await R("window.dggDesktop.prefs.set('pasteUpload', false); return true");
+    await waitFor(() => settings().pasteUpload === false, 3000);
+    await R(DRAG('dragenter', 'chat'));
+    const offDrag = await overlay();
+    await R(DRAG('drop', 'chat'));
+    await new Promise((r) => setTimeout(r, 800));
+    check(
+      'with the setting off, dragging says how to turn it on and a drop uploads nothing',
+      offDrag.shown && offDrag.off && offDrag.text.includes('in Settings') && !getUploadWindow(),
+      offDrag,
+    );
     await R(
       "window.dggDesktop.prefs.set('pasteUpload', false); window.dggDesktop.prefs.setUploadHost('femboy'); c.input.setValue(''); return true",
     );
