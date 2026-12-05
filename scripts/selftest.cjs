@@ -1347,6 +1347,20 @@ module.exports = function selftest(ctx) {
       await waitFor(() => settings().externalChats.powerUser === true, 3000);
       await R(`${inSettings('input[name=app-kick-show]')}.click(); return true`);
       await waitFor(() => settings().externalChats.kick.show === true, 3000);
+      const kickMissing = await waitFor(
+        async () =>
+          (await R('return await window.dggDesktop.externalChats.status()')).some(
+            (st) => st.source === 'kick' && st.state === 'off' && /Add your Kick client ID and secret/.test(st.detail),
+          ),
+        3000,
+      );
+      check(
+        'power user: Kick turned on without keys says what’s missing, in Settings too',
+        kickMissing &&
+          /Add your Kick client ID and secret/.test(
+            await R(`return ${inSettings('.other-chat[data-source=kick] .other-chats-connection')}.textContent`),
+          ),
+      );
       await R(`const i = ${inSettings('input[name=app-kick-channel]')}; i.value = 'https://kick.com/Destiny';
         i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); return true`);
       await waitFor(() => settings().externalChats.kick.channel === 'destiny', 3000);
@@ -3177,6 +3191,15 @@ function restartPhase(ctx, phase) {
         prefs.externalKeysSaved?.includes('youtubeApiKey') &&
         (await R("return document.getElementById('app').classList.contains('chat-multi-source')")),
       { externalChats: prefs.externalChats, keys: prefs.externalKeysSaved },
+    );
+    // Kick is on with a channel but no Kick keys: the status must say so right from the start.
+    const startStatus = await R('return await window.dggDesktop.externalChats.status()');
+    check(
+      'power-user chats: at startup, a chat that can’t start says what’s missing',
+      startStatus.some(
+        (st) => st.source === 'kick' && st.state === 'off' && /Add your Kick client ID and secret/.test(st.detail),
+      ),
+      startStatus,
     );
     check(
       'notification preferences survived the restart',

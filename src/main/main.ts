@@ -952,23 +952,27 @@ function reconcileYouTube(keysChanged: boolean): void {
   const wanted = settings.externalChats.powerUser && yt.show;
   const key = wanted ? keyStore().get('youtubeApiKey') : null;
   const ready = wanted && yt.mode === 'stream' && !!yt.stream && !!key;
-  const signature = ready ? `${yt.stream}|${yt.pollSeconds}` : '';
-  if (signature === youtubeRunning && !keysChanged && (!ready || youtubeReader.running)) return;
-  youtubeReader.stop();
-  youtubeRunning = signature;
-  if (ready && key) {
-    youtubeReader.start({ videoId: yt.stream, apiKey: key, minIntervalMs: yt.pollSeconds * 1000 });
+  if (!ready || !key) {
+    // Not startable: stop, and always say what's missing (also on the first check at startup,
+    // which an "unchanged" early return used to skip).
+    youtubeReader.stop();
+    youtubeRunning = '';
+    setExternalStatus({
+      source: 'youtube',
+      state: 'off',
+      detail: !wanted
+        ? ''
+        : !key
+          ? 'Add your YouTube API key in Settings › Power user.'
+          : 'Choose a YouTube stream in Settings › Power user.',
+    });
     return;
   }
-  setExternalStatus({
-    source: 'youtube',
-    state: 'off',
-    detail: !wanted
-      ? ''
-      : !key
-        ? 'Add your YouTube API key in Settings › Power user.'
-        : 'Choose a YouTube stream in Settings › Power user.',
-  });
+  const signature = `${yt.stream}|${yt.pollSeconds}`;
+  if (signature === youtubeRunning && !keysChanged && youtubeReader.running) return;
+  youtubeReader.stop();
+  youtubeRunning = signature;
+  youtubeReader.start({ videoId: yt.stream, apiKey: key, minIntervalMs: yt.pollSeconds * 1000 });
 }
 
 async function reconcileKick(keysChanged: boolean): Promise<void> {
@@ -978,11 +982,10 @@ async function reconcileKick(keysChanged: boolean): Promise<void> {
   const clientSecret = wanted ? keyStore().get('kickClientSecret') : null;
   // "My channel" needs Kick sign-in (phase 4); until then the channel is always the one typed in.
   const ready = wanted && !!kick.channel && !!clientId && !!clientSecret;
-  const signature = ready ? kick.channel : '';
-  if (signature === kickRunning && !keysChanged && (!ready || kickReader.running)) return;
-  kickReader.stop();
-  kickRunning = signature;
   if (!ready || !clientId || !clientSecret) {
+    // Not startable: stop, and always say what's missing (also on the first check at startup).
+    kickReader.stop();
+    kickRunning = '';
     kickServer.stop();
     setExternalStatus({
       source: 'kick',
@@ -995,6 +998,10 @@ async function reconcileKick(keysChanged: boolean): Promise<void> {
     });
     return;
   }
+  const signature = kick.channel;
+  if (signature === kickRunning && !keysChanged && kickReader.running) return;
+  kickReader.stop();
+  kickRunning = signature;
   const problem = await kickServer.start((headers, body) => kickReader.handleWebhook(headers, body));
   if (kickRunning !== signature) return; // changed again while the port was opening
   if (problem) {

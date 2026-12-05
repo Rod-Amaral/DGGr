@@ -12,6 +12,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Privacy policy: lists Google (`www.googleapis.com`) for power users who connect YouTube.
 - Desktop, power users: read a Kick chat next to destiny.gg chat with your own Kick app. Kick delivers chat through a tunnel you run (ngrok or Cloudflare Tunnel) to DGGr on your computer; DGGr only accepts messages Kick signed. The guide in Settings walks through the setup.
 - Privacy policy: lists Kick (`id.kick.com`, `api.kick.com`) for power users who connect Kick.
+- Desktop, power users: when Kick or YouTube chat is on but can't start yet (no keys, channel or stream), Settings says what's missing right away, including just after DGGr starts.
 - Desktop, power users: Settings › Power user has a step-by-step guide for creating your Kick and YouTube keys, with buttons that open the right pages and a Copy button for Kick's redirect URL.
 - Android: the message you were writing is still there if Android closed DGGr while you were in another app.
 - Privacy policy: says that, on Android, an unsent message is kept on the phone while you're away from the app.
