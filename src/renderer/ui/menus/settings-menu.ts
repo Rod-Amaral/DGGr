@@ -269,6 +269,22 @@ export class SettingsMenu extends Menu {
         this.uploadSelect,
       ),
     );
+    const paste = h('input', { type: 'checkbox', name: 'app-pasteUpload' });
+    paste.addEventListener('change', () => this.chat.bridge.prefs.set('pasteUpload', paste.checked));
+    this.prefInputs.set('pasteUpload', paste);
+    box.append(
+      h(
+        'label',
+        {
+          class: 'setting check',
+          title: android
+            ? 'Pasting an image or video into the message box uploads it to the upload site (femboy.beauty or Litterbox) and puts the link in your message. You still tap Send.'
+            : 'Pasting an image or video into the message box uploads it to the upload site and puts the link in your message. You still press Enter to send it.',
+        },
+        paste,
+        h('span', null, 'Upload pasted images and videos'),
+      ),
+    );
 
     this.expirySelect = h(
       'select',

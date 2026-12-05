@@ -15,7 +15,7 @@
 // builds open (MainActivity).
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import animations from '../test/fixtures/animated-backgrounds.json' with { type: 'json' };
@@ -903,9 +903,73 @@ async function main() {
   );
   await R("c.menus.get('skins').hide(); return true");
 
+  // "Upload pasted images and videos": a pasted image goes to the upload API (a real,
+  // tiny 1-hour Litterbox upload) and its link lands in the message. Imgur can't take
+  // pastes on Android, which says so; text still pastes as usual.
+  // The test image: DGGr's own 48×48 launcher icon (a real picture the upload sites accept).
+  const LOGO = readFileSync(
+    join(ROOT, 'android', 'app', 'src', 'main', 'res', 'mipmap-mdpi', 'ic_launcher.png'),
+  ).toString('base64');
+  const PASTE = (kind) => `const dt = new DataTransfer();
+    ${kind === 'image' ? "const png = Uint8Array.from(atob('" + LOGO + "'), (ch) => ch.charCodeAt(0)); dt.items.add(new File([png], 'image.png', { type: 'image/png' }));" : "dt.setData('text/plain', 'just text');"}
+    const e = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+    c.input.el.dispatchEvent(e);
+    return e.defaultPrevented;`;
+  check(
+    'paste upload: Settings has the switch, off by default',
+    await R(
+      "const i = document.querySelector('[data-menu=settings] input[name=app-pasteUpload]'); return !!i && !i.checked && (await b.prefs.get()).pasteUpload === false",
+    ),
+  );
+  check('paste upload: off, a pasted image pastes as usual', (await R(PASTE('image'))) === false);
+  await R(
+    "b.prefs.set('pasteUpload', true); b.prefs.setUploadHost('litterbox'); b.prefs.setLitterboxExpiry('1h'); return true",
+  );
+  await waitFor(() => R("return c.uploadHostLabel?.startsWith('Litterbox')"), 3000);
+  check('paste upload: on, pasted text still pastes as usual', (await R(PASTE('text'))) === false);
+  await R("c.input.setValue('pasted: '); return true");
+  // Keyboards (Gboard's clipboard, GIFs, stickers) only offer images to a field that says it
+  // takes them: with the setting on, the message box must tell the keyboard image/* and video/*.
+  const imeTypes = async () => {
+    await R('c.input.el.blur(); c.input.el.focus(); return true');
+    await new Promise((r) => setTimeout(r, 1500));
+    return (
+      shell('dumpsys input_method | grep contentMimeTypes || true').match(/contentMimeTypes=\[[^\]]*\]/g) ?? []
+    ).join(' ');
+  };
+  const typesOn = await waitFor(
+    async () => {
+      const found = await imeTypes();
+      return found.includes('image/*') && found.includes('video/*') ? found : false;
+    },
+    15000,
+    500,
+  );
+  check(
+    'paste upload: the keyboard is told the message box takes images and videos',
+    !!typesOn,
+    typesOn || (await imeTypes()),
+  );
+  check('paste upload: a pasted image is taken for upload', (await R(PASTE('image'))) === true);
+  check(
+    'paste upload: the image is uploaded and its link goes into the message',
+    await waitFor(() => R("return c.input.el.value.startsWith('pasted: https://litter.catbox.moe/')"), 60000),
+    await R('return c.input.el.value'),
+  );
+  await R("c.input.setValue(''); b.prefs.setUploadHost('imgur'); return true");
+  await waitFor(() => R("return c.uploadHostLabel === 'Imgur'"), 3000);
+  await R(PASTE('image'));
+  check(
+    'paste upload: with Imgur chosen, Android says to pick femboy.beauty or Litterbox',
+    await waitFor(
+      () => R("return document.body.textContent.includes('Pasting to upload works with femboy.beauty and Litterbox')"),
+      3000,
+    ),
+  );
+
   // Settings survive a restart (AGENTS.md rule 12).
   await R(
-    "b.prefs.setUploadHost('litterbox'); b.prefs.setLitterboxExpiry('24h'); b.prefs.set('emotesAsText', true); return true",
+    "b.prefs.setUploadHost('litterbox'); b.prefs.setLitterboxExpiry('24h'); b.prefs.set('emotesAsText', true); b.prefs.set('pasteUpload', true); return true",
   );
   check(
     'pressing Enter saves a custom highlight immediately in web and native storage',
@@ -954,6 +1018,7 @@ async function main() {
       prefs.closeToTray === true &&
       prefs.notifyMentionsTaggedOnly === true &&
       prefs.emotesAsText === true &&
+      prefs.pasteUpload === true &&
       prefs.releaseNotified === 'v99.0.1',
     prefs,
   );

@@ -85,6 +85,7 @@ import { PinnedView } from './ui/pinned';
 import { PollView } from './ui/poll';
 import { SendTargetButton } from './ui/send-target';
 import { UserFocus } from './ui/focus';
+import { isPasteUploadType, PASTE_UPLOAD_MAX_BYTES, PASTE_UPLOAD_MAX_FILES, uploadHost } from '../shared/uploads';
 
 export interface WhisperConversation {
   id: number | null;
@@ -434,6 +435,8 @@ export class Chat implements RenderContext {
   applyAppPrefs(prefs: AppPrefs | null): void {
     if (!prefs) return;
     this.layout.root.classList.toggle('emotes-as-text', prefs.emotesAsText === true);
+    this.pasteUploadOn = prefs.pasteUpload === true;
+    this.uploadHostLabel = uploadHost(prefs.uploadHost).label;
     this.externalChats = prefs.externalChats ?? DEFAULT_EXTERNAL_CHATS;
     this.signedIn = EXTERNAL_SOURCES.filter((s) => prefs.externalAccounts?.[s] !== undefined);
     // The source icon in front of each line only shows while more than one chat is on.
@@ -998,6 +1001,41 @@ export class Chat implements RenderContext {
       this.releaseKeptTimer = null;
       if (this.awaySince === null) main.releaseKept();
     }, RELEASE_KEPT_MS);
+  }
+
+  /** "Upload pasted images and videos" (app pref, desktop). */
+  private pasteUploadOn = false;
+  private uploadHostLabel = '';
+
+  /**
+   * A paste into the message box: with "Upload pasted images and videos" on,
+   * images and videos go to the upload site (its window opens and uploads them)
+   * and the link comes back through insertUploadLinks. Anything else pastes as usual.
+   */
+  pasteUpload(e: ClipboardEvent): void {
+    if (!this.pasteUploadOn) return;
+    const files = [...(e.clipboardData?.files ?? [])].filter((f) => isPasteUploadType(f.type));
+    if (!files.length) return;
+    e.preventDefault();
+    const total = files.reduce((sum, f) => sum + f.size, 0);
+    if (files.length > PASTE_UPLOAD_MAX_FILES || total > PASTE_UPLOAD_MAX_BYTES) {
+      this.info(
+        `That paste is too big to upload (at most ${PASTE_UPLOAD_MAX_FILES} files and ${PASTE_UPLOAD_MAX_BYTES / 1024 / 1024} MB). Use File › Upload a File… instead.`,
+      );
+      return;
+    }
+    void Promise.all(
+      files.map(async (f) => ({ name: f.name, type: f.type, data: new Uint8Array(await f.arrayBuffer()) })),
+    )
+      .then((list) => {
+        if (!this.bridge.upload.paste(list)) return;
+        const what =
+          files.length === 1 ? (files[0].type.startsWith('video/') ? 'video' : 'image') : `${files.length} files`;
+        this.info(
+          `Uploading the pasted ${what} to ${this.uploadHostLabel}. The link goes into your message when it’s done.`,
+        );
+      })
+      .catch(() => this.info('DGGr couldn’t read the pasted file.'));
   }
 
   /** Links from the upload window: add them to the message being written. */

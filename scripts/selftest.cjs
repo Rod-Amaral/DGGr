@@ -1134,6 +1134,108 @@ module.exports = function selftest(ctx) {
     );
     await R("c.input.setValue(''); return true");
 
+    // "Upload pasted images and videos": off by default; on, a pasted image goes to the
+    // upload site through its window (a real, tiny 1-hour Litterbox upload) and the link
+    // lands in the message. Text still pastes as usual.
+    // The test image: DGGr's own 48×48 launcher icon (a real picture the upload sites accept).
+    const LOGO = fs
+      .readFileSync(
+        path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'res', 'mipmap-mdpi', 'ic_launcher.png'),
+      )
+      .toString('base64');
+    const PASTE = (kind) =>
+      `const dt = new DataTransfer();
+       ${kind === 'image' ? "const png = Uint8Array.from(atob('" + LOGO + "'), (ch) => ch.charCodeAt(0)); dt.items.add(new File([png], 'image.png', { type: 'image/png' }));" : "dt.setData('text/plain', 'just text');"}
+       const e = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+       c.input.el.dispatchEvent(e);
+       return e.defaultPrevented;`;
+    const pasteBox = await R(
+      "const i = document.querySelector('[data-menu=settings] input[name=app-pasteUpload]'); const prev = i?.closest('label')?.previousElementSibling?.querySelector('select'); return { found: !!i, checked: i?.checked, after: prev?.name }",
+    );
+    check(
+      'Settings has "Upload pasted images and videos" under the upload site, off by default',
+      pasteBox.found &&
+        pasteBox.checked === false &&
+        pasteBox.after === 'app-uploadHost' &&
+        settings().pasteUpload === false,
+      pasteBox,
+    );
+    const offPaste = await R(PASTE('image'));
+    await new Promise((r) => setTimeout(r, 1000));
+    check('with it off, a pasted image pastes as usual (no upload)', offPaste === false && !getUploadWindow());
+    await R("document.querySelector('[data-menu=settings] input[name=app-pasteUpload]').click(); return true");
+    await waitFor(() => settings().pasteUpload === true, 3000);
+    check('turning it on is saved at once', settings().pasteUpload === true);
+    check('with it on, pasted text still pastes as usual', (await R(PASTE('text'))) === false);
+    await R("window.dggDesktop.prefs.setUploadHost('litterbox'); return true");
+    await waitFor(() => settings().uploadHost === 'litterbox', 3000);
+    await waitFor(() => R("return c.uploadHostLabel?.startsWith('Litterbox')"), 3000);
+    await R("c.input.setValue('pasted: '); return true");
+    const onPaste = await R(PASTE('image'));
+    await waitFor(() => !!getUploadWindow(), 5000);
+    const pasteFolder = path.join(app.getPath('userData'), 'pasted-uploads');
+    const copied = fs.existsSync(pasteFolder) ? fs.readdirSync(pasteFolder).length : 0;
+    check('a pasted upload runs without showing its window', !!getUploadWindow() && !getUploadWindow().isVisible());
+    check(
+      'a pasted image opens the upload site with a private copy of the file',
+      onPaste === true && !!getUploadWindow() && copied === 1,
+      { onPaste, copied },
+    );
+    const pastedLink = await waitFor(
+      () => R("return c.input.el.value.startsWith('pasted: https://litter.catbox.moe/')"),
+      60000,
+    );
+    check(
+      'the site uploads the pasted image and its link goes into the message',
+      pastedLink,
+      await R('return c.input.el.value'),
+    );
+    await waitFor(() => !getUploadWindow(), 5000);
+    await waitFor(() => !fs.existsSync(pasteFolder) || fs.readdirSync(pasteFolder).length === 0, 5000);
+    check(
+      'the copy of the pasted file is deleted once the upload window closes',
+      !fs.existsSync(pasteFolder) || fs.readdirSync(pasteFolder).length === 0,
+    );
+    // The same through the real clipboard, the way Ctrl+V pastes a copied image or
+    // screenshot. The user's clipboard is put back afterwards.
+    {
+      // This Electron's clipboard is async: read()/write() with ClipboardItems.
+      const { clipboard, ClipboardItem } = require('electron');
+      const saved = [];
+      for (const item of await clipboard.read().catch(() => [])) {
+        const data = {};
+        for (const type of item.types) {
+          try {
+            data[type] = await item.getType(type);
+          } catch {
+            /* a format that can't be read back: left out */
+          }
+        }
+        if (Object.keys(data).length) saved.push(new ClipboardItem(data));
+      }
+      try {
+        const png = Buffer.from(LOGO, 'base64');
+        await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]);
+        win.show();
+        win.focus();
+        await R("c.input.setValue('clipboard: '); c.input.el.focus(); return true");
+        win.webContents.paste();
+        check(
+          'Ctrl+V of an image on the clipboard uploads it and adds its link',
+          await waitFor(() => R("return c.input.el.value.startsWith('clipboard: https://litter.catbox.moe/')"), 60000),
+          await R('return c.input.el.value'),
+        );
+        await waitFor(() => !getUploadWindow(), 5000);
+      } finally {
+        if (saved.length) await clipboard.write(saved).catch(() => {});
+        else clipboard.clear();
+      }
+    }
+    await R(
+      "window.dggDesktop.prefs.set('pasteUpload', false); window.dggDesktop.prefs.setUploadHost('femboy'); c.input.setValue(''); return true",
+    );
+    await waitFor(() => settings().pasteUpload === false && settings().uploadHost === 'femboy', 3000);
+
     notes.length = 0;
     win.close();
     await waitFor(() => !win.isVisible(), 3000);
@@ -3466,9 +3568,9 @@ function restartPhase(ctx, phase) {
       }
       await waitFor(() => settings().skin === mySkin, 5000);
       await R(
-        "window.dggDesktop.prefs.set('emotesAsText', true); window.dggDesktop.prefs.setReleaseNotified('v99.0.0'); return true",
+        "window.dggDesktop.prefs.set('emotesAsText', true); window.dggDesktop.prefs.set('pasteUpload', true); window.dggDesktop.prefs.setReleaseNotified('v99.0.0'); return true",
       );
-      await waitFor(() => settings().emotesAsText === true, 3000);
+      await waitFor(() => settings().emotesAsText === true && settings().pasteUpload === true, 3000);
       const skinOnDisk = JSON.parse(
         fs.readFileSync(path.join(app.getPath('userData'), 'window-settings.json'), 'utf8'),
       ).skin;
@@ -3614,6 +3716,7 @@ function restartPhase(ctx, phase) {
     const skinAfter = await R(
       "const s = c.skins.active; return { id: s.id, accent: s.colors.accent, self: s.names.self && s.names.self.effect, tint: s.text.emoteTint, css: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() }",
     );
+    check('"Upload pasted images and videos" survived the restart', prefs.pasteUpload === true, prefs.pasteUpload);
     check(
       'the release the pop-up was shown for survived the restart',
       prefs.releaseNotified === 'v99.0.0',

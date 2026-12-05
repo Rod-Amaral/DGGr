@@ -18,7 +18,12 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.content.ClipData;
 import android.util.Base64;
+import android.view.ContentInfo;
+import android.view.OnReceiveContentListener;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 
@@ -33,6 +38,7 @@ import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -62,6 +68,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import okhttp3.Call;
@@ -535,7 +542,59 @@ public class DggNativePlugin extends Plugin {
             }
         };
 
+        JSObject started = new JSObject();
+        started.put("name", name);
+        started.put("size", size);
+        notifyListeners("uploadStarted", started);
+        postUpload(call.getString("host", ""), call.getString("time", "1h"), name, file, call::resolve);
+    }
+
+    /** Pasted images and videos (in memory, base64): at most this many bytes per file. */
+    private static final int MAX_PASTED_BYTES = 25 * 1024 * 1024;
+    private static final Pattern PASTED_TYPE = Pattern.compile("^(image|video)/[a-z0-9][a-z0-9.+-]{0,60}$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PASTED_NAME = Pattern.compile("^[A-Za-z0-9_.-]{1,100}$");
+
+    /**
+     * "Upload pasted images and videos": an image or video pasted into the
+     * message box, uploaded to the file host's upload API exactly like a picked
+     * file (uploadFile). The web side has already checked and named it
+     * (src/shared/uploads.ts); it's checked again here.
+     */
+    @PluginMethod
+    public void uploadBytes(PluginCall call) {
         String host = call.getString("host", "");
+        if (!host.equals("femboy") && !host.equals("litterbox")) {
+            call.reject("This upload site isn't supported in the Android app yet.");
+            return;
+        }
+        String name = call.getString("name", "");
+        String type = call.getString("type", "");
+        String data = call.getString("data", "");
+        if (!PASTED_NAME.matcher(name).matches() || name.startsWith(".") || !PASTED_TYPE.matcher(type).matches()) {
+            call.reject("That pasted file can't be uploaded.");
+            return;
+        }
+        // base64 is 4 characters per 3 bytes: refuse oversized input before decoding it.
+        if (data.isEmpty() || data.length() > (MAX_PASTED_BYTES / 3 + 1) * 4) {
+            call.reject("That pasted file is too big to upload from the phone.");
+            return;
+        }
+        byte[] bytes;
+        try {
+            bytes = Base64.decode(data, Base64.NO_WRAP);
+        } catch (IllegalArgumentException e) {
+            call.reject("That pasted file can't be uploaded.");
+            return;
+        }
+        if (bytes.length == 0 || bytes.length > MAX_PASTED_BYTES) {
+            call.reject("That pasted file is too big to upload from the phone.");
+            return;
+        }
+        postUpload(host, call.getString("time", "1h"), name, RequestBody.create(bytes, MediaType.parse(type)), call::resolve);
+    }
+
+    /** Sends one file to the host's upload API; `done` gets the raw response ({ cancelled, url, status, body }). */
+    private void postUpload(String host, String time, String name, RequestBody file, Consumer<JSObject> done) {
         MultipartBody.Builder form = new MultipartBody.Builder().setType(MultipartBody.FORM);
         final String url;
         if (host.equals("femboy")) {
@@ -543,18 +602,12 @@ public class DggNativePlugin extends Plugin {
             form.addFormDataPart("file", name, file);
         } else {
             // Litterbox deletes files after `time` (the user's choice; the site's own choices only).
-            String time = call.getString("time", "1h");
             if (!Arrays.asList("1h", "12h", "24h", "72h").contains(time)) time = "1h";
             url = LITTERBOX_UPLOAD;
             form.addFormDataPart("reqtype", "fileupload");
             form.addFormDataPart("time", time);
             form.addFormDataPart("fileToUpload", name, file);
         }
-
-        JSObject started = new JSObject();
-        started.put("name", name);
-        started.put("size", size);
-        notifyListeners("uploadStarted", started);
 
         Request.Builder rb = new Request.Builder().url(url).post(form.build());
         if (!userAgent.isEmpty()) rb.header("User-Agent", userAgent);
@@ -566,7 +619,7 @@ public class DggNativePlugin extends Plugin {
                 r.put("url", url);
                 r.put("status", 0);
                 r.put("body", String.valueOf(e.getMessage()));
-                call.resolve(r);
+                done.accept(r);
             }
 
             @Override
@@ -581,9 +634,123 @@ public class DggNativePlugin extends Plugin {
                 } catch (Exception e) {
                     r.put("body", "");
                 }
-                call.resolve(r);
+                done.accept(r);
             }
         });
+    }
+
+    // ------------------------------------------- images and videos from the keyboard
+
+    /** Where "Upload pasted images and videos" sends keyboard content ('' = off). */
+    private volatile String pasteHost = "";
+    private volatile String pasteTime = "1h";
+    private static final String[] PASTE_MIME_TYPES = {"image/*", "video/*"};
+
+    /**
+     * "Upload pasted images and videos" for images a keyboard inserts (Gboard's
+     * clipboard, GIFs, stickers). Keyboards only offer those to an app that says it
+     * accepts images, which the web view doesn't by itself: while the setting is on
+     * (and the upload site is femboy.beauty or Litterbox), the web view registers for
+     * images and videos, so the keyboard hands them over instead of saying DGGr
+     * can't take them. Android 12 and newer; older versions keep text only.
+     */
+    @PluginMethod
+    public void setPasteUpload(PluginCall call) {
+        String host = call.getString("host", "");
+        String time = call.getString("time", "1h");
+        pasteHost = host.equals("femboy") || host.equals("litterbox") ? host : "";
+        pasteTime = time;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            call.resolve();
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            WebView web = getBridge() == null ? null : getBridge().getWebView();
+            if (web != null) {
+                boolean on = !pasteHost.isEmpty();
+                boolean was = web.getReceiveContentMimeTypes() != null;
+                web.setOnReceiveContentListener(on ? PASTE_MIME_TYPES : null, on ? new KeyboardContent() : null);
+                // The keyboard reads what the field accepts when it connects: reconnect it.
+                if (on != was) {
+                    InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.restartInput(web);
+                }
+            }
+            call.resolve();
+        });
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private final class KeyboardContent implements OnReceiveContentListener {
+        @Override
+        public ContentInfo onReceiveContent(@NonNull View view, @NonNull ContentInfo payload) {
+            String host = pasteHost;
+            if (host.isEmpty()) return payload;
+            ClipData clip = payload.getClip();
+            ContentResolver resolver = getContext().getContentResolver();
+            // Items that aren't files (text) are handed back and inserted as usual.
+            ClipData rest = null;
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                ClipData.Item item = clip.getItemAt(i);
+                Uri uri = item.getUri();
+                if (uri == null) {
+                    if (rest == null) rest = new ClipData(clip.getDescription(), item);
+                    else rest.addItem(item);
+                    continue;
+                }
+                String type = resolver.getType(uri);
+                if (type == null && clip.getDescription().getMimeTypeCount() > 0) type = clip.getDescription().getMimeType(0);
+                if (type == null || !PASTED_TYPE.matcher(type).matches()) {
+                    android.util.Log.i("DGGr", "keyboard content skipped: type " + type);
+                    continue;
+                }
+                byte[] bytes;
+                // Read it now: the keyboard's permission to the file may end once this returns.
+                try (InputStream in = resolver.openInputStream(uri)) {
+                    if (in == null) continue;
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        if (out.size() > MAX_PASTED_BYTES) break;
+                    }
+                    if (out.size() > MAX_PASTED_BYTES) {
+                        JSObject r = new JSObject();
+                        r.put("error", "too big");
+                        notifyListeners("keyboardUpload", r);
+                        continue;
+                    }
+                    bytes = out.toByteArray();
+                } catch (Exception e) {
+                    android.util.Log.w("DGGr", "keyboard content couldn't be read", e);
+                    continue;
+                }
+                if (bytes.length == 0) continue;
+                String name = pastedName(resolver, uri, type, i);
+                JSObject started = new JSObject();
+                started.put("started", true);
+                started.put("type", type);
+                notifyListeners("keyboardUpload", started);
+                postUpload(host, pasteTime, name, RequestBody.create(bytes, MediaType.parse(type)), (r) -> notifyListeners("keyboardUpload", r));
+            }
+            return rest == null ? null : new ContentInfo.Builder(payload).setClip(rest).build();
+        }
+    }
+
+    /** A safe file name for keyboard content (like pasteFileName in src/shared/uploads.ts). */
+    private static String pastedName(ContentResolver resolver, Uri uri, String type, int index) {
+        String name = "";
+        try (Cursor c = resolver.query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
+        } catch (Exception ignored) {
+        }
+        name = name.replaceAll("[^A-Za-z0-9_.-]+", "_").replaceAll("^[._]+", "");
+        if (name.length() > 80) name = name.substring(name.length() - 80);
+        if (PASTED_NAME.matcher(name).matches() && name.matches(".*\\.[A-Za-z0-9]{1,10}$")) return name;
+        String sub = type.substring(type.indexOf('/') + 1).toLowerCase(Locale.ROOT);
+        String ext = sub.equals("jpeg") ? "jpg" : sub.equals("quicktime") ? "mov" : sub.replaceAll("[^a-z0-9]", "");
+        return "pasted-" + (index + 1) + (ext.isEmpty() ? "" : "." + ext);
     }
 
     // ------------------------------------------------------- durable storage

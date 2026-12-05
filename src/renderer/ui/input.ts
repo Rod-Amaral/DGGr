@@ -73,6 +73,7 @@ export class ChatInput {
     this.history = new InputHistory(this.el);
     const ac = () => chat.autocomplete;
 
+    this.el.addEventListener('paste', (e) => chat.pasteUpload(e));
     this.el.addEventListener('keydown', (e) => {
       if (e.isComposing) return;
       if (e.key === 'Tab') {
