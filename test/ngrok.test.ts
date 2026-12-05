@@ -1,7 +1,16 @@
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import { fileExists, findNgrok, NGROK_ARGS, NgrokRunner, parseNgrokLine } from '../src/main/ngrok';
+import {
+  fileExists,
+  findNgrok,
+  isDggrNgrok,
+  NGROK_ARGS,
+  NgrokRunner,
+  parseNgrokLine,
+  parseSavedPid,
+  stopLeftoverNgrok,
+} from '../src/main/ngrok';
 import {
   DEFAULT_EXTERNAL_CHATS,
   isNgrokPath,
@@ -184,5 +193,79 @@ describe('running ngrok', () => {
     expect(h.runner.status).toMatchObject({ state: 'error', detail: expect.stringContaining('can’t find ngrok') });
     h.runner.start('C:\\Tools\\ngrok.exe');
     expect(h.runner.status).toMatchObject({ detail: expect.stringContaining('no ngrok at the path') });
+  });
+});
+
+describe('a leftover ngrok from a crashed DGGr', () => {
+  const ours =
+    'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\ngrok.exe http 127.0.0.1:47822 --log stdout --log-format json';
+
+  it('is recognised only by DGGr’s exact command line', () => {
+    expect(isDggrNgrok(ours)).toBe(true);
+    expect(isDggrNgrok(`"C:\\Program Files\\ngrok\\ngrok.exe" ${NGROK_ARGS.join(' ')}`)).toBe(true);
+    expect(isDggrNgrok('/usr/local/bin/ngrok http 127.0.0.1:47822 --log stdout --log-format json')).toBe(true);
+    // The user's own ngrok, run by hand (no JSON log flags), is never touched.
+    expect(isDggrNgrok('C:\\Tools\\ngrok.exe http 127.0.0.1:47822')).toBe(false);
+    expect(isDggrNgrok('C:\\Tools\\ngrok.exe http 8080 --log stdout --log-format json')).toBe(false);
+    expect(isDggrNgrok('C:\\Windows\\notepad.exe http 127.0.0.1:47822 --log stdout --log-format json')).toBe(false);
+  });
+
+  it('reads only a plain saved process id', () => {
+    expect(parseSavedPid('{"pid":1234}')).toBe(1234);
+    expect(parseSavedPid('{"pid":-1}')).toBeNull();
+    expect(parseSavedPid('{"pid":"1234"}')).toBeNull();
+    expect(parseSavedPid('nonsense')).toBeNull();
+    expect(parseSavedPid(null)).toBeNull();
+  });
+
+  function leftover(saved: string | null, line: string | null) {
+    const killed: number[] = [];
+    let removed = false;
+    return {
+      killed,
+      removed: () => removed,
+      deps: {
+        read: () => saved,
+        remove: () => {
+          removed = true;
+        },
+        commandLine: async () => line,
+        kill: (pid: number) => killed.push(pid),
+      },
+    };
+  }
+
+  it('stops DGGr’s own leftover ngrok and forgets it', async () => {
+    const l = leftover('{"pid":4321}', ours);
+    expect(await stopLeftoverNgrok(l.deps)).toBe(true);
+    expect(l.killed).toEqual([4321]);
+    expect(l.removed()).toBe(true);
+  });
+
+  it('leaves anything else alone: gone, the user’s own ngrok, or another program with that id', async () => {
+    for (const line of [null, 'C:\\Tools\\ngrok.exe http 127.0.0.1:47822', 'C:\\Windows\\explorer.exe']) {
+      const l = leftover('{"pid":4321}', line);
+      expect(await stopLeftoverNgrok(l.deps)).toBe(false);
+      expect(l.killed).toEqual([]);
+      expect(l.removed()).toBe(true);
+    }
+    const none = leftover(null, ours);
+    expect(await stopLeftoverNgrok(none.deps)).toBe(false);
+    expect(none.killed).toEqual([]);
+  });
+
+  it('saves the running ngrok’s id and forgets it when it stops', () => {
+    const remembered: (number | null)[] = [];
+    const child = new FakeChild();
+    Object.assign(child, { pid: 777 });
+    const runner = new NgrokRunner({
+      find: () => 'C:\\Tools\\ngrok.exe',
+      spawn: () => child as unknown as ChildProcess,
+      onStatus: () => {},
+      remember: (pid) => remembered.push(pid),
+    });
+    runner.start('');
+    runner.stop();
+    expect(remembered).toEqual([777, null]);
   });
 });

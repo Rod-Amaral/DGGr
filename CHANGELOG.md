@@ -19,7 +19,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Desktop, power users: "My channel" (Kick) and "My stream" (YouTube) read your own chat after you sign in, without typing it; for YouTube, DGGr finds your live stream and checks every 5 minutes while you're not live.
 - Desktop, power users: moderate Kick chat from DGGr with /ban, /timeout and /unban while sending to Kick (you need to be a moderator there, and to tick the ban permission in your Kick app and sign in to Kick again).
 - Privacy policy: says that Kick moderation commands you give are sent to Kick.
-- Desktop, power users: **Start ngrok with DGGr** (Settings › Power user › Kick) runs your ngrok while Kick chat is on, including after a restart, shows its address with a Copy button, and stops it when you turn Kick chat off or quit.
+- Desktop, power users: **Start ngrok with DGGr** (Settings › Power user › Kick) runs your ngrok while Kick chat is on, including after a restart, shows its address with a Copy button, and stops it when you turn Kick chat off or quit. If DGGr was closed unexpectedly, it stops the ngrok it left running the next time it starts, so the tunnel comes back without an “already running” error.
 - Desktop, power users: Kick emotes in Kick messages show as Kick's own images instead of their names.
 - Privacy policy: lists `files.kick.com`, where Kick's emote images load from.
 - Desktop, power users: moderate YouTube chat from DGGr with /ban, /timeout (in seconds, up to 24 hours) and /unban while sending to YouTube. DGGr can act on people who wrote in that chat while it was reading, and lift the bans it made.

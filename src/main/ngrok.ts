@@ -110,6 +110,8 @@ export interface RunnerDeps {
   find(saved: string): string | null;
   spawn(file: string, args: readonly string[], options: SpawnOptions): ChildProcess;
   onStatus(status: NgrokStatus): void;
+  /** Saves the process id of the ngrok DGGr started (null once it's gone), for stopLeftoverNgrok. */
+  remember?(pid: number | null): void;
 }
 
 export class NgrokRunner {
@@ -150,6 +152,7 @@ export class NgrokRunner {
       return;
     }
     this.child = child;
+    this.deps.remember?.(typeof child.pid === 'number' ? child.pid : null);
     let lastError = '';
     const read = (chunk: Buffer | string) => {
       for (const line of String(chunk).split(/\r?\n/)) {
@@ -165,12 +168,14 @@ export class NgrokRunner {
       if (this.child !== child) return;
       this.child = null;
       this.running = '';
+      this.deps.remember?.(null);
       this.set({ state: 'error', url: '', detail: 'DGGr couldn’t start ngrok.' });
     });
     child.on('exit', (code) => {
       if (this.child !== child) return; // stopped on purpose, or replaced
       this.child = null;
       this.running = '';
+      this.deps.remember?.(null);
       this.set({ state: 'error', url: '', detail: lastError || `ngrok stopped (exit code ${code ?? '?'}).` });
     });
   }
@@ -180,7 +185,10 @@ export class NgrokRunner {
     const child = this.child;
     this.child = null;
     this.running = '';
-    if (child && child.exitCode === null) child.kill();
+    if (child) {
+      if (child.exitCode === null) child.kill();
+      this.deps.remember?.(null);
+    }
     if (this.current.state !== 'off') this.set({ state: 'off', url: '', detail: '' });
   }
 
@@ -188,4 +196,69 @@ export class NgrokRunner {
     this.current = status;
     this.deps.onStatus(status);
   }
+}
+
+// ---------------------------------------------------------------------------
+// A leftover ngrok from a DGGr that didn't shut down normally
+// ---------------------------------------------------------------------------
+// When DGGr is killed or crashes, its shutdown code doesn't run and the ngrok it
+// started keeps running, holding the user's one free tunnel, so the next start
+// fails with ERR_NGROK_108. DGGr saves the process id of the ngrok it starts
+// (`remember`); at the next start, if that process is still running AND its
+// command line is exactly DGGr's (an ngrok file with NGROK_ARGS), it's stopped.
+// An ngrok the user started themselves never has that command line (DGGr's
+// `--log stdout --log-format json`), so it's never touched, even if Windows
+// reused the process id.
+
+/** Whether a process command line is an ngrok DGGr started (ngrok or ngrok.exe, with exactly NGROK_ARGS). */
+export function isDggrNgrok(commandLine: string): boolean {
+  const line = commandLine.trim();
+  const args = NGROK_ARGS.join(' ');
+  if (!line.endsWith(` ${args}`)) return false;
+  const program = line
+    .slice(0, -args.length - 1)
+    .trim()
+    .replace(/^"|"$/g, '');
+  return isNgrokPath(program);
+}
+
+/** The saved process id, or null if there's none or it isn't a plain positive number. */
+export function parseSavedPid(text: string | null): number | null {
+  if (!text) return null;
+  try {
+    const pid = (JSON.parse(text) as { pid?: unknown }).pid;
+    return typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && pid < 2 ** 31 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface LeftoverDeps {
+  /** The saved file's text, or null when there's none. */
+  read(): string | null;
+  remove(): void;
+  /** That process's command line, or null if it isn't running (or can't be read). */
+  commandLine(pid: number): Promise<string | null>;
+  kill(pid: number): void;
+}
+
+/** Stops the ngrok a previous DGGr left running, if there is one. True when one was stopped. */
+export async function stopLeftoverNgrok(deps: LeftoverDeps): Promise<boolean> {
+  const pid = parseSavedPid(deps.read());
+  if (pid === null) {
+    deps.remove();
+    return false;
+  }
+  let stopped = false;
+  try {
+    const line = await deps.commandLine(pid);
+    if (line !== null && isDggrNgrok(line)) {
+      deps.kill(pid);
+      stopped = true;
+    }
+  } catch {
+    // Can't tell what it is: leave it alone.
+  }
+  deps.remove();
+  return stopped;
 }

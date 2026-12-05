@@ -18,7 +18,7 @@ import {
   type WebContents,
 } from 'electron';
 import fs from 'node:fs';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
 import {
   IPC,
@@ -83,7 +83,7 @@ import {
   type YouTubeModeration,
 } from '../shared/moderation';
 import { youtubeModerate, type BanIds } from './youtube-moderation';
-import { fileExists, findNgrok, NgrokRunner } from './ngrok';
+import { fileExists, findNgrok, NgrokRunner, stopLeftoverNgrok } from './ngrok';
 import { kickOwnChannel, youtubeOwnBroadcast } from './own-channel';
 import { KeyStore } from './key-store';
 import { isReleaseTag } from '../renderer/core/releases';
@@ -1129,14 +1129,67 @@ const ngrok = new NgrokRunner({
     }),
   spawn: (file, args, options) => spawn(file, args, options),
   onStatus: (status) => broadcast(IPC.ngrokStatus, status),
+  remember: (pid) => {
+    try {
+      if (pid === null) fs.rmSync(ngrokProcessFile(), { force: true });
+      else fs.writeFileSync(ngrokProcessFile(), JSON.stringify({ pid }));
+    } catch {
+      // Only used to clean up after a crash; starting ngrok doesn't depend on it.
+    }
+  },
 });
 // ngrok is a separate program: it must not outlive DGGr, however DGGr ends.
 process.on('exit', () => ngrok.stop());
 
+/** The process id of the ngrok DGGr is running, so a crashed DGGr's ngrok can be stopped next time. */
+function ngrokProcessFile(): string {
+  return path.join(app.getPath('userData'), 'ngrok-process.json');
+}
+
+/** A process's command line (to recognise DGGr's own ngrok); null if it isn't running. */
+function processCommandLine(pid: number): Promise<string | null> {
+  const [file, args] =
+    process.platform === 'win32'
+      ? [
+          path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`,
+          ],
+        ]
+      : ['ps', ['-o', 'command=', '-p', String(pid)]];
+  return new Promise((resolve) => {
+    execFile(file, args, { windowsHide: true, timeout: 15_000 }, (error, stdout) => {
+      const line = String(stdout).trim();
+      resolve(error || !line ? null : line);
+    });
+  });
+}
+
+// Before DGGr starts ngrok for the first time, stop one a crashed DGGr left running.
+let ngrokLeftoverChecked: Promise<unknown> | null = null;
+
 function reconcileNgrok(): void {
-  const { powerUser, kick } = settings.externalChats;
-  if (powerUser && kick.show && kick.startNgrok) ngrok.start(kick.ngrokPath);
-  else ngrok.stop();
+  ngrokLeftoverChecked ??= stopLeftoverNgrok({
+    read: () => {
+      try {
+        return fs.readFileSync(ngrokProcessFile(), 'utf8');
+      } catch {
+        return null;
+      }
+    },
+    remove: () => fs.rmSync(ngrokProcessFile(), { force: true }),
+    commandLine: processCommandLine,
+    kill: (pid) => process.kill(pid),
+  }).catch(() => false);
+  void ngrokLeftoverChecked.then(() => {
+    // The settings as they are now, not when this was asked for.
+    const { powerUser, kick } = settings.externalChats;
+    if (powerUser && kick.show && kick.startNgrok) ngrok.start(kick.ngrokPath);
+    else ngrok.stop();
+  });
 }
 
 // Reading the keys is async (safeStorage); only the latest check for each chat may act.
