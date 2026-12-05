@@ -3,7 +3,31 @@
 
 import * as linkify from 'linkifyjs';
 import { FEEDBACK_NICK, FEEDBACK_NOTE } from '../shared/feedback';
+import {
+  DEFAULT_EXTERNAL_CHATS,
+  effectiveTarget,
+  EXTERNAL_SOURCES,
+  matchesShortcut,
+  nextChat,
+  nextTarget,
+  normalizeExternalMessage,
+  sendableSources,
+  parseExternalStatus,
+  shortcutLabel,
+  shownSources,
+  SOURCE_LABELS,
+  type ExternalChatPrefs,
+  type ExternalChatMessage,
+  type ExternalSourceId,
+  type SendTarget,
+} from '../shared/external-chats';
 import type { AppPrefs, ClientConfig, DesktopBridge } from '../shared/ipc';
+import {
+  isKickModerationCommand,
+  isYouTubeModerationCommand,
+  KICK_MODERATION_HELP,
+  YOUTUBE_MODERATION_HELP,
+} from '../shared/moderation';
 import { Api } from './core/api';
 import {
   adminHelp,
@@ -54,10 +78,12 @@ import {
   UserMessage,
   type MessageType,
   type RenderContext,
+  ExternalMessage,
 } from './ui/messages';
 import { MutedTimer } from './ui/muted-timer';
 import { PinnedView } from './ui/pinned';
 import { PollView } from './ui/poll';
+import { SendTargetButton } from './ui/send-target';
 import { UserFocus } from './ui/focus';
 
 export interface WhisperConversation {
@@ -282,6 +308,9 @@ export class Chat implements RenderContext {
       .then((p) => this.applyAppPrefs(p))
       .catch(() => {});
     this.bridge.prefs.onChanged((p) => this.applyAppPrefs(p));
+    // Power-user chats (Kick, YouTube): their lines come from the main process.
+    this.bridge.externalChats?.onMessage((m) => this.addExternalMessage(m));
+    this.bridge.externalChats?.onStatus((st) => this.onExternalStatus(st));
     this.bridge.auth.onChanged(() => {
       this.settingsSync.pause();
       this.reconnect();
@@ -294,6 +323,21 @@ export class Chat implements RenderContext {
       else if (command === 'open-skins') this.menus.get('skins')?.show();
       else if (command === 'focus-input') this.input.focus();
       else if (command === 'feedback') this.openFeedback();
+      else if (command === 'send-next-chat') this.sendToNextChat();
+      else if (command === 'send-toggle-all') this.toggleSendToAll();
+    });
+    // The user's shortcuts for where to send (Settings › Power user; default Ctrl+. and
+    // Ctrl+Shift+.), shown in View › Chat Sources and handled here, by physical key.
+    document.addEventListener('keydown', (e) => {
+      if (!this.externalChats.powerUser || e.repeat) return;
+      const { nextChat, allChats } = this.externalChats.shortcuts;
+      if (matchesShortcut(nextChat, e)) {
+        e.preventDefault();
+        this.sendToNextChat();
+      } else if (matchesShortcut(allChats, e)) {
+        e.preventDefault();
+        this.toggleSendToAll();
+      }
     });
     await this.source.connect();
   }
@@ -390,6 +434,161 @@ export class Chat implements RenderContext {
   applyAppPrefs(prefs: AppPrefs | null): void {
     if (!prefs) return;
     this.layout.root.classList.toggle('emotes-as-text', prefs.emotesAsText === true);
+    this.externalChats = prefs.externalChats ?? DEFAULT_EXTERNAL_CHATS;
+    this.signedIn = EXTERNAL_SOURCES.filter((s) => prefs.externalAccounts?.[s] !== undefined);
+    // The source icon in front of each line only shows while more than one chat is on.
+    this.layout.root.classList.toggle('chat-multi-source', shownSources(this.externalChats).length > 1);
+    this.renderSendTarget();
+  }
+
+  /** Power-user chats the user is signed in to (for sending). */
+  private signedIn: ExternalSourceId[] = [];
+  /** The last single chat before "All", for Ctrl+Shift+. to go back to. */
+  private lastSingleTarget: SendTarget = 'dgg';
+  private sendTargetButton: SendTargetButton | null = null;
+
+  /** Where the message box sends right now. Whisper windows always send to destiny.gg. */
+  sendTarget(): SendTarget {
+    return effectiveTarget(this.externalChats, this.signedIn);
+  }
+
+  private setSendTarget(target: SendTarget): void {
+    if (target !== 'all') this.lastSingleTarget = target;
+    this.externalChats = { ...this.externalChats, sendTarget: target };
+    this.bridge.prefs.setExternalChats(this.externalChats);
+    this.renderSendTarget();
+  }
+
+  private renderSendTarget(): void {
+    const wrap = this.layout.input.parentElement;
+    if (!wrap) return;
+    this.sendTargetButton ??= new SendTargetButton(wrap, () =>
+      this.setSendTarget(nextTarget(this.sendTarget(), sendableSources(this.externalChats, this.signedIn))),
+    );
+    this.sendTargetButton.render(this.sendTarget(), sendableSources(this.externalChats, this.signedIn).length > 1);
+  }
+
+  /** Ctrl+. : the next chat to send to. */
+  sendToNextChat(): void {
+    const sendable = sendableSources(this.externalChats, this.signedIn);
+    if (sendable.length < 2) {
+      this.info(
+        'Only destiny.gg can be sent to. Sign in to Kick or YouTube and turn on “Send messages here” in Settings › Power user.',
+      );
+      return;
+    }
+    this.setSendTarget(nextChat(this.sendTarget(), sendable));
+  }
+
+  /** Ctrl+Shift+. : "All" on, or back to the chat before it. */
+  toggleSendToAll(): void {
+    const sendable = sendableSources(this.externalChats, this.signedIn);
+    if (sendable.length < 2) {
+      this.info(
+        'Sending to all chats needs Kick or YouTube too: sign in and turn on “Send messages here” in Settings › Power user.',
+      );
+      return;
+    }
+    const current = this.sendTarget();
+    if (current === 'all') {
+      this.setSendTarget(sendable.includes(this.lastSingleTarget as never) ? this.lastSingleTarget : 'dgg');
+    } else {
+      this.lastSingleTarget = current;
+      this.setSendTarget('all');
+    }
+  }
+
+  // "All" shows one line per message, not one per chat (with DGGr's icon):
+  // - destiny.gg's own line is that line, found by its text for a short while;
+  // - Kick's and YouTube's copies are hidden by id, both the instant one and the one read back.
+  private allSends: { text: string; until: number }[] = [];
+  private mergedExternal = new Set<string>();
+
+  private isAllEcho(text: string): boolean {
+    const now = Date.now();
+    this.allSends = this.allSends.filter((s) => s.until > now);
+    return this.allSends.some((s) => s.text === text);
+  }
+
+  private hideExternalCopy(key: string): void {
+    this.mergedExternal.add(key);
+    if (this.mergedExternal.size > 200) this.mergedExternal.delete(this.mergedExternal.values().next().value!);
+  }
+
+  /**
+   * Sends a line to Kick and/or YouTube; shows it at once, or says what went wrong.
+   * `all`: part of "All" ('dgg': destiny.gg shows the one line; 'first': the first chat that takes it does).
+   */
+  private async sendExternal(sources: ExternalSourceId[], text: string, all?: 'dgg' | 'first'): Promise<void> {
+    const api = this.bridge.externalChats;
+    if (!api) return;
+    let shown = false;
+    await Promise.all(
+      sources.map(async (source) => {
+        const result = await api.send(source, text).catch(() => ({ ok: false, error: 'Something went wrong.' }));
+        if (result.ok) {
+          const message = 'message' in result ? result.message : null;
+          if (!message) return;
+          if (!all) {
+            this.addExternalMessage(message, true);
+            return;
+          }
+          if (all === 'first' && !shown && shownSources(this.externalChats).includes(message.source)) {
+            shown = true;
+            const line = new ExternalMessage(message);
+            line.isown = true;
+            line.allChats = true;
+            this.addMessage(line, this.mainWindow);
+          }
+          this.hideExternalCopy(`${message.source}:${message.id}`);
+        } else {
+          this.error(`${SOURCE_LABELS[source]}: ${result.error ?? 'not sent.'}`, this.mainWindow);
+        }
+      }),
+    );
+  }
+
+  /** /ban, /timeout or /unban while sending to Kick or YouTube: done there as the signed-in user. */
+  private async moderate(source: ExternalSourceId, line: string): Promise<void> {
+    const api = this.bridge.externalChats;
+    if (!api) return;
+    const label = SOURCE_LABELS[source];
+    const result = await api.moderate(source, line).catch(() => ({ ok: false, error: 'Something went wrong.' }));
+    if (result.ok) this.info(`${label}: ${'info' in result && result.info ? result.info : 'done.'}`);
+    else this.error(`${label}: ${result.error ?? 'nothing was done.'}`, this.mainWindow);
+  }
+
+  /** The chats other than destiny.gg that "All" sends to. */
+  private sendableExternal(): ExternalSourceId[] {
+    return sendableSources(this.externalChats, this.signedIn).filter((s): s is ExternalSourceId => s !== 'dgg');
+  }
+
+  /** Power-user chats: what the user chose (app prefs, never synced to destiny.gg). */
+  externalChats: ExternalChatPrefs = DEFAULT_EXTERNAL_CHATS;
+
+  /**
+   * A line from Kick or YouTube. Checked again here (the renderer trusts
+   * nothing from outside), and dropped unless that chat is shown.
+   */
+  /** A power-user chat connected, stopped or needs the user: one info line in the chat. */
+  onExternalStatus(raw: unknown): void {
+    const status = parseExternalStatus(raw);
+    if (!status || !status.detail || status.state === 'connecting') return;
+    if (!shownSources(this.externalChats).includes(status.source)) return;
+    const text = `${SOURCE_LABELS[status.source]} chat: ${status.detail}`;
+    if (status.state === 'error') this.error(text, this.mainWindow);
+    else this.info(text, this.mainWindow);
+  }
+
+  addExternalMessage(raw: unknown, own = false): boolean {
+    const message: ExternalChatMessage | null = normalizeExternalMessage(raw);
+    if (!message || !shownSources(this.externalChats).includes(message.source)) return false;
+    // Already shown as the one line of a message sent to all chats.
+    if (this.mergedExternal.has(`${message.source}:${message.id}`)) return false;
+    const line = new ExternalMessage(message);
+    line.isown = own;
+    this.addMessage(line, this.mainWindow);
+    return true;
   }
 
   /** The skin in use changed its emotes. */
@@ -628,6 +827,9 @@ export class Chat implements RenderContext {
       message.mentioned = this.extractNicks(message.message).filter((a) => this.users.has(a.toLowerCase()));
       message.tag = message.user ? (this.taggedNicks.get(message.user.username) ?? null) : null;
       message.title = message.user ? (this.taggedNotes.get(message.user.username) ?? '') : '';
+    }
+    if (message instanceof UserMessage && message.isown && !message.target && this.isAllEcho(message.message)) {
+      message.allChats = true;
     }
     if (message.type === 'USER') {
       message.continued = win.isContinued(message);
@@ -1482,6 +1684,49 @@ export class Chat implements RenderContext {
     const slash = getSlashCommand(raw);
     const isMe = slash === 'ME';
     const textOnly = removeSlashCommand(raw);
+
+    // Power-user chats: a line for Kick or YouTube (or "All") goes there through the main process.
+    // Commands, whispers, private windows and poll votes stay destiny.gg-only.
+    const target = win === this.mainWindow ? this.sendTarget() : 'dgg';
+    if (target !== 'dgg') {
+      const vote = this.poll.isStarted() && this.poll.isVoteFormat(textOnly);
+      if (slash && !isMe) {
+        if (
+          (target === 'kick' && isKickModerationCommand(slash)) ||
+          (target === 'youtube' && isYouTubeModerationCommand(slash))
+        ) {
+          void this.moderate(target, raw);
+          this.input.history.add(raw);
+          return true;
+        }
+        if (target !== 'all') {
+          const key = this.externalChats.shortcuts.nextChat;
+          const how = key
+            ? `Press ${shortcutLabel(key)} to switch to destiny.gg.`
+            : 'Switch the send target to destiny.gg.';
+          const theirs = target === 'kick' ? KICK_MODERATION_HELP : YOUTUBE_MODERATION_HELP;
+          this.error(`Commands only work in destiny.gg chat. ${how} ${theirs}`);
+          return false;
+        }
+        // "All": the command goes to destiny.gg only, below.
+      } else if (!vote) {
+        const text = isMe ? textOnly : raw;
+        if (target !== 'all') {
+          void this.sendExternal([target], text);
+          this.input.history.add(raw);
+          return true;
+        }
+        if (!this.authenticated || !this.source.isConnected()) {
+          void this.sendExternal(this.sendableExternal(), text, 'first');
+          this.input.history.add(raw);
+          this.error('Not sent to destiny.gg: you’re not logged in or not connected there.');
+          return true;
+        }
+        // "All": destiny.gg too, below; its line stands for all of them.
+        this.allSends.push({ text: raw, until: Date.now() + 30_000 });
+        void this.sendExternal(this.sendableExternal(), text, 'dgg');
+      }
+    }
 
     if (slash && !isMe) {
       this.input.history.add(raw);

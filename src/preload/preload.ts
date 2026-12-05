@@ -10,6 +10,13 @@ import {
   type NotificationClick,
   type WsEvent,
 } from '../shared/ipc';
+import type {
+  ExternalChatMessage,
+  ExternalChatPrefs,
+  ExternalKeyField,
+  ExternalSourceId,
+  ExternalStatus,
+} from '../shared/external-chats';
 import type { SkinImageKind } from '../shared/skin-files';
 import type { LitterboxExpiry, UploadHostId } from '../shared/uploads';
 
@@ -47,6 +54,7 @@ const bridge: DesktopBridge = {
     onChanged: (listener: () => void) => subscribe<void>(IPC.authChanged, () => listener()),
   },
   openExternal: (url: string) => ipcRenderer.send(IPC.openExternal, String(url)),
+  copyText: async (text: string) => (await ipcRenderer.invoke(IPC.copyText, String(text))) === true,
   openDggPage: (url: string) => ipcRenderer.send(IPC.openDggPage, String(url)),
   attention: () => ipcRenderer.send(IPC.attention),
   focusWindow: () => ipcRenderer.send(IPC.focusWindow),
@@ -73,7 +81,28 @@ const bridge: DesktopBridge = {
     setLitterboxExpiry: (id: LitterboxExpiry) => ipcRenderer.send(IPC.prefsSetLitterboxExpiry, String(id)),
     setSkin: (id: string) => ipcRenderer.send(IPC.prefsSetSkin, String(id)),
     setReleaseNotified: (tag: string) => ipcRenderer.send(IPC.prefsSetReleaseNotified, String(tag)),
+    // Plain data only; the main process checks every field (parseExternalChats).
+    setExternalChats: (prefs: ExternalChatPrefs) =>
+      ipcRenderer.send(IPC.prefsSetExternalChats, JSON.parse(JSON.stringify(prefs ?? {}))),
     onChanged: (listener: (prefs: AppPrefs) => void) => subscribe<AppPrefs>(IPC.prefsChanged, listener),
+  },
+  externalChats: {
+    setKey: async (field: ExternalKeyField, value: string) =>
+      (await ipcRenderer.invoke(IPC.externalKeySet, String(field), String(value))) === true,
+    removeKeys: async (source: ExternalSourceId) =>
+      (await ipcRenderer.invoke(IPC.externalKeysRemove, String(source))) === true,
+    onMessage: (listener: (message: ExternalChatMessage) => void) =>
+      subscribe<ExternalChatMessage>(IPC.externalMessage, listener),
+    status: () => ipcRenderer.invoke(IPC.externalStatusGet),
+    onStatus: (listener: (status: ExternalStatus) => void) => subscribe<ExternalStatus>(IPC.externalStatus, listener),
+    signIn: (source: ExternalSourceId) => ipcRenderer.invoke(IPC.externalSignIn, String(source)),
+    cancelSignIn: async () => (await ipcRenderer.invoke(IPC.externalSignInCancel)) === true,
+    signOut: async (source: ExternalSourceId) =>
+      (await ipcRenderer.invoke(IPC.externalSignOut, String(source))) === true,
+    send: (source: ExternalSourceId, text: string) =>
+      ipcRenderer.invoke(IPC.externalSend, String(source), String(text)),
+    moderate: (source: ExternalSourceId, line: string) =>
+      ipcRenderer.invoke(IPC.externalModerate, String(source), String(line)),
   },
   upload: {
     open: () => ipcRenderer.send(IPC.uploadOpen),

@@ -9,7 +9,13 @@ Planned work, roughly in priority order. Move items to `CHANGELOG.md` when they 
 - **Android app** (prototype in [ANDROID.md](ANDROID.md)):
   - phase 2: in-app sign-in, notifications with an optional "stay connected" mode, uploads (file picker, "share to DGGr"), long-press message actions, checking a login key before saving it;
   - phase 3: tablet layout, battery options, a signed APK in GitHub Releases, maybe Google Play.
-- **Other chats in the same window (Twitch, Kick, …).** New sources that feed normalized messages into `Chat`, plus an origin label/colour per message and per-source connection status. Read-only first; sending later.
+- **Other chats in the same window: Kick and YouTube, for power users** (desktop; see ARCHITECTURE.md › Other chats). Official APIs only, with the user's own keys; DGGr ships none.
+  - phase 1 (done): the Power user switch, Settings › Power user, encrypted key storage, the message shape and IPC channel, source icons, View › Chat Sources;
+  - phase 2 (done): YouTube reading with the user's API key (`videos.list`, then polling `liveChatMessages.list`; `streamList` once its HTTP framing is documented);
+  - phase 3 (done): Kick reading through webhooks to a local listener behind the user's own tunnel, with signature checks;
+  - phase 4 (done): sending: Kick and Google sign-in in the system browser, the target icon in the input, Ctrl+. / Ctrl+Shift+. and "All", per-chat "Send messages here";
+  - done: "My channel" / "My stream" (the signed-in account's own chat, without typing it);
+  - later: Android, Kick/YouTube emotes as images, Twitch.
 
 ## Later
 

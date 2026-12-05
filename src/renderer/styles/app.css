@@ -421,6 +421,36 @@ a {
   display: none;
 }
 
+/* Which chat a line came from (power-user chats): only while more than one chat is on. */
+.source-icon {
+  display: none;
+}
+#app.chat-multi-source .source-icon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 4px;
+  vertical-align: -0.125em;
+  border-radius: 3px;
+  overflow: hidden;
+  background-size: cover;
+}
+#app.chat-multi-source .source-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* destiny.gg's own icon, loaded from their site at runtime (AGENTS.md rule 6). */
+#app.chat-multi-source .source-icon-dgg {
+  background-image: url('https://www.destiny.gg/favicon.ico');
+}
+.msg-chat .external-user {
+  cursor: default;
+}
+.msg-chat .external-user:hover {
+  text-decoration: none;
+}
+
 /* Message states */
 /* Your own messages are not tinted; only mentions of you by others are highlighted. */
 .msg-highlight {
@@ -1586,10 +1616,38 @@ a {
   padding-left: 22px;
 }
 .setting.select,
-.setting.list {
+.setting.list,
+.setting.text {
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
+}
+
+/* Settings › Power user: Kick and YouTube chat. */
+.other-chat {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.other-chat h5 {
+  margin: 0 0 2px;
+  font-size: 0.85em;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+.other-chats-actions {
+  flex-wrap: wrap;
+  cursor: default;
+}
+.other-chats-status:empty {
+  display: none;
+}
+.btn.btn-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
 }
 .setting input[type='checkbox'] {
   width: 15px;
@@ -2384,4 +2442,154 @@ a {
 }
 .setting.skin-pick select {
   flex: 1;
+}
+
+/* Settings › Power user: each chat's connection state. */
+.other-chats-connection {
+  margin: 2px 0 4px;
+  font-size: 0.85em;
+}
+.other-chats-connection:empty {
+  display: none;
+}
+.other-chats-connection[data-state='live'] {
+  color: var(--success, #3fb950);
+}
+.other-chats-connection[data-state='error'] {
+  color: var(--danger, #f85149);
+}
+.other-chats-connection[data-state='waiting'],
+.other-chats-connection[data-state='connecting'],
+.other-chats-connection[data-state='off'] {
+  color: var(--text-muted);
+}
+
+/* Settings › Power user: the folded "How to get your keys" guides. */
+.other-chat-guide {
+  margin: 4px 0 6px;
+  font-size: 0.9em;
+}
+.other-chat-guide summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.other-chat-guide ol {
+  margin: 6px 0 4px;
+  padding-left: 20px;
+}
+.other-chat-guide li {
+  margin: 3px 0;
+  line-height: 1.4;
+}
+.other-chat-guide code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+/* "Keep your keys" at the top of each guide: set apart so it's read before the keys are made. */
+.other-chat-guide .guide-keep-safe {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-left: 3px solid var(--warn);
+  border-radius: 3px;
+  background: var(--bg-hover);
+  line-height: 1.4;
+}
+/* A value to copy (redirect URL, tunnel command): on its own line, next to its Copy button. */
+.other-chat-guide .guide-copy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0;
+}
+.btn.btn-small {
+  padding: 1px 6px;
+  font-size: 0.85em;
+}
+
+/* "No ngrok account?": the alternative under the Kick steps. */
+.other-chat-guide .guide-extra {
+  margin: 6px 0 4px;
+  line-height: 1.4;
+}
+
+/* The icon at the start of the message box: where a message goes (power-user chats). */
+.send-target {
+  position: absolute;
+  left: 7px;
+  top: 8px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+.send-target:hover,
+.send-target:focus-visible {
+  background: var(--bg-hover);
+}
+#chat-input-wrap.has-send-target #chat-input-control {
+  padding-left: 36px;
+}
+.send-target .source-icon {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  overflow: hidden;
+  background-size: cover;
+}
+.send-target .source-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.send-target .source-icon-dgg {
+  background-image: url('https://www.destiny.gg/favicon.ico');
+}
+.other-chats-account {
+  color: var(--text-muted);
+  font-size: 0.9em;
+}
+
+/* Settings › Power user › Shortcuts */
+.shortcut-row {
+  flex-wrap: wrap;
+  cursor: default;
+}
+.shortcut-row .shortcut-name {
+  flex: 1 1 100%;
+}
+.shortcut-keys {
+  min-width: 7em;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-input);
+  font: inherit;
+  font-size: 0.9em;
+}
+
+/* Settings › Power user: "My channel/stream" or another one. */
+.mode-choice {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  cursor: default;
+}
+.mode-choice label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.mode-choice input[type='radio'] {
+  accent-color: var(--accent);
 }

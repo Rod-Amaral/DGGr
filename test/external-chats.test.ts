@@ -1,0 +1,335 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { KeyStore, parseKeyFile, type Cipher } from '../src/main/key-store';
+import { parseWindowSettings } from '../src/main/window-settings';
+import {
+  DEFAULT_EXTERNAL_CHATS,
+  DEFAULT_SHORTCUTS,
+  effectiveTarget,
+  isShortcut,
+  matchesShortcut,
+  parseShortcuts,
+  RESERVED_SHORTCUTS,
+  shortcutAccelerator,
+  shortcutFromEvent,
+  shortcutLabel,
+  isPlausibleKey,
+  nextChat,
+  nextTarget,
+  sendableSources,
+  sendTargets,
+  normalizeExternalMessage,
+  parseExternalChats,
+  parseKickChannel,
+  parseYouTubeStream,
+  shownSources,
+} from '../src/shared/external-chats';
+
+describe('power-user chat preferences', () => {
+  it('are off by default, and only destiny.gg is shown', () => {
+    expect(parseExternalChats(undefined)).toEqual(DEFAULT_EXTERNAL_CHATS);
+    expect(DEFAULT_EXTERNAL_CHATS.powerUser).toBe(false);
+    expect(shownSources(DEFAULT_EXTERNAL_CHATS)).toEqual(['dgg']);
+  });
+
+  it('keep valid choices and fall back per field', () => {
+    const prefs = parseExternalChats({
+      powerUser: true,
+      kick: { show: true, send: 'yes', mode: 'mine', channel: 'Destiny' },
+      youtube: { show: true, send: true, mode: 'other', stream: '<script>' },
+    });
+    expect(prefs).toEqual({
+      powerUser: true,
+      kick: { show: true, send: false, mode: 'mine', channel: 'destiny' },
+      youtube: { show: true, send: true, mode: 'stream', stream: '', pollSeconds: 10 },
+      sendTarget: 'dgg',
+      shortcuts: DEFAULT_SHORTCUTS,
+    });
+    expect(shownSources(prefs)).toEqual(['dgg', 'kick', 'youtube']);
+  });
+
+  it('show no other chat while the power-user switch is off', () => {
+    const prefs = parseExternalChats({ powerUser: false, kick: { show: true }, youtube: { show: true } });
+    expect(shownSources(prefs)).toEqual(['dgg']);
+  });
+
+  it('are kept in the desktop window settings and survive a reload', () => {
+    const saved = parseWindowSettings(JSON.stringify({ externalChats: { powerUser: true, kick: { show: true } } }));
+    expect(saved.externalChats.powerUser).toBe(true);
+    expect(parseWindowSettings(JSON.stringify(saved)).externalChats).toEqual(saved.externalChats);
+    expect(parseWindowSettings('{}').externalChats).toEqual(DEFAULT_EXTERNAL_CHATS);
+  });
+});
+
+describe('where the message box sends', () => {
+  const on = parseExternalChats({
+    powerUser: true,
+    kick: { show: true, send: true },
+    youtube: { show: true, send: true },
+    sendTarget: 'youtube',
+  });
+
+  it('offers only chats that are shown, have sending on and are signed in', () => {
+    expect(sendableSources(on, ['kick', 'youtube'])).toEqual(['dgg', 'kick', 'youtube']);
+    expect(sendableSources(on, ['kick'])).toEqual(['dgg', 'kick']);
+    expect(sendableSources({ ...on, kick: { ...on.kick, send: false } }, ['kick', 'youtube'])).toEqual([
+      'dgg',
+      'youtube',
+    ]);
+    expect(sendableSources({ ...on, powerUser: false }, ['kick', 'youtube'])).toEqual(['dgg']);
+  });
+
+  it('falls back to destiny.gg when the chosen chat can’t be sent to', () => {
+    expect(effectiveTarget(on, ['kick', 'youtube'])).toBe('youtube');
+    expect(effectiveTarget(on, ['kick'])).toBe('dgg');
+    expect(effectiveTarget({ ...on, sendTarget: 'all' }, ['kick'])).toBe('all');
+    expect(effectiveTarget({ ...on, sendTarget: 'all' }, [])).toBe('dgg');
+  });
+
+  it('cycles chats with Ctrl+. and every target, All included, with the icon', () => {
+    const sendable = sendableSources(on, ['kick', 'youtube']);
+    expect(sendTargets(sendable)).toEqual(['dgg', 'kick', 'youtube', 'all']);
+    expect(sendTargets(['dgg'])).toEqual(['dgg']);
+    expect(nextChat('dgg', sendable)).toBe('kick');
+    expect(nextChat('youtube', sendable)).toBe('dgg');
+    expect(nextChat('all', sendable)).toBe('dgg');
+    expect(nextTarget('youtube', sendable)).toBe('all');
+    expect(nextTarget('all', sendable)).toBe('dgg');
+  });
+
+  it('keeps a valid saved target and drops an unknown one', () => {
+    expect(parseExternalChats({ sendTarget: 'kick' }).sendTarget).toBe('kick');
+    expect(parseExternalChats({ sendTarget: 'twitch' }).sendTarget).toBe('dgg');
+  });
+});
+
+describe('shortcuts for where to send', () => {
+  const key = (code: string, mods: Partial<Record<'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey', boolean>> = {}) => ({
+    code,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    ...mods,
+  });
+
+  it('default to Ctrl+. and Ctrl+Shift+.', () => {
+    expect(parseExternalChats({}).shortcuts).toEqual({ nextChat: 'Ctrl+Period', allChats: 'Ctrl+Shift+Period' });
+    expect(shortcutLabel(DEFAULT_SHORTCUTS.allChats)).toBe('Ctrl+Shift+.');
+  });
+
+  it('keep valid choices, “off”, and drop junk or a duplicate', () => {
+    expect(parseShortcuts({ nextChat: 'Ctrl+Alt+KeyK', allChats: '' })).toEqual({
+      nextChat: 'Ctrl+Alt+KeyK',
+      allChats: '',
+    });
+    expect(parseShortcuts({ nextChat: 'Ctrl+Nope', allChats: 'KeyK' })).toEqual(DEFAULT_SHORTCUTS);
+    expect(parseShortcuts({ nextChat: 'F8', allChats: 'F8' })).toEqual({ nextChat: 'F8', allChats: '' });
+  });
+
+  it('need Ctrl, Alt or Win with a key, or an F key alone', () => {
+    expect(isShortcut('Ctrl+Period')).toBe(true);
+    expect(isShortcut('Alt+Shift+Digit1')).toBe(true);
+    expect(isShortcut('F9')).toBe(true);
+    expect(isShortcut('Shift+KeyA')).toBe(false);
+    expect(isShortcut('KeyA')).toBe(false);
+    expect(isShortcut('Shift+Ctrl+KeyA')).toBe(false); // modifiers in a fixed order
+  });
+
+  it('come from key presses by physical key, and match them', () => {
+    expect(shortcutFromEvent(key('Period', { ctrlKey: true, shiftKey: true }))).toBe('Ctrl+Shift+Period');
+    expect(shortcutFromEvent(key('KeyA'))).toBeNull();
+    expect(shortcutFromEvent(key('ControlLeft', { ctrlKey: true }))).toBeNull();
+    expect(matchesShortcut('Ctrl+Period', key('Period', { ctrlKey: true }))).toBe(true);
+    expect(matchesShortcut('Ctrl+Period', key('Period', { ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(matchesShortcut('', key('Period', { ctrlKey: true }))).toBe(false);
+  });
+
+  it('read well in Settings and in the menu', () => {
+    expect(shortcutLabel('Alt+Meta+ArrowRight')).toBe('Alt+Win+Right');
+    expect(shortcutLabel('')).toBe('Off');
+    expect(shortcutAccelerator('Ctrl+Shift+Period')).toBe('CmdOrCtrl+Shift+.');
+    expect(shortcutAccelerator('Alt+KeyK')).toBe('Alt+K');
+    expect(shortcutAccelerator('F9')).toBe('F9');
+    expect(shortcutAccelerator('')).toBeUndefined();
+    expect(RESERVED_SHORTCUTS).toContain('Ctrl+Equal');
+  });
+});
+
+describe('channel and stream input', () => {
+  it.each([
+    ['destiny', 'destiny'],
+    ['  Destiny ', 'destiny'],
+    ['https://kick.com/destiny', 'destiny'],
+    ['kick.com/Some_User-1/videos', 'some_user-1'],
+    ['https://evil.com/destiny', null],
+    ['not a channel', null],
+    ['a'.repeat(26), null],
+  ])('Kick %s → %s', (input, want) => expect(parseKickChannel(input)).toBe(want));
+
+  it.each([
+    ['dQw4w9WgXcQ', 'dQw4w9WgXcQ'],
+    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1', 'dQw4w9WgXcQ'],
+    ['youtube.com/live/dQw4w9WgXcQ?si=x', 'dQw4w9WgXcQ'],
+    ['https://youtu.be/dQw4w9WgXcQ', 'dQw4w9WgXcQ'],
+    ['https://m.youtube.com/shorts/dQw4w9WgXcQ', 'dQw4w9WgXcQ'],
+    ['https://youtube.evil.com/watch?v=dQw4w9WgXcQ', null],
+    ['https://www.youtube.com/@destiny', null],
+    ['short', null],
+  ])('YouTube %s → %s', (input, want) => expect(parseYouTubeStream(input)).toBe(want));
+});
+
+describe('messages from other chats', () => {
+  const now = 1_700_000_000_000;
+
+  it('keep the fields the chat renders', () => {
+    expect(
+      normalizeExternalMessage(
+        { source: 'kick', id: 'abc', user: { name: 'Someone', color: '#A1B2C3' }, text: 'hi', timestamp: now - 5 },
+        now,
+      ),
+    ).toEqual({
+      source: 'kick',
+      id: 'abc',
+      user: { name: 'Someone', color: '#a1b2c3' },
+      text: 'hi',
+      timestamp: now - 5,
+    });
+  });
+
+  it('drop colours that aren’t plain hex and control characters', () => {
+    const m = normalizeExternalMessage(
+      { source: 'youtube', id: '1', user: { name: 'x', color: 'red;background:url(x)' }, text: 'a\nb\u0000c' },
+      now,
+    );
+    expect(m).toMatchObject({ user: { color: null }, text: 'a b c', timestamp: now });
+  });
+
+  it.each([
+    { source: 'twitch', id: '1', user: { name: 'x' }, text: 'hi' },
+    { source: 'kick', id: '', user: { name: 'x' }, text: 'hi' },
+    { source: 'kick', id: '1', user: {}, text: 'hi' },
+    { source: 'kick', id: '1', user: { name: 'x' }, text: '   ' },
+    null,
+    'text',
+  ])('reject unusable input %#', (input) => expect(normalizeExternalMessage(input, now)).toBeNull());
+
+  it('cap long text and future timestamps', () => {
+    const m = normalizeExternalMessage(
+      { source: 'kick', id: '1', user: { name: 'x' }, text: 'a'.repeat(5000), timestamp: now + 3_600_000 },
+      now,
+    );
+    expect(m?.text.length).toBe(2048);
+    expect(m?.timestamp).toBe(now + 60_000);
+  });
+});
+
+describe('the user’s own keys', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+  function tempFile(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dggr-keys-'));
+    dirs.push(dir);
+    return path.join(dir, 'external-keys.json');
+  }
+  // Stands in for safeStorage: reversible, and never the plain text on disk.
+  const cipher = (available = true, reencrypt = false): Cipher => ({
+    available: async () => available,
+    encrypt: async (plain) => Buffer.from([...Buffer.from(plain)].reverse().map((b) => b ^ 0x5a)),
+    decrypt: async (data) => ({ result: Buffer.from([...data].map((b) => b ^ 0x5a).reverse()).toString(), reencrypt }),
+  });
+
+  it('are plausible only as one printable token of a sane length', () => {
+    expect(isPlausibleKey('youtubeApiKey', 'AIzaSyA-example_key_123')).toBe(true);
+    expect(isPlausibleKey('kickClientSecret', 'short')).toBe(false);
+    expect(isPlausibleKey('kickClientSecret', 'has a space in it')).toBe(false);
+    expect(isPlausibleKey('kickClientSecret', 'x'.repeat(129))).toBe(false);
+  });
+
+  it('are saved encrypted, read back, and only reported by name', async () => {
+    const file = tempFile();
+    const store = new KeyStore(file, cipher());
+    expect(await store.set('kickClientId', ' 01ABCDEFGHJK ')).toBe(true);
+    expect(await store.set('youtubeApiKey', 'AIzaSyA-example_key_123')).toBe(true);
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('01ABCDEFGHJK');
+    const reopened = new KeyStore(file, cipher());
+    expect(reopened.savedFields()).toEqual(['kickClientId', 'youtubeApiKey']);
+    expect(await reopened.get('kickClientId')).toBe('01ABCDEFGHJK');
+  });
+
+  it('are never stored when encryption isn’t available, or when not plausible', async () => {
+    const file = tempFile();
+    expect(await new KeyStore(file, cipher(false)).set('kickClientId', '01ABCDEFGHJK')).toBe(false);
+    expect(await new KeyStore(file, cipher()).set('nope', '01ABCDEFGHJK')).toBe(false);
+    expect(await new KeyStore(file, cipher()).set('kickClientId', 'bad key')).toBe(false);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it('are removed per service, sign-in included', async () => {
+    const file = tempFile();
+    const store = new KeyStore(file, cipher());
+    await store.set('kickClientId', '01ABCDEFGHJK');
+    await store.set('kickClientSecret', 'secret-value-1');
+    await store.set('youtubeApiKey', 'AIzaSyA-example_key_123');
+    await store.setTokens('kick', { access: 'a', refresh: 'r', expires: 1, account: 'me' });
+    expect(store.signedIn()).toEqual(['kick']);
+    expect(store.remove('kick')).toBe(true);
+    const reopened = new KeyStore(file, cipher());
+    expect(reopened.savedFields()).toEqual(['youtubeApiKey']);
+    expect(reopened.signedIn()).toEqual([]);
+    expect(store.remove('twitch')).toBe(false);
+  });
+
+  it('keep sign-in tokens encrypted, separate from the keys, until signed out', async () => {
+    const file = tempFile();
+    const store = new KeyStore(file, cipher());
+    const tokens = { access: 'access-123', refresh: 'refresh-456', expires: 99, account: 'Streamer' };
+    expect(await store.setTokens('youtube', tokens)).toBe(true);
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('refresh-456');
+    const reopened = new KeyStore(file, cipher());
+    expect(reopened.savedFields()).toEqual([]);
+    expect(reopened.signedIn()).toEqual(['youtube']);
+    expect(await reopened.getTokens('youtube')).toEqual(tokens);
+    expect(reopened.removeTokens('youtube')).toBe(true);
+    expect(new KeyStore(file, cipher()).signedIn()).toEqual([]);
+  });
+
+  it('change nothing in memory when the file can’t be written', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dggr-keys-'));
+    dirs.push(dir);
+    // A folder where the file should be: writing fails.
+    const file = path.join(dir, 'external-keys.json');
+    fs.mkdirSync(file);
+    const store = new KeyStore(file, cipher());
+    expect(await store.set('kickClientId', '01ABCDEFGHJK')).toBe(false);
+    expect(store.savedFields()).toEqual([]);
+  });
+
+  it('save a value again when the system asks for re-encryption', async () => {
+    const file = tempFile();
+    await new KeyStore(file, cipher()).set('kickClientId', '01ABCDEFGHJK');
+    let encrypts = 0;
+    const counting = cipher(true, true);
+    const encrypt = counting.encrypt;
+    counting.encrypt = async (plain) => {
+      encrypts++;
+      return encrypt(plain);
+    };
+    const store = new KeyStore(file, counting);
+    expect(await store.get('kickClientId')).toBe('01ABCDEFGHJK');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(encrypts).toBe(1);
+    expect(await new KeyStore(file, cipher()).get('kickClientId')).toBe('01ABCDEFGHJK');
+  });
+
+  it('ignore unknown or malformed entries in the file', () => {
+    expect(parseKeyFile('{"kickClientId":"QUJD","other":"QUJD","youtubeApiKey":"not base64!"}')).toEqual({
+      kickClientId: 'QUJD',
+    });
+    expect(parseKeyFile('not json')).toEqual({});
+  });
+});

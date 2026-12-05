@@ -2,6 +2,7 @@
 // CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
 
 import md5 from 'md5';
+import { SOURCE_LABELS, type ChatSourceId, type ExternalChatMessage } from '../../shared/external-chats';
 import type { ClientConfig } from '../../shared/ipc';
 import type { EmoteRegistry } from '../core/emotes/registry';
 import type { FlairRegistry } from '../core/flairs';
@@ -29,7 +30,9 @@ export type MessageType =
   | 'DEATH'
   | 'VESTABOARD_LEAD'
   | 'VESTABOARD_HOURLY'
-  | 'VESTABOARD_RESET';
+  | 'VESTABOARD_RESET'
+  /** A line from Kick or YouTube (power-user chats). */
+  | 'EXTERNAL';
 
 /** What a message needs from the chat to draw itself. */
 export interface RenderContext {
@@ -129,6 +132,61 @@ export function flairIcons(user: ChatUser, ctx: RenderContext): HTMLElement | nu
 export function usernameElement(user: ChatUser, ctx: RenderContext, title = ''): HTMLElement {
   const color = ctx.flairs.colorFlair(user);
   return h('a', { class: ['user', color?.name], title: title || undefined }, user.displayName);
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgShape(tag: string, attrs: Record<string, string>): SVGElement {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+/**
+ * The 1:1 mark in front of a message saying which chat it came from, shown only
+ * while more than one chat is on (`.chat-multi-source`, app.css).
+ * - destiny.gg: its own icon, loaded at runtime by the stylesheet (AGENTS.md
+ *   rule 6: none of destiny.gg's assets are copied into the repo).
+ * - Kick: an original "K" mark. Kick's terms (§3) don't allow its logo without permission.
+ * - YouTube: the YouTube icon, as its brand guidelines allow for pointing at YouTube content.
+ */
+export function sourceIcon(source: ChatSourceId | 'all'): HTMLElement {
+  // "All": DGGr's own icon, for a line sent to every chat at once.
+  if (source === 'all') {
+    return h('img', {
+      class: 'source-icon source-icon-all',
+      src: 'assets/icon.png',
+      alt: 'All chats',
+      title: 'All chats',
+    });
+  }
+  const el = h('span', {
+    class: ['source-icon', `source-icon-${source}`],
+    title: SOURCE_LABELS[source],
+    role: 'img',
+    'aria-label': SOURCE_LABELS[source],
+  });
+  if (source === 'dgg') return el;
+  const svg = svgShape('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+  if (source === 'kick') {
+    svg.append(
+      svgShape('rect', { width: '16', height: '16', rx: '3.5', fill: '#53fc18' }),
+      svgShape('path', {
+        d: 'M5.5 3.5v9M5.5 8l4.5-4.5M7.2 6.6l3.3 5.9',
+        fill: 'none',
+        stroke: '#0b0e0f',
+        'stroke-width': '2.2',
+        'stroke-linecap': 'square',
+      }),
+    );
+  } else {
+    svg.append(
+      svgShape('rect', { y: '2.5', width: '16', height: '11', rx: '3', fill: '#ff0000' }),
+      svgShape('path', { d: 'M6.4 5.3v5.4L11 8z', fill: '#ffffff' }),
+    );
+  }
+  el.append(svg);
+  return el;
 }
 
 function profilePhoto(user: ChatUser | null, ctx: RenderContext): HTMLElement | null {
@@ -338,6 +396,8 @@ export class SystemMessage extends ChatMessage {}
 // ---------------------------------------------------------------------------
 
 export class UserMessage extends ChatMessage {
+  /** Sent to every chat at once ("All"): one line, with DGGr's icon (chat.ts). */
+  allChats = false;
   id: string | number | null = null;
 
   constructor(message: string, user: ChatUser, timestamp: number | string | null = null, type: MessageType = 'USER') {
@@ -375,6 +435,7 @@ export class UserMessage extends ChatMessage {
       { class: classes, dataset },
       this.buildTime(ctx),
       ' ',
+      sourceIcon(this.allChats ? 'all' : 'dgg'),
       features,
       usernameElement(user, ctx, this.title),
       h('span', { class: 'ctrl' }, ctrl),
@@ -408,6 +469,55 @@ function comboStep(count: number): string {
   if (count >= 10) return 'x10';
   if (count >= 5) return 'x5';
   return 'x2';
+}
+
+/**
+ * A line from Kick or YouTube. It has no destiny.gg user: no flairs, user card,
+ * whisper, mentions or mod actions. Links are formatted like destiny.gg's;
+ * destiny.gg emotes are not (they mean nothing in the other chat).
+ */
+export class ExternalMessage extends ChatMessage {
+  /** The one line for a message sent to every chat, when destiny.gg didn't get it. */
+  allChats = false;
+  constructor(readonly external: ExternalChatMessage) {
+    super(external.text, external.timestamp, 'EXTERNAL');
+    // The service's own id: the same line arriving twice is dropped (containsMessage).
+    this.md5 = `${external.source}:${external.id}`;
+  }
+
+  override generateHash(): void {
+    if (this.external) this.md5 = `${this.external.source}:${this.external.id}`;
+    else super.generateHash();
+  }
+
+  override render(ctx: RenderContext): HTMLElement {
+    const { source, user } = this.external;
+    // `non-chat-user`: not a destiny.gg user, so no user card or focus on click (interactions.ts, focus.ts).
+    const name = h('span', { class: 'user external-user non-chat-user' }, user.name);
+    if (user.color) name.style.color = user.color;
+    const text = h('span', { class: 'text' });
+    const result = formatText(this.message, {
+      emotes: new Set<string>(),
+      mentioned: [],
+      showEntireUrl: ctx.setting('showentireurl') === true,
+      censorBadWords: ctx.setting('censorbadwords') === true,
+      dggOrigin: ctx.config.dggOrigin,
+      // destiny.gg's affiliate tags are for destiny.gg chat; links from other chats stay as they were.
+      amazonTags: null,
+    });
+    text.append(...renderTokens(result.tokens, ctx));
+    return h(
+      'div',
+      { class: this.wrapClasses([`msg-source-${source}`]), dataset: { source } },
+      this.buildTime(ctx),
+      ' ',
+      sourceIcon(this.allChats ? 'all' : source),
+      name,
+      h('span', { class: 'ctrl' }, ': '),
+      ' ',
+      text,
+    );
+  }
 }
 
 export class ComboMessage extends ChatMessage {

@@ -265,6 +265,8 @@ export function createAndroidBridge(): DesktopBridge {
       setSkin: (id: string) => {
         if (typeof id === 'string' && SKIN_ID_RE.test(id) && id !== prefs.skin) setPrefs({ ...prefs, skin: id });
       },
+      // Power-user chats are desktop only for now; Android keeps them off.
+      setExternalChats: () => {},
       onChanged: (listener: (p: AppPrefs) => void) => prefsChanged.on(listener),
     },
     upload: {

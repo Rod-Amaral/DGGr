@@ -1309,6 +1309,589 @@ module.exports = function selftest(ctx) {
     );
     await dggSession().cookies.remove('https://www.destiny.gg', 'selftestcookie');
 
+    // --- power-user chats (Kick, YouTube) ---------------------------------------
+    // Off by default. Lines from other chats are injected locally through the
+    // real IPC channel; nothing connects to Kick or YouTube, and the key is fake.
+    {
+      const { Menu } = require('electron');
+      const chatSources = () =>
+        Menu.getApplicationMenu()
+          ?.items.find((i) => i.label === 'View')
+          ?.submenu?.items.find((i) => i.label === 'Chat Sources');
+      const sendExternal = (m) => wc.send('dgg:external-message', m);
+      const inSettings = (sel) => `document.querySelector('[data-menu=settings] ${sel}')`;
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+      await wait(300);
+      const off = await R(`const s = ${inSettings('.settings-power-user')};
+        return { found: !!s, checked: s?.querySelector('input[name=app-powerUser]')?.checked,
+          hidden: s?.querySelector('.other-chats')?.hidden,
+          multi: document.getElementById('app').classList.contains('chat-multi-source') }`);
+      check(
+        'power user: off by default, its options hidden, no View › Chat Sources',
+        off.found &&
+          off.checked === false &&
+          off.hidden === true &&
+          !off.multi &&
+          !chatSources() &&
+          settings().externalChats.powerUser === false,
+        off,
+      );
+      sendExternal({ source: 'kick', id: 'pu-0', user: { name: 'KickViewer' }, text: 'should not show' });
+      await wait(300);
+      check(
+        'power user: a Kick line is dropped while the feature is off',
+        !(await R("return !!document.querySelector('.chat-lines .msg-external')")),
+      );
+
+      await R(`${inSettings('input[name=app-powerUser]')}.click(); return true`);
+      await waitFor(() => settings().externalChats.powerUser === true, 3000);
+      await R(`${inSettings('input[name=app-kick-show]')}.click(); return true`);
+      await waitFor(() => settings().externalChats.kick.show === true, 3000);
+      const kickMissing = await waitFor(
+        async () =>
+          (await R('return await window.dggDesktop.externalChats.status()')).some(
+            (st) => st.source === 'kick' && st.state === 'off' && /Add your Kick client ID and secret/.test(st.detail),
+          ),
+        3000,
+      );
+      await R(`${inSettings('input[name=app-kick-send]')}.click(); return true`);
+      check(
+        'power user: “Send messages here” for Kick is saved',
+        await waitFor(() => settings().externalChats.kick.send === true, 3000),
+      );
+      // "My channel" without a Kick sign-in: the channel field hides and the status says to sign in.
+      await R(`${inSettings('input[name=app-kick-mode][value=mine]')}.click(); return true`);
+      await waitFor(() => settings().externalChats.kick.mode === 'mine', 3000);
+      const mineUi = await R(
+        `return { hidden: ${inSettings('input[name=app-kick-channel]')}.closest('label').hidden }`,
+      );
+      await R(`${inSettings('input[name=app-kick-mode][value=channel]')}.click(); return true`);
+      await waitFor(() => settings().externalChats.kick.mode === 'channel', 3000);
+      const otherUi = await R(
+        `return { hidden: ${inSettings('input[name=app-kick-channel]')}.closest('label').hidden }`,
+      );
+      check(
+        'power user: “My channel” hides the channel field; “Another channel” brings it back',
+        mineUi.hidden === true && otherUi.hidden === false,
+        { mineUi, otherUi },
+      );
+      check(
+        'power user: Kick turned on without keys says what’s missing, in Settings too',
+        kickMissing &&
+          /Add your Kick client ID and secret/.test(
+            await R(`return ${inSettings('.other-chat[data-source=kick] .other-chats-connection')}.textContent`),
+          ),
+      );
+      await R(`const i = ${inSettings('input[name=app-kick-channel]')}; i.value = 'https://kick.com/Destiny';
+        i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); return true`);
+      await waitFor(() => settings().externalChats.kick.channel === 'destiny', 3000);
+      await R(`const i = ${inSettings('input[name=app-key-kickClientId]')}; i.value = 'selftest-not-a-real-id';
+        [...i.closest('.other-chat').querySelectorAll('button')].find((b) => /^Save/.test(b.textContent)).click(); return true`);
+      const keySaved = await waitFor(
+        async () =>
+          (await R('return (await window.dggDesktop.prefs.get()).externalKeysSaved')).includes('kickClientId'),
+        3000,
+      );
+      const keyFile = path.join(app.getPath('userData'), 'external-keys.json');
+      const keyOnDisk = fs.existsSync(keyFile) ? fs.readFileSync(keyFile, 'utf8') : '';
+      const keyUi = await R(`const i = ${inSettings('input[name=app-key-kickClientId]')};
+        return { value: i.value, placeholder: i.placeholder,
+          status: i.closest('.other-chat').querySelector('.other-chats-status').textContent }`);
+      check(
+        'power user: Settings saves the channel and the key encrypted, and never shows the key again',
+        keySaved &&
+          keyOnDisk.includes('kickClientId') &&
+          !keyOnDisk.includes('selftest-not-a-real-id') &&
+          keyUi.value === '' &&
+          /^Saved/.test(keyUi.placeholder) &&
+          settings().externalChats.kick.channel === 'destiny',
+        { keySaved, keyUi },
+      );
+      check(
+        'power user: View › Chat Sources appears with Kick shown',
+        !!chatSources()?.submenu?.items.some((i) => i.label === 'Show Kick Chat' && i.checked),
+      );
+      await R(`${inSettings('.settings-power-user')}.scrollIntoView(); return true`);
+      await wait(150);
+      await shot(wc, '6b-power-user-settings');
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+
+      const at = Date.now();
+      await R(`c.source.dispatchRaw('MSG ' + JSON.stringify({ nick: 'DggViewer', id: 4242, features: [], data: 'hello from destiny.gg', timestamp: ${at} }));
+        return true`);
+      const kickLine = {
+        source: 'kick',
+        id: 'pu-1',
+        user: { name: 'KickViewer', color: '#53fc18' },
+        text: 'hello from Kick https://example.com <b>not bold</b>',
+        timestamp: at + 1,
+      };
+      sendExternal(kickLine);
+      sendExternal(kickLine); // the same message twice: shown once
+      sendExternal({ source: 'youtube', id: 'pu-2', user: { name: 'YtViewer' }, text: 'hidden', timestamp: at + 2 });
+      await wait(400);
+      const shown = await R(`const vis = (el) => !!el && getComputedStyle(el).display !== 'none';
+        const ext = [...document.querySelectorAll('.chat-lines .msg-external')];
+        const k = ext[0];
+        const d = [...document.querySelectorAll('.chat-lines .msg-user')].pop();
+        return { count: ext.length, source: k?.dataset.source, name: k?.querySelector('.user')?.textContent,
+          color: k?.querySelector('.user')?.style.color, html: !!k?.querySelector('.text b'),
+          text: k?.querySelector('.text')?.textContent, link: !!k?.querySelector('.text a.externallink'),
+          kickIcon: vis(k?.querySelector('.source-icon-kick')), dggIcon: vis(d?.querySelector('.source-icon-dgg')),
+          dggBg: d ? getComputedStyle(d.querySelector('.source-icon-dgg')).backgroundImage : '',
+          multi: document.getElementById('app').classList.contains('chat-multi-source') }`);
+      check(
+        'power user: a Kick line shows once, with its icon, name colour and text as text; YouTube stays hidden',
+        shown.count === 1 &&
+          shown.source === 'kick' &&
+          shown.name === 'KickViewer' &&
+          shown.color === 'rgb(83, 252, 24)' &&
+          !shown.html &&
+          shown.text.includes('<b>not bold</b>') &&
+          shown.link &&
+          shown.kickIcon &&
+          shown.multi,
+        shown,
+      );
+      check(
+        'power user: destiny.gg lines get the destiny.gg icon while two chats are on',
+        shown.dggIcon && /destiny\.gg\/favicon\.ico/.test(shown.dggBg),
+        shown.dggBg,
+      );
+      await R(
+        "document.querySelector('.chat-lines .msg-external .user').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 50, clientY: 50 })); return true",
+      );
+      await wait(200);
+      check(
+        'power user: right-clicking a Kick name opens no destiny.gg user card',
+        !(await R("return c.menus.get('user-info').visible")),
+      );
+      await R(
+        `window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, youtube: { ...c.externalChats.youtube, show: true } }); return true`,
+      );
+      await waitFor(() => settings().externalChats.youtube.show === true, 3000);
+      await wait(200);
+      sendExternal({
+        source: 'youtube',
+        id: 'pu-3',
+        user: { name: 'YtViewer' },
+        text: 'hello from YouTube',
+        timestamp: at + 3,
+      });
+      await wait(300);
+      check(
+        'power user: YouTube lines show once YouTube is turned on',
+        await R(
+          "const y = document.querySelector('.chat-lines .msg-source-youtube'); return !!y && getComputedStyle(y.querySelector('.source-icon-youtube')).display !== 'none'",
+        ),
+      );
+      await shot(wc, '6c-power-user-lines');
+
+      // The real YouTube reader with a fake key: Google refuses it, and DGGr says so
+      // in Settings and in the chat instead of retrying (nothing else is sent).
+      check(
+        'power user: a fake YouTube key is saved',
+        await R("return await window.dggDesktop.externalChats.setKey('youtubeApiKey', 'selftest-not-a-real-key')"),
+      );
+      await R(
+        `window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, youtube: { ...c.externalChats.youtube, show: true, stream: 'dQw4w9WgXcQ', pollSeconds: 30 } }); return true`,
+      );
+      const refused = await waitFor(
+        async () =>
+          (await R('return await window.dggDesktop.externalChats.status()')).some(
+            (st) => st.source === 'youtube' && st.state === 'error' && /API key/.test(st.detail),
+          ),
+        20000,
+      );
+      const refusedUi =
+        await R(`const chatLine = c.mainWindow.messages.some((m) => /^YouTube chat: Google didn’t accept your YouTube API key/.test(m.message));
+        document.querySelector('[data-tool=settings]').click();
+        await new Promise((r) => setTimeout(r, 300));
+        const el = document.querySelector('[data-menu=settings] .other-chat[data-source=youtube] .other-chats-connection');
+        const poll = document.querySelector('[data-menu=settings] select[name=app-youtube-poll]')?.value;
+        const out = { chatLine, state: el?.dataset.state, text: el?.textContent, poll };
+        document.querySelector('[data-tool=settings]').click();
+        return out;`);
+      check(
+        'power user: YouTube with a rejected key reports it in Settings and the chat, and stops',
+        refused &&
+          refusedUi.chatLine &&
+          refusedUi.state === 'error' &&
+          /API key/.test(refusedUi.text) &&
+          refusedUi.poll === '30',
+        refusedUi,
+      );
+      // The real Kick reader with fake app keys: Kick refuses them and DGGr says so.
+      // The local webhook listener is up meanwhile and refuses an unsigned delivery.
+      check(
+        'power user: a fake Kick client secret is saved',
+        await R(
+          "return await window.dggDesktop.externalChats.setKey('kickClientSecret', 'selftest-not-a-real-secret')",
+        ),
+      );
+      const kickRefused = await waitFor(
+        async () =>
+          (await R('return await window.dggDesktop.externalChats.status()')).some(
+            (st) => st.source === 'kick' && st.state === 'error' && /client ID or secret/.test(st.detail),
+          ),
+        30000,
+      );
+      const unsigned = await new Promise((resolve) => {
+        const req = require('node:http').request(
+          {
+            host: '127.0.0.1',
+            port: 47822,
+            method: 'POST',
+            path: '/',
+            headers: { 'Kick-Event-Type': 'chat.message.sent' },
+          },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode);
+          },
+        );
+        req.on('error', (e) => resolve(e.code));
+        req.end(
+          JSON.stringify({
+            message_id: 'x',
+            content: 'forged',
+            sender: { username: 'x' },
+            broadcaster: { user_id: 1 },
+          }),
+        );
+      });
+      await wait(200);
+      check(
+        'power user: Kick with refused keys reports it in the chat; the listener refuses unsigned deliveries',
+        kickRefused &&
+          unsigned === 401 &&
+          (await R(
+            'return c.mainWindow.messages.some((m) => /^Kick chat: Kick didn’t accept your client ID or secret/.test(m.message))',
+          )) &&
+          !(await R("return c.mainWindow.messages.some((m) => m.message === 'forged')")),
+        {
+          kickRefused,
+          unsigned,
+          kickStatus: (await R('return await window.dggDesktop.externalChats.status()')).find(
+            (st) => st.source === 'kick',
+          ),
+        },
+      );
+      // Kick sign-in, up to the browser: DGGr opens Kick's page (captured here, not opened) and
+      // listens on 127.0.0.1:47821. This test plays the browser and answers "cancelled":
+      // nothing is sent to Kick, and no one signs in.
+      const signInOpened = opened.length;
+      await R(`document.querySelector('[data-tool=settings]').click();
+        await new Promise((r) => setTimeout(r, 300));
+        ${inSettings('button[name=app-kick-sign]')}.click(); return true`);
+      await waitFor(() => opened.length > signInOpened, 5000);
+      const authorize = opened.slice(signInOpened).find((u) => u.startsWith('https://id.kick.com/oauth/authorize'));
+      const authParams = authorize ? new URL(authorize).searchParams : new URLSearchParams();
+      const cancelled = await new Promise((resolve) => {
+        require('node:http')
+          .get(
+            `http://127.0.0.1:47821/callback?error=access_denied&state=${encodeURIComponent(authParams.get('state') ?? '')}`,
+            (res) => {
+              res.resume();
+              resolve(res.statusCode);
+            },
+          )
+          .on('error', (e) => resolve(e.code));
+      });
+      await wait(300);
+      const signInUi = await R(`const k = ${inSettings('.other-chat[data-source=kick]')};
+        return { status: k.querySelector('.other-chats-status').textContent, account: k.querySelector('.other-chats-account').textContent,
+          button: k.querySelector('button[name=app-kick-sign]').textContent };`);
+      check(
+        'power user: Kick sign-in opens Kick’s page in the browser with PKCE, and a cancelled sign-in is reported',
+        !!authorize &&
+          authParams.get('redirect_uri') === 'http://localhost:47821/callback' &&
+          authParams.get('code_challenge_method') === 'S256' &&
+          (authParams.get('scope') ?? '').includes('chat:write') &&
+          cancelled === 200 &&
+          /cancelled/.test(signInUi.status) &&
+          /Not signed in/.test(signInUi.account) &&
+          signInUi.button === 'Sign in to Kick',
+        { authorize: (authorize ?? '').slice(0, 60), cancelled, signInUi },
+      );
+
+      // Cancelling a sign-in that waits for the browser: the button turns into "Cancel sign-in",
+      // and clicking it stops the wait and frees the port at once.
+      await R(`${inSettings('button[name=app-kick-sign]')}.click(); return true`);
+      const waiting = await waitFor(
+        () => R(`return ${inSettings('button[name=app-kick-sign]')}.textContent === 'Cancel sign-in'`),
+        5000,
+      );
+      await R(`${inSettings('button[name=app-kick-sign]')}.click(); return true`);
+      await wait(400);
+      const afterCancel = await R(`const k = ${inSettings('.other-chat[data-source=kick]')};
+        return { status: k.querySelector('.other-chats-status').textContent, button: k.querySelector('button[name=app-kick-sign]').textContent };`);
+      const portFree = await new Promise((resolve) => {
+        require('node:http')
+          .get('http://127.0.0.1:47821/callback', (res) => {
+            res.resume();
+            resolve(false);
+          })
+          .on('error', () => resolve(true));
+      });
+      check(
+        'power user: Cancel sign-in stops waiting for the browser and frees the port',
+        waiting && /cancelled/.test(afterCancel.status) && afterCancel.button === 'Sign in to Kick' && portFree,
+        { waiting, afterCancel, portFree },
+      );
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+
+      // Sending, with a signed-in state simulated in the page and a stub that records what
+      // would be sent (rule 11: nothing reaches Kick, YouTube or destiny.gg).
+      const sendUi = await R(`const sent = [];
+        const realBridge = c.bridge;
+        // Saving the target would make the main process send back the real (signed-out) prefs.
+        const moderated = [];
+        c.bridge = { ...realBridge, prefs: { ...realBridge.prefs, setExternalChats: () => {} }, externalChats: { ...realBridge.externalChats,
+          moderate: async (source, line) => { moderated.push([source, line]); return { ok: true, info: 'Banned troll on Kick.' }; },
+          send: async (source, text) => { sent.push([source, text]); return { ok: true, message: { source, id: 'sent-' + sent.length, user: { name: 'Me', color: null }, text, timestamp: Date.now() } }; } } };
+        const prefs = await realBridge.prefs.get();
+        const shownPrefs = { ...prefs, externalChats: { ...prefs.externalChats, powerUser: true,
+          kick: { ...prefs.externalChats.kick, show: true, send: true }, sendTarget: 'dgg' }, externalAccounts: { kick: 'Me' } };
+        c.applyAppPrefs(shownPrefs);
+        const button = document.querySelector('#chat-input-wrap .send-target');
+        const before = { visible: !button.hidden, target: button.dataset.target };
+        const key = (shift) => document.dispatchEvent(new KeyboardEvent('keydown', { key: shift ? '>' : '.', code: 'Period', ctrlKey: true, shiftKey: shift, bubbles: true }));
+        key(false);
+        const afterNext = c.sendTarget();
+        const cleared = c.send('hello kick');
+        await new Promise((r) => setTimeout(r, 100));
+        const echo = c.mainWindow.messages.find((m) => m.md5 === 'kick:sent-1');
+        const commandRefused = c.send('/me waves') === true && sent.length === 2;
+        const blocked = c.send('/help') === false;
+        const blockedHint = String(c.mainWindow.messages.at(-1)?.message ?? '');
+        // Kick moderation commands go to Kick (stubbed); the main process itself refuses without a Kick sign-in.
+        const modSent = c.send('/ban troll spam') === true;
+        await new Promise((r) => setTimeout(r, 50));
+        const modInfo = String(c.mainWindow.messages.at(-1)?.message ?? '');
+        const mainRefuses = await realBridge.externalChats.moderate('kick', '/ban troll');
+        // The same for YouTube: a name with spaces and a length in seconds.
+        c.applyAppPrefs({ ...shownPrefs, externalChats: { ...shownPrefs.externalChats, sendTarget: 'youtube',
+          youtube: { ...prefs.externalChats.youtube, show: true, send: true } }, externalAccounts: { kick: 'Me', youtube: 'Me' } });
+        const ytTarget = c.sendTarget();
+        const ytSent = c.send('/timeout Some Viewer 60') === true;
+        await new Promise((r) => setTimeout(r, 50));
+        const ytBlocked = c.send('/help') === false;
+        const ytHint = String(c.mainWindow.messages.at(-1)?.message ?? '');
+        const ytMainRefuses = await realBridge.externalChats.moderate('youtube', '/ban Some Viewer');
+        c.applyAppPrefs({ ...shownPrefs, externalChats: { ...shownPrefs.externalChats, sendTarget: 'kick' } });
+        const moderation = { modSent, moderated, modInfo, blockedHint, mainRefuses, ytTarget, ytSent, ytBlocked, ytHint, ytMainRefuses, backTo: c.sendTarget() };
+        key(true);
+        const afterAll = { target: c.sendTarget(), icon: document.querySelector('#chat-input-wrap .send-target img')?.getAttribute('src') };
+        // "All" while not logged in to destiny.gg: Kick's line is the one line, with DGGr's icon,
+        // and the copy read back from Kick is hidden.
+        c.send('hello all');
+        await new Promise((r) => setTimeout(r, 100));
+        const allFirst = c.mainWindow.messages.find((m) => m.md5 === 'kick:sent-3');
+        const readBack = c.addExternalMessage({ source: 'kick', id: 'sent-3', user: { name: 'Me' }, text: 'hello all', timestamp: Date.now() });
+        // "All" with destiny.gg (logged in simulated; its send is stubbed): destiny.gg's line is the
+        // one line, and Kick's copy doesn't show.
+        const realSend = c.source.send, realConnected = c.source.isConnected;
+        c.source.send = () => true;
+        c.source.isConnected = () => true;
+        c.setUser({ nick: 'AllTester', id: 999907 });
+        let allDgg, kickCopy;
+        try {
+          c.send('hello everyone');
+          await new Promise((r) => setTimeout(r, 100));
+          allDgg = c.mainWindow.messages.filter((m) => m.message === 'hello everyone');
+          kickCopy = c.addExternalMessage({ source: 'kick', id: 'sent-4', user: { name: 'Me' }, text: 'hello everyone', timestamp: Date.now() });
+        } finally {
+          c.source.send = realSend;
+          c.source.isConnected = realConnected;
+          c.setUser(null);
+        }
+        const merged = {
+          firstAll: !!allFirst?.allChats && !!allFirst.el.querySelector('img.source-icon-all'),
+          readBackHidden: readBack === false,
+          dggLines: allDgg.length,
+          dggAll: allDgg.every((m) => m.allChats && m.el.querySelector('img.source-icon-all')),
+          kickCopyHidden: kickCopy === false,
+          sentToKick: sent.map((x) => x[1]),
+        };
+        key(true);
+        const back = c.sendTarget();
+        c.bridge = realBridge;
+        c.applyAppPrefs(prefs);
+        return { moderation, merged, before, afterNext, cleared, sent, echo: echo && { type: echo.type, own: echo.isown, text: echo.message },
+          commandRefused, blocked, afterAll, back, hiddenAgain: document.querySelector('#chat-input-wrap .send-target').hidden };`);
+      await R('return true');
+      check(
+        'power user: /ban, /timeout and /unban go to Kick or YouTube while sending there; other commands are refused with the user’s shortcut and the Kick commands',
+        sendUi.moderation.modSent &&
+          JSON.stringify(sendUi.moderation.moderated) ===
+            JSON.stringify([
+              ['kick', '/ban troll spam'],
+              ['youtube', '/timeout Some Viewer 60'],
+            ]) &&
+          sendUi.moderation.ytTarget === 'youtube' &&
+          sendUi.moderation.ytSent &&
+          sendUi.moderation.ytBlocked &&
+          /\/timeout <user> <seconds>/.test(sendUi.moderation.ytHint) &&
+          sendUi.moderation.ytMainRefuses?.ok === false &&
+          sendUi.moderation.backTo === 'kick' &&
+          /Kick: Banned troll/.test(sendUi.moderation.modInfo) &&
+          /Ctrl\+\./.test(sendUi.moderation.blockedHint) &&
+          /\/timeout <user> <minutes>/.test(sendUi.moderation.blockedHint) &&
+          sendUi.moderation.mainRefuses?.ok === false &&
+          /off|Sign in/.test(sendUi.moderation.mainRefuses?.error ?? ''),
+        sendUi.moderation,
+      );
+      check(
+        'power user: the target icon, Ctrl+. and Ctrl+Shift+. pick where messages go; Kick gets plain lines, commands stay on destiny.gg; “All” shows one line with DGGr’s icon',
+        sendUi.before.visible &&
+          sendUi.before.target === 'dgg' &&
+          sendUi.afterNext === 'kick' &&
+          sendUi.cleared === true &&
+          sendUi.sent[0]?.[0] === 'kick' &&
+          sendUi.sent[0]?.[1] === 'hello kick' &&
+          sendUi.echo?.type === 'EXTERNAL' &&
+          sendUi.echo?.own === true &&
+          sendUi.sent[1]?.[1] === 'waves' &&
+          sendUi.blocked &&
+          sendUi.afterAll.target === 'all' &&
+          sendUi.afterAll.icon === 'assets/icon.png' &&
+          sendUi.back === 'kick' &&
+          sendUi.merged.firstAll &&
+          sendUi.merged.readBackHidden &&
+          sendUi.merged.dggLines === 1 &&
+          sendUi.merged.dggAll &&
+          sendUi.merged.kickCopyHidden &&
+          sendUi.merged.sentToKick.includes('hello everyone') &&
+          sendUi.hiddenAgain,
+        sendUi,
+      );
+      // A look at the icon while sending to Kick (signed-in state simulated again, nothing sent).
+      await R(`const prefs = await c.bridge.prefs.get();
+        window.__realPrefs = prefs;
+        const real = c.bridge;
+        c.bridge = { ...real, prefs: { ...real.prefs, setExternalChats: () => {} } };
+        c.applyAppPrefs({ ...prefs, externalChats: { ...prefs.externalChats, powerUser: true,
+          kick: { ...prefs.externalChats.kick, show: true, send: true }, sendTarget: 'kick' }, externalAccounts: { kick: 'Me' } });
+        c.input.setValue('hello Kick');
+        c.bridge = real;
+        return true`);
+      await wait(200);
+      await shot(wc, '6g-power-user-send-target');
+      await R("c.input.setValue(''); c.applyAppPrefs(window.__realPrefs); return true");
+      // Changing a shortcut: press new keys; DGGr's own zoom keys are refused; Reset goes back.
+      const recorded = await R(`document.querySelector('[data-tool=settings]').click();
+        await new Promise((r) => setTimeout(r, 300));
+        const q = (sel) => document.querySelector('[data-menu=settings] ' + sel);
+        const press = (init) => window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+        q('button[name=app-shortcut-nextChat]').click();
+        const waiting = q('[data-shortcut=nextChat] .shortcut-keys').textContent;
+        press({ key: 'Control', code: 'ControlLeft', ctrlKey: true });
+        press({ key: 'k', code: 'KeyK', ctrlKey: true, altKey: true });
+        await new Promise((r) => setTimeout(r, 300));
+        const saved = { label: q('[data-shortcut=nextChat] .shortcut-keys').textContent, status: q('.other-chat-shortcuts .other-chats-status').textContent };
+        q('button[name=app-shortcut-allChats]').click();
+        press({ key: '=', code: 'Equal', ctrlKey: true });
+        await new Promise((r) => setTimeout(r, 300));
+        const refused = q('.other-chat-shortcuts .other-chats-status').textContent;
+        return { waiting, saved, refused };`);
+      await waitFor(() => settings().externalChats.shortcuts.nextChat === 'Ctrl+Alt+KeyK', 3000);
+      const nextItem = chatSources()?.submenu?.items.find((i) => i.label === 'Send to the Next Chat');
+      check(
+        'power user: a shortcut can be changed by pressing keys; zoom keys are refused; the menu shows it',
+        recorded.waiting === '…' &&
+          recorded.saved.label === 'Ctrl+Alt+K' &&
+          /Saved: Ctrl\+Alt\+K/.test(recorded.saved.status) &&
+          /already uses Ctrl\+=/.test(recorded.refused) &&
+          settings().externalChats.shortcuts.allChats === 'Ctrl+Shift+Period' &&
+          nextItem?.accelerator === 'CmdOrCtrl+Alt+K',
+        { recorded, accelerator: nextItem?.accelerator },
+      );
+      await R(`document.querySelector('[data-menu=settings] button[name=app-shortcut-nextChat-reset]').click();
+        document.querySelector('[data-tool=settings]').click(); return true`);
+      await waitFor(() => settings().externalChats.shortcuts.nextChat === 'Ctrl+Period', 3000);
+      check(
+        'power user: View › Chat Sources lists sending and the shortcuts',
+        !!chatSources()?.submenu?.items.some((i) => /^Send Messages to Kick/.test(i.label)) &&
+          !!chatSources()?.submenu?.items.some((i) => i.label === 'Send to the Next Chat'),
+      );
+
+      await R(`document.querySelector('[data-tool=settings]').click();
+        await new Promise((r) => setTimeout(r, 300));
+        document.querySelector('[data-menu=settings] .other-chat[data-source=youtube]').scrollIntoView();
+        return true`);
+      await wait(200);
+      await shot(wc, '6d-power-user-youtube');
+
+      // The setup guides: folded at first; their buttons open the pages in the
+      // browser, and Kick's redirect URL can be copied.
+      const openedBefore = opened.length;
+      // The clipboard only accepts writes from the focused page, as when the user clicks.
+      win.show();
+      win.focus();
+      wc.focus();
+      await wait(200);
+      const guides = await R(`const g = [...document.querySelectorAll('[data-menu=settings] .other-chat-guide')];
+        const folded = g.every((d) => !d.open);
+        g.forEach((d) => (d.open = true));
+        const kick = g.find((d) => d.closest('[data-source=kick]'));
+        kick.scrollIntoView();
+        kick.querySelector('.guide-copy button').click();
+        [...document.querySelectorAll('[data-menu=settings] .other-chat-guide button.btn-link')].forEach((b) => b.click());
+        await new Promise((r) => setTimeout(r, 300));
+        return { count: g.length, folded, steps: g.map((d) => d.querySelectorAll('li').length),
+          redirect: kick.querySelector('.guide-copy code')?.textContent,
+          button: kick.querySelector('.guide-copy button')?.textContent,
+          youtubeText: g.find((d) => d.closest('[data-source=youtube]'))?.textContent ?? '',
+          keepSafe: g.filter((d) => /Keep your keys: .*somewhere safe/.test(d.querySelector(':scope > .guide-keep-safe')?.textContent ?? '')).length };`);
+      await wait(200);
+      await shot(wc, '6e-power-user-guide');
+      await R(
+        "document.querySelector('[data-menu=settings] .other-chat[data-source=kick] .guide-extra').scrollIntoView({ block: 'end' }); return true",
+      );
+      await wait(150);
+      await shot(wc, '6f-power-user-kick-tunnel');
+      const guideLinks = opened.slice(openedBefore);
+      // Electron's clipboard.readText() returns a Promise in this version.
+      const clip = await require('electron').clipboard.readText();
+      check(
+        'power user: setup guides start folded, open their pages in the browser, copy the redirect URL, say which Google data type to pick and how to add yourself as a test user, and tell users to keep their keys safe',
+        guides.count === 2 &&
+          guides.folded &&
+          guides.steps[0] >= 6 &&
+          guides.steps[1] >= 5 &&
+          /API key\. If Google asks .*Public data/.test(guides.youtubeText) &&
+          /Desktop app\. If Google asks .*User data/.test(guides.youtubeText) &&
+          guides.redirect === 'http://localhost:47821/callback' &&
+          clip === 'http://localhost:47821/callback' &&
+          guideLinks.includes('https://kick.com/settings/developer') &&
+          guideLinks.includes('https://console.cloud.google.com/apis/library/youtube.googleapis.com') &&
+          guideLinks.includes('https://console.cloud.google.com/auth/audience') &&
+          /Test users.*Add users/.test(guides.youtubeText) &&
+          guides.keepSafe === 2,
+        { guides: { ...guides, youtubeText: guides.youtubeText.slice(0, 120) }, clip, links: guideLinks.length },
+      );
+      await R("document.querySelector('[data-tool=settings]').click(); return true");
+
+      await R(`window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, powerUser: false }); return true`);
+      await waitFor(() => settings().externalChats.powerUser === false, 3000);
+      await wait(200);
+      check(
+        'power user: turning it off hides the source icons and View › Chat Sources',
+        !chatSources() &&
+          (await R(
+            "return !document.getElementById('app').classList.contains('chat-multi-source') && getComputedStyle(document.querySelector('.chat-lines .msg-user .source-icon-dgg')).display === 'none'",
+          )),
+      );
+      await R("return await window.dggDesktop.externalChats.removeKeys('youtube')");
+      const removed = await R("return await window.dggDesktop.externalChats.removeKeys('kick')");
+      const left = await R('return (await window.dggDesktop.prefs.get()).externalKeysSaved');
+      check('power user: Remove keys deletes them', removed && left.length === 0, left);
+      await R(
+        `window.dggDesktop.prefs.setExternalChats({ powerUser: false, kick: { show: false, send: false, mode: 'channel', channel: '' }, youtube: { show: false, send: false, mode: 'stream', stream: '', pollSeconds: 10 } }); return true`,
+      );
+    }
+
     // --- login windows ----------------------------------------------------------
     openLoginWindow();
     const lw = getLoginWindow();
@@ -2674,8 +3257,17 @@ function restartPhase(ctx, phase) {
       await R(
         "window.dggDesktop.prefs.setUploadHost('imgur'); window.dggDesktop.prefs.setLitterboxExpiry('72h'); window.dggDesktop.prefs.set('notifyWhispers', false); window.dggDesktop.prefs.set('notifyMentionsTaggedOnly', true); c.set('showtime', true); return true",
       );
+      // Power-user chats and one of the user's own keys (fake): both must survive.
+      await R(
+        "window.dggDesktop.prefs.setExternalChats({ powerUser: true, kick: { show: true, send: false, mode: 'channel', channel: 'destiny' }, youtube: { show: false, send: false, mode: 'mine', stream: 'dQw4w9WgXcQ', pollSeconds: 20 }, sendTarget: 'all', shortcuts: { nextChat: 'F8', allChats: '' } }); return true",
+      );
+      check(
+        'saved a power-user key (fake)',
+        await R("return await window.dggDesktop.externalChats.setKey('youtubeApiKey', 'selftest-not-a-real-key')"),
+      );
       await waitFor(
         () =>
+          settings().externalChats.powerUser === true &&
           settings().uploadHost === 'imgur' &&
           settings().litterboxExpiry === '72h' &&
           settings().notifyWhispers === false,
@@ -2861,6 +3453,30 @@ function restartPhase(ctx, phase) {
       'upload site survived the restart',
       settings().uploadHost === 'imgur' && prefs.uploadHost === 'imgur',
       prefs.uploadHost,
+    );
+    check(
+      'power-user chats and the saved key survived the restart',
+      prefs.externalChats?.powerUser === true &&
+        prefs.externalChats.kick.show === true &&
+        prefs.externalChats.kick.channel === 'destiny' &&
+        prefs.externalChats.youtube.stream === 'dQw4w9WgXcQ' &&
+        prefs.externalChats.youtube.pollSeconds === 20 &&
+        prefs.externalChats.youtube.mode === 'mine' &&
+        prefs.externalChats.sendTarget === 'all' &&
+        prefs.externalChats.shortcuts?.nextChat === 'F8' &&
+        prefs.externalChats.shortcuts?.allChats === '' &&
+        prefs.externalKeysSaved?.includes('youtubeApiKey') &&
+        (await R("return document.getElementById('app').classList.contains('chat-multi-source')")),
+      { externalChats: prefs.externalChats, keys: prefs.externalKeysSaved },
+    );
+    // Kick is on with a channel but no Kick keys: the status must say so right from the start.
+    const startStatus = await R('return await window.dggDesktop.externalChats.status()');
+    check(
+      'power-user chats: at startup, a chat that can’t start says what’s missing',
+      startStatus.some(
+        (st) => st.source === 'kick' && st.state === 'off' && /Add your Kick client ID and secret/.test(st.detail),
+      ),
+      startStatus,
     );
     check(
       'notification preferences survived the restart',

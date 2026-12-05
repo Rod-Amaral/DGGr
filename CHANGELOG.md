@@ -6,6 +6,23 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Added
 
+- Desktop: a **Power user** option in Settings (off by default) that prepares Kick and YouTube chat next to destiny.gg chat, using your own Kick and Google API keys. This first part saves your choices and keys (encrypted on your computer), shows which chat each line came from, and adds View › Chat Sources. Connecting to Kick and sending messages come in later updates.
+- Privacy policy: describes the power-user keys and choices DGGr stores on your computer.
+- Desktop, power users: read a YouTube live chat next to destiny.gg chat with your own YouTube Data API key. Pick the stream and how often to check (which decides how long your daily quota lasts); Settings and the chat say when the stream isn't live, the key is refused or the quota is used up.
+- Privacy policy: lists Google (`www.googleapis.com`) for power users who connect YouTube.
+- Desktop, power users: read a Kick chat next to destiny.gg chat with your own Kick app. Kick delivers chat through a tunnel you run (ngrok or Cloudflare Tunnel) to DGGr on your computer; DGGr only accepts messages Kick signed. The guide in Settings walks through the setup.
+- Privacy policy: lists Kick (`id.kick.com`, `api.kick.com`) for power users who connect Kick.
+- Desktop, power users: send messages to Kick and YouTube chat. Sign in with your own Kick app or Google project in your browser, turn on "Send messages here", and pick where a message goes with the icon in the message box, Ctrl+. (next chat) or Ctrl+Shift+. (all chats at once). Commands and whispers go to destiny.gg (except Kick's and YouTube's moderation commands).
+- Desktop, power users: a Kick or Google sign-in waiting for your browser can be stopped with Cancel sign-in.
+- Desktop, power users: a message sent to all chats at once shows as one line with DGGr's icon, instead of one line per chat.
+- Desktop, power users: the shortcuts for choosing where to send can be changed or turned off in Settings › Power user › Shortcuts.
+- Desktop, power users: "My channel" (Kick) and "My stream" (YouTube) read your own chat after you sign in, without typing it; for YouTube, DGGr finds your live stream and checks every 5 minutes while you're not live.
+- Desktop, power users: moderate Kick chat from DGGr with /ban, /timeout and /unban while sending to Kick (you need to be a moderator there, and to tick the ban permission in your Kick app and sign in to Kick again).
+- Privacy policy: says that Kick moderation commands you give are sent to Kick.
+- Desktop, power users: moderate YouTube chat from DGGr with /ban, /timeout (in seconds, up to 24 hours) and /unban while sending to YouTube. DGGr can act on people who wrote in that chat while it was reading, and lift the bans it made.
+- Privacy policy: says that YouTube moderation commands you give are sent to Google.
+- Desktop, power users: when Kick or YouTube chat is on but can't start yet (no keys, channel or stream), Settings says what's missing right away, including just after DGGr starts.
+- Desktop, power users: Settings › Power user has a step-by-step guide for creating your Kick and YouTube keys, with buttons that open the right pages, a Copy button for Kick's redirect URL, and which data type to pick when Google asks (Public data for the API key, User data for the sign-in), and how to add yourself as a test user so Google doesn't block the sign-in. Each guide starts with a reminder to keep your keys somewhere safe.
 - Android: the message you were writing is still there if Android closed DGGr while you were in another app.
 - Privacy policy: says that, on Android, an unsent message is kept on the phone while you're away from the app.
 
