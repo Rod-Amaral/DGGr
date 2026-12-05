@@ -318,18 +318,9 @@ function setupDggSession(): void {
   userAgent = makeUserAgent(dggSession.getUserAgent());
   dggSession.setUserAgent(userAgent);
   app.userAgentFallback = userAgent;
-
-  const major = (process.versions.chrome || '0').split('.')[0];
-  const brands = `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not_A Brand";v="99"`;
-  dggSession.webRequest.onBeforeSendHeaders((details, callback) => {
-    const headers = details.requestHeaders;
-    for (const key of Object.keys(headers)) {
-      const lower = key.toLowerCase();
-      if (lower === 'sec-ch-ua') headers[key] = brands;
-      else if (lower === 'sec-ch-ua-full-version-list') delete headers[key];
-    }
-    callback({ requestHeaders: headers });
-  });
+  // The Sec-CH-UA client hints are left as Chromium sends them. They used to
+  // claim "Google Chrome", which is the kind of browser spoofing AGENTS.md
+  // rule 8 rules out, and it didn't get past Google's embedded-browser check anyway.
 
   const allowed = new Set(['notifications', 'clipboard-sanitized-write', 'fullscreen']);
   dggSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
@@ -994,6 +985,32 @@ async function fetchCurrentUser(ses: Session = dggSession): Promise<string | nul
   }
 }
 
+/**
+ * Sign-in providers that block embedded browsers on purpose (see
+ * docs/PROTOCOL.md › Login). DGGr doesn't try to get around that (AGENTS.md
+ * rule 8); it offers the system browser instead.
+ */
+const BLOCKING_PROVIDERS: { name: string; hosts: string[]; symptom: string }[] = [
+  {
+    name: 'Twitch',
+    hosts: ['twitch.tv'],
+    symptom: 'It shows "Your browser is not supported" before the password step.',
+  },
+  {
+    name: 'Google',
+    hosts: ['accounts.google.com'],
+    symptom: 'It shows "This browser or app may not be secure" and won\'t continue.',
+  },
+  { name: 'Kick', hosts: ['kick.com'], symptom: 'Its bot protection usually stops the sign-in.' },
+  // destiny.gg's X button goes through twitter.com, which redirects to x.com.
+  { name: 'X', hosts: ['x.com', 'twitter.com'], symptom: "Its sign-in often won't finish inside an app." },
+];
+
+function blockingProvider(hostname: string): { name: string; symptom: string } | null {
+  const host = hostname.toLowerCase();
+  return BLOCKING_PROVIDERS.find((p) => p.hosts.some((h) => host === h || host.endsWith(`.${h}`))) ?? null;
+}
+
 function openLoginWindow(): void {
   if (loginWindow && !loginWindow.isDestroyed()) {
     loginWindow.focus();
@@ -1036,9 +1053,11 @@ function openLoginWindow(): void {
   wc.on('did-navigate', (_e, raw) => {
     const u = parseUrl(raw);
     if (u && isDggUrl(u) && !pathStartsWith(u.pathname, AUTH_DGG_PATHS)) void finishIfLoggedIn();
-    // Twitch rejects sign-ins from embedded browsers ("browser not supported",
-    // error 5025) before the password step. Offer the system browser instead.
-    if (u && !offeredBrowser && (u.hostname === 'twitch.tv' || u.hostname.endsWith('.twitch.tv'))) {
+    // Twitch, Google, Kick and X refuse sign-ins from embedded browsers. Offer
+    // the system browser as soon as their page opens, instead of letting the
+    // user run into the error.
+    const provider = u && !offeredBrowser ? blockingProvider(u.hostname) : null;
+    if (provider) {
       offeredBrowser = true;
       void hooks
         .messageBox(win, {
@@ -1046,10 +1065,9 @@ function openLoginWindow(): void {
           buttons: ['Use session cookies', 'Try here anyway'],
           defaultId: 0,
           cancelId: 1,
-          title: 'Twitch sign-in',
-          message: 'Twitch usually refuses sign-in inside apps.',
-          detail:
-            'It shows "Your browser is not supported" before the password step. Sign in to destiny.gg in your normal browser instead, then copy two cookies into the app (the app shows you how).',
+          title: `${provider.name} sign-in`,
+          message: `${provider.name} usually refuses sign-in inside apps.`,
+          detail: `${provider.symptom} Sign in to destiny.gg in your normal browser instead, then copy two cookies into the app (the app shows you how).`,
         })
         .then(({ response }) => {
           if (response !== 0) return;
@@ -1501,7 +1519,7 @@ function buildMenu(): void {
         { type: 'separator' },
         { label: 'Log In…', click: () => openLoginWindow() },
         { label: 'Log In with Login Key…', click: () => openCookieLogin('key') },
-        { label: 'Log In with Session Cookies… (for Twitch, Google, Kick)', click: () => openCookieLogin() },
+        { label: 'Log In with Session Cookies… (for Twitch, Google, Kick, X)', click: () => openCookieLogin() },
         { label: 'Log In on Your Phone…', click: () => openPhoneLogin() },
         { label: 'Account Status', click: () => void showAccountStatus() },
         { type: 'separator' },

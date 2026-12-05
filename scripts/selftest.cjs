@@ -1357,6 +1357,35 @@ module.exports = function selftest(ctx) {
     await shot(lw.webContents, '6-login');
     lw.close();
 
+    // Google, Kick and X block embedded sign-in too: the same offer, named for them.
+    // Only their sign-in page is opened; nothing is typed or submitted.
+    for (const [value, name, host] of [
+      ['google', 'Google', /accounts\.google\.com/],
+      ['kick', 'Kick', /kick\.com/],
+      ['twitter', 'X', /(^|\.|\/)(x|twitter)\.com/],
+    ]) {
+      await waitFor(() => !getLoginWindow(), 5000);
+      openLoginWindow();
+      const pw = getLoginWindow();
+      await waitFor(
+        () => pw.webContents.executeJavaScript(`!!document.querySelector('button[name=authProvider][value=${value}]')`),
+        20000,
+      );
+      const before = prompts.length;
+      await pw.webContents.executeJavaScript(
+        `document.querySelector('button[name=authProvider][value=${value}]').click(); true`,
+      );
+      await waitFor(() => prompts.length > before, 20000);
+      check(
+        `choosing ${name} offers the session-cookie dialog`,
+        prompts.length === before + 1 &&
+          new RegExp(`${name} usually refuses`).test(prompts[before]) &&
+          host.test(pw.webContents.getURL()),
+        { prompts: prompts.slice(before), url: pw.webContents.getURL().slice(0, 60) },
+      );
+      pw.close();
+    }
+
     // Login prompt › "Log in with session cookies": the guided cookie dialog,
     // whose first step opens destiny.gg's login page in the default browser.
     check(
@@ -1369,8 +1398,8 @@ module.exports = function selftest(ctx) {
       "const el = document.getElementById('chat-login-screen'); return { shown: !el.hidden, text: el.textContent }",
     );
     check(
-      'login prompt offers session cookies and names Twitch, Google and Kick',
-      prompt.shown && /Log in with session cookies/.test(prompt.text) && /Twitch, Google or Kick/.test(prompt.text),
+      'login prompt offers session cookies and names Twitch, Google, Kick and X',
+      prompt.shown && /Log in with session cookies/.test(prompt.text) && /Twitch, Google, Kick or X/.test(prompt.text),
       prompt.shown,
     );
     await shot(wc, '6a-login-prompt');

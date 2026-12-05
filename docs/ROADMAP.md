@@ -19,6 +19,6 @@ Planned work, roughly in priority order. Move items to `CHANGELOG.md` when they 
 
 ## Known limitations
 
-- Twitch (error 5025), Google and Kick refuse sign-in inside the app, so use **Log in with session cookies** for them.
+- Twitch (error 5025), Google, Kick and X refuse sign-in inside the app, so use **Log in with session cookies** for them.
 - Logged-in flows are only verified manually (see `docs/TESTING.md`).
 - Linux: the tray icon needs a desktop with tray support (on GNOME, the AppIndicator extension). Without a tray, closing the window quits the app as usual, and start-at-login opens the window normally.
