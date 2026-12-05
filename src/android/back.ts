@@ -1,7 +1,6 @@
 // Android back button/gesture (asked by MainActivity through window.__dggBack):
 // close the innermost thing that is open, and only leave the app when nothing is.
 
-import { closeMenus } from '../renderer/ui/menus/menu';
 import { closeLoginDialog } from './login-dialog';
 
 declare global {
@@ -23,8 +22,11 @@ export function installBackHandler(): void {
       chat.layout.hideLogin();
       return true;
     }
-    if (chat.menus.all().some((m) => m.visible)) {
-      closeMenus(chat, { all: true });
+    const menus = chat.menus.all();
+    // Close the floating preview or card before dismissing the sheet it opened from.
+    const menu = menus.findLast((m) => m.visible && m.options.floating) ?? menus.findLast((m) => m.visible);
+    if (menu) {
+      menu.hide();
       return true;
     }
     if (chat.getActiveWindow() !== chat.mainWindow) {
