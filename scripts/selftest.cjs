@@ -1841,7 +1841,8 @@ module.exports = function selftest(ctx) {
         await new Promise((r) => setTimeout(r, 300));
         return { count: g.length, folded, steps: g.map((d) => d.querySelectorAll('li').length),
           redirect: kick.querySelector('.guide-copy code')?.textContent,
-          button: kick.querySelector('.guide-copy button')?.textContent };`);
+          button: kick.querySelector('.guide-copy button')?.textContent,
+          youtubeText: g.find((d) => d.closest('[data-source=youtube]'))?.textContent ?? '' };`);
       await wait(200);
       await shot(wc, '6e-power-user-guide');
       await R(
@@ -1853,16 +1854,20 @@ module.exports = function selftest(ctx) {
       // Electron's clipboard.readText() returns a Promise in this version.
       const clip = await require('electron').clipboard.readText();
       check(
-        'power user: setup guides start folded, open their pages in the browser and copy the redirect URL',
+        'power user: setup guides start folded, open their pages in the browser, copy the redirect URL, say which Google data type to pick and how to add yourself as a test user',
         guides.count === 2 &&
           guides.folded &&
           guides.steps[0] >= 6 &&
           guides.steps[1] >= 5 &&
+          /API key\. If Google asks .*Public data/.test(guides.youtubeText) &&
+          /Desktop app\. If Google asks .*User data/.test(guides.youtubeText) &&
           guides.redirect === 'http://localhost:47821/callback' &&
           clip === 'http://localhost:47821/callback' &&
           guideLinks.includes('https://kick.com/settings/developer') &&
-          guideLinks.includes('https://console.cloud.google.com/apis/library/youtube.googleapis.com'),
-        { guides, clip, links: guideLinks.length },
+          guideLinks.includes('https://console.cloud.google.com/apis/library/youtube.googleapis.com') &&
+          guideLinks.includes('https://console.cloud.google.com/auth/audience') &&
+          /Test users.*Add users/.test(guides.youtubeText),
+        { guides: { ...guides, youtubeText: guides.youtubeText.slice(0, 120) }, clip, links: guideLinks.length },
       );
       await R("document.querySelector('[data-tool=settings]').click(); return true");
 

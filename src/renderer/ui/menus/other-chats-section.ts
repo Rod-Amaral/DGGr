@@ -33,6 +33,7 @@ const GOOGLE_NEW_PROJECT = 'https://console.cloud.google.com/projectcreate';
 const GOOGLE_YOUTUBE_API = 'https://console.cloud.google.com/apis/library/youtube.googleapis.com';
 const GOOGLE_CREDENTIALS_PAGE = 'https://console.cloud.google.com/apis/credentials';
 const GOOGLE_CONSENT_SCREEN = 'https://console.cloud.google.com/apis/credentials/consent';
+const GOOGLE_AUDIENCE = 'https://console.cloud.google.com/auth/audience';
 
 /** One step of a setup guide: text, buttons that open a page, and values to copy. */
 type GuidePart = string | { open: string; url: string } | { copy: string } | { b: string };
@@ -121,7 +122,9 @@ const YOUTUBE_GUIDE: GuidePart[][] = [
     { open: 'Credentials', url: GOOGLE_CREDENTIALS_PAGE },
     ', choose ',
     { b: 'Create credentials › API key' },
-    '. Copy the key (it starts with “AIza”) into ',
+    '. If Google asks “What data will you be accessing?”, choose ',
+    { b: 'Public data' },
+    ' (reading chat needs only the key). Copy the key (it starts with “AIza”) into ',
     { b: 'API key' },
     ' below and click Save YouTube keys.',
   ],
@@ -141,9 +144,29 @@ const YOUTUBE_GUIDE: GuidePart[][] = [
     { b: 'To send messages:' },
     ' set up the ',
     { open: 'OAuth consent screen', url: GOOGLE_CONSENT_SCREEN },
-    ' (External, with yourself as a test user), then in Credentials choose ',
+    ' (Google Auth Platform). Choose ',
+    { b: 'External' },
+    ' and leave the app in ',
+    { b: 'Testing' },
+    '.',
+  ],
+  [
+    'Add yourself as a tester: open ',
+    { open: 'Audience', url: GOOGLE_AUDIENCE },
+    ', and under ',
+    { b: 'Test users' },
+    ' click ',
+    { b: 'Add users' },
+    ', enter the Google account you’ll sign in with (the one with your YouTube channel) and save. Without this, Google says “Access blocked: … has not completed the Google verification process” (Error 403: access_denied).',
+  ],
+  [
+    'In ',
+    { open: 'Credentials', url: GOOGLE_CREDENTIALS_PAGE },
+    ' choose ',
     { b: 'Create credentials › OAuth client ID › Desktop app' },
-    ' and copy its client ID and secret below. Save, click ',
+    '. If Google asks “What data will you be accessing?”, choose ',
+    { b: 'User data' },
+    ' this time (sending, My stream and moderation act as you). Copy its client ID and secret below. Save, click ',
     { b: 'Sign in with Google' },
     ', approve in your browser, and tick Send messages here.',
   ],
