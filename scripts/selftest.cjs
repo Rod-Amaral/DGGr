@@ -3478,7 +3478,7 @@ module.exports = function selftest(ctx) {
 const FAKE_KEY = 'z'.repeat(40);
 
 function restartPhase(ctx, phase) {
-  const { app, getMainWindow, getChatWindows, openNewWindow, dggSession, settings } = ctx;
+  const { app, background, getMainWindow, getChatWindows, onSecondInstance, openNewWindow, dggSession, settings } = ctx;
   const { screen } = require('electron');
   const windowsOnDisk = () =>
     JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'window-settings.json'), 'utf8')).extraWindows;
@@ -3509,6 +3509,23 @@ function restartPhase(ctx, phase) {
   };
 
   (async () => {
+    if (phase === 'startup-hidden') {
+      const windows = getChatWindows();
+      check('both saved windows were created', windows.length === 2, windows.length);
+      if (background().tray) {
+        check(
+          'saved maximized windows start hidden',
+          windows.every((win) => !win.isVisible()),
+        );
+        onSecondInstance([]);
+      }
+      check(
+        'both saved windows are maximized when shown',
+        await waitFor(() => windows.every((win) => win.isVisible() && win.isMaximized()), 7000),
+      );
+      app.exit(failed ? 1 : 0);
+      return;
+    }
     const wc = getMainWindow().webContents;
     const R = (code) => wc.executeJavaScript(`(async () => { const c = window.__dggChat; ${code} })()`);
     await waitFor(() => wc.executeJavaScript('!!window.__dggChat'));

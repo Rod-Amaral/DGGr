@@ -9,7 +9,7 @@ interface StartupWindow {
 }
 
 /** Allow one initial show, with a fallback if the renderer is slow. */
-export function showWindowWhenReady(win: StartupWindow): void {
+export function showWindowWhenReady(win: StartupWindow, showWindow = () => win.show()): void {
   if (win.isDestroyed() || win.isVisible()) return;
   const cancel = () => {
     clearTimeout(timer);
@@ -20,7 +20,7 @@ export function showWindowWhenReady(win: StartupWindow): void {
   };
   const show = () => {
     cancel();
-    if (!win.isDestroyed() && !win.isVisible()) win.show();
+    if (!win.isDestroyed() && !win.isVisible()) showWindow();
   };
   const timer = setTimeout(show, 5000);
   win.once('ready-to-show', show);

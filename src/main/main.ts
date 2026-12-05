@@ -260,6 +260,8 @@ function makeUserAgent(ua: string): string {
  */
 interface ChatWindow {
   win: BrowserWindow;
+  /** Shows the window, applying its saved maximized state on the first show. */
+  show: () => void;
   /** The main window: its chat settings and skin are saved. Never more than one. */
   main: boolean;
   socket: DggSocket;
@@ -637,8 +639,17 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
   win.setBounds(placed);
   const fix = roundingCorrection(placed, win.getBounds());
   if (fix) win.setBounds({ ...placed, ...fix });
+  let maximizeOnShow = options.state?.maximized === true;
   const cw: ChatWindow = {
     win,
+    show: () => {
+      // Electron can show a hidden window when maximizing it. Wait until it is meant to appear.
+      if (maximizeOnShow) {
+        win.maximize();
+        maximizeOnShow = false;
+      }
+      win.show();
+    },
     main: options.main === true,
     socket: new DggSocket(
       (event: WsEvent) => {
@@ -647,18 +658,17 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
       chatCookies,
       () => userAgent,
     ),
-    state: { bounds: { ...position, width, height }, maximized: options.state?.maximized === true },
+    state: { bounds: { ...position, width, height }, maximized: maximizeOnShow },
     unread: 0,
     dropped: false,
   };
   chatWindows.push(cw);
   if (settings.hideMenuBar) win.setMenuBarVisibility(false);
-  if (cw.state.maximized) win.maximize();
 
-  if (!options.startHidden) showWindowWhenReady(win);
+  if (!options.startHidden) showWindowWhenReady(win, cw.show);
 
   const rememberBounds = () => {
-    if (win.isDestroyed()) return;
+    if (win.isDestroyed() || maximizeOnShow) return;
     cw.state.maximized = win.isMaximized();
     if (!cw.state.maximized && !win.isMinimized() && !win.isFullScreen()) cw.state.bounds = win.getBounds();
     rememberWindows();
@@ -750,7 +760,7 @@ function openNewWindow(): ChatWindow | null {
 function focusWindow(cw: ChatWindow | null): void {
   if (!cw || cw.win.isDestroyed()) return;
   if (cw.win.isMinimized()) cw.win.restore();
-  if (!cw.win.isVisible()) cw.win.show();
+  if (!cw.win.isVisible()) cw.show();
   cw.win.focus();
 }
 
@@ -759,7 +769,7 @@ function focusMainWindow(): void {
   if (!mainChatWindow()) {
     lastFocused = createChatWindow({ state: { bounds: settings.bounds, maximized: settings.maximized }, main: true });
   }
-  for (const c of liveChatWindows()) if (!c.win.isVisible()) c.win.show();
+  for (const c of liveChatWindows()) if (!c.win.isVisible()) c.show();
   focusWindow(activeChatWindow());
 }
 
