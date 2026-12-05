@@ -12,6 +12,8 @@ import {
   KICK_WEBHOOK_PORT,
   parseKickChannel,
   parseExternalStatus,
+  parseNgrokStatus,
+  isNgrokPath,
   parseYouTubeStream,
   RESERVED_SHORTCUTS,
   shortcutFromEvent,
@@ -82,7 +84,9 @@ const KICK_GUIDE: GuidePart[][] = [
     { copy: `ngrok http ${KICK_WEBHOOK_HOST}:${KICK_WEBHOOK_PORT}` },
     'ngrok uses your account’s free fixed domain on its own. The address is on the ',
     { b: 'Forwarding' },
-    ' line, like https://something.ngrok-free.app, and stays the same every time.',
+    ' line, like https://something.ngrok-free.app, and stays the same every time. Easier: tick ',
+    { b: 'Start ngrok with DGGr' },
+    ' below, and DGGr starts ngrok with Kick chat (also after a restart) and shows the address.',
   ],
   [
     'Open your Kick app for editing (if the options are greyed out, you’re not editing yet), turn on ',
@@ -194,6 +198,22 @@ export class OtherChatsSection {
   private readonly showKick = h('input', { type: 'checkbox', name: 'app-kick-show' });
   private readonly showYouTube = h('input', { type: 'checkbox', name: 'app-youtube-show' });
   private readonly kickChannel = this.textInput('app-kick-channel', 'Channel name or kick.com link');
+  private readonly startNgrok = h('input', { type: 'checkbox', name: 'app-kick-startNgrok' });
+  private readonly ngrokPath = this.textInput(
+    'app-kick-ngrokPath',
+    'Found automatically (or the full path to ngrok.exe)',
+  );
+  private readonly ngrokPathRow = h(
+    'label',
+    { class: 'setting text', hidden: true },
+    h('span', null, 'ngrok'),
+    this.ngrokPath,
+  );
+  private readonly ngrokState = h('p', {
+    class: 'other-chats-connection ngrok-status',
+    role: 'status',
+    dataset: { state: 'off' },
+  });
   private readonly youtubeStream = this.textInput('app-youtube-stream', 'Live stream link or video id');
   private readonly pollSelect = h(
     'select',
@@ -252,6 +272,11 @@ export class OtherChatsSection {
       this.signButton[source].addEventListener('click', () => void this.toggleSignIn(source));
     }
     this.commitOnEnter(this.kickChannel, () => this.saveKickChannel());
+    this.startNgrok.addEventListener('change', () =>
+      this.update({ kick: { ...this.prefs.kick, startNgrok: this.startNgrok.checked } }),
+    );
+    this.commitOnEnter(this.ngrokPath, () => this.saveNgrokPath());
+    bridge.externalChats?.onNgrokStatus((st) => this.showNgrok(st));
     this.commitOnEnter(this.youtubeStream, () => this.saveYouTubeStream());
     this.pollSelect.addEventListener('change', () => {
       const sec = Number(this.pollSelect.value);
@@ -275,6 +300,14 @@ export class OtherChatsSection {
           null,
           this.modeChoice('kick', 'My channel (needs Kick sign-in)', 'Another channel'),
           (this.targetRow.kick = h('label', { class: 'setting text' }, h('span', null, 'Channel'), this.kickChannel)),
+          h('label', { class: 'setting' }, this.startNgrok, ' Start ngrok with DGGr'),
+          h(
+            'p',
+            { class: 'muted small ngrok-hint' },
+            'Runs your ngrok (ngrok http 127.0.0.1:47822) while Kick chat is on, and stops it when you turn Kick chat off or quit DGGr. Set up ngrok first (guide steps 7 and 8).',
+          ),
+          this.ngrokPathRow,
+          this.ngrokState,
         ),
         [
           ['kickClientId', 'Client ID'],
@@ -358,6 +391,13 @@ export class OtherChatsSection {
         : `Opens ${service}’s sign-in page in your browser`;
     }
     if (document.activeElement !== this.kickChannel) this.kickChannel.value = this.prefs.kick.channel;
+    this.startNgrok.checked = this.prefs.kick.startNgrok;
+    this.ngrokPathRow.hidden = !this.prefs.kick.startNgrok;
+    if (document.activeElement !== this.ngrokPath) this.ngrokPath.value = this.prefs.kick.ngrokPath;
+    void this.bridge.externalChats
+      ?.ngrokStatus()
+      .then((st) => this.showNgrok(st))
+      .catch(() => {});
     if (document.activeElement !== this.youtubeStream) this.youtubeStream.value = this.prefs.youtube.stream;
     for (const k of this.keyInputs) {
       k.input.placeholder = this.saved.has(k.field) ? 'Saved (type to replace)' : 'Not set';
@@ -390,6 +430,44 @@ export class OtherChatsSection {
   private update(patch: Partial<ExternalChatPrefs>): void {
     this.prefs = { ...this.prefs, ...patch };
     this.bridge.prefs.setExternalChats(this.prefs);
+  }
+
+  /** The ngrok DGGr runs: its public address (with Copy) while up, or what's wrong. */
+  private showNgrok(raw: unknown): void {
+    const status = parseNgrokStatus(raw);
+    if (!status) return;
+    const el = this.ngrokState;
+    const states = { off: 'off', starting: 'connecting', up: 'live', error: 'error' } as const;
+    el.dataset.state = states[status.state];
+    el.hidden = status.state === 'off';
+    if (status.state !== 'up') {
+      el.replaceChildren(status.detail);
+      return;
+    }
+    const copy = h('button', { class: 'btn btn-small', type: 'button' }, 'Copy');
+    copy.addEventListener('click', () => {
+      void this.bridge.copyText?.(status.url).then((ok) => (copy.textContent = ok ? 'Copied' : 'Press Ctrl+C'));
+    });
+    el.replaceChildren(
+      'ngrok is running at ',
+      h('code', null, status.url),
+      ' ',
+      copy,
+      h('br'),
+      'This must be the webhook URL in your Kick app. It stays the same each time.',
+    );
+  }
+
+  private saveNgrokPath(): void {
+    const raw = this.ngrokPath.value.trim().replace(/^"|"$/g, '');
+    if (raw && !isNgrokPath(raw)) {
+      this.status.kick.textContent =
+        'Enter the full path to ngrok.exe, for example C:\\Tools\\ngrok.exe, or leave it empty.';
+      return;
+    }
+    this.status.kick.textContent = '';
+    this.ngrokPath.value = raw;
+    if (raw !== this.prefs.kick.ngrokPath) this.update({ kick: { ...this.prefs.kick, ngrokPath: raw } });
   }
 
   private saveKickChannel(): void {

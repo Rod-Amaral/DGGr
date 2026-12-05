@@ -2602,3 +2602,16 @@ a {
 .mode-choice input[type='radio'] {
   accent-color: var(--accent);
 }
+
+/* Settings › Power user › Kick: "Start ngrok with DGGr". */
+.other-chat .ngrok-hint {
+  display: block;
+  margin: -2px 0 6px 28px;
+}
+.other-chat .ngrok-status code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  overflow-wrap: anywhere;
+  user-select: all;
+}

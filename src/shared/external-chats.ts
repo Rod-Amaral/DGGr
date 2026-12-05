@@ -25,6 +25,10 @@ export interface KickChatPrefs {
   mode: 'mine' | 'channel';
   /** Kick channel name (slug), for mode 'channel'. */
   channel: string;
+  /** Start the user's own ngrok (`ngrok http 127.0.0.1:47822`) while Kick chat is on, and stop it on quit. */
+  startNgrok: boolean;
+  /** Where ngrok.exe is; '' finds it on PATH (the Microsoft Store install puts it there). */
+  ngrokPath: string;
 }
 
 export interface YouTubeChatPrefs {
@@ -77,7 +81,7 @@ export const SEND_LIMITS: Record<ExternalSourceId, number> = { kick: 500, youtub
 
 export const DEFAULT_EXTERNAL_CHATS: ExternalChatPrefs = {
   powerUser: false,
-  kick: { show: false, send: false, mode: 'channel', channel: '' },
+  kick: { show: false, send: false, mode: 'channel', channel: '', startNgrok: false, ngrokPath: '' },
   youtube: { show: false, send: false, mode: 'stream', stream: '', pollSeconds: 10 },
   sendTarget: 'dgg',
   shortcuts: DEFAULT_SHORTCUTS,
@@ -154,6 +158,16 @@ function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
+/**
+ * A path DGGr may run as ngrok: absolute, and the file itself must be called ngrok
+ * (ngrok.exe on Windows), so this setting can't be used to start any other program.
+ */
+export function isNgrokPath(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 260 || /[\u0000-\u001f"<>|?*]/.test(value)) return false;
+  const absolute = /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('/');
+  return absolute && /(^|[\\/])ngrok(\.exe)?$/i.test(value);
+}
+
 /** Saved or received preferences, checked field by field; unknown values fall back to the defaults. */
 export function parseExternalChats(value: unknown): ExternalChatPrefs {
   const saved = record(value);
@@ -167,6 +181,8 @@ export function parseExternalChats(value: unknown): ExternalChatPrefs {
       send: bool(kick.send, d.kick.send),
       mode: kick.mode === 'mine' || kick.mode === 'channel' ? kick.mode : d.kick.mode,
       channel: isKickChannel(kick.channel) ? kick.channel.toLowerCase() : '',
+      startNgrok: bool(kick.startNgrok, d.kick.startNgrok),
+      ngrokPath: isNgrokPath(kick.ngrokPath) ? kick.ngrokPath : '',
     },
     youtube: {
       show: bool(youtube.show, d.youtube.show),
@@ -353,6 +369,22 @@ export function parseExternalStatus(value: unknown): ExternalStatus | null {
   if (v.source !== 'kick' && v.source !== 'youtube') return null;
   if (!['off', 'connecting', 'live', 'waiting', 'error'].includes(v.state as string)) return null;
   return { source: v.source, state: v.state as ExternalStatus['state'], detail: cleanText(v.detail, 300) };
+}
+
+/** The ngrok DGGr starts for Kick chat ("Start ngrok with DGGr"). */
+export interface NgrokStatus {
+  /** off: not started by DGGr. starting: waiting for the tunnel. up: `url` is live. error: `detail` says why. */
+  state: 'off' | 'starting' | 'up' | 'error';
+  /** The tunnel's public https address while up. */
+  url: string;
+  detail: string;
+}
+
+export function parseNgrokStatus(value: unknown): NgrokStatus | null {
+  const v = record(value);
+  if (!['off', 'starting', 'up', 'error'].includes(v.state as string)) return null;
+  const url = typeof v.url === 'string' && /^https:\/\/[\w.-]+$/.test(v.url) ? v.url : '';
+  return { state: v.state as NgrokStatus['state'], url, detail: cleanText(v.detail, 300) };
 }
 
 // ---------------------------------------------------------------------------
