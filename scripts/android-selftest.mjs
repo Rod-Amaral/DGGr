@@ -986,7 +986,7 @@ async function main() {
     join(ROOT, 'android', 'app', 'src', 'main', 'res', 'mipmap-mdpi', 'ic_launcher.png'),
   ).toString('base64');
   const PASTE = (kind) => `const dt = new DataTransfer();
-    ${kind === 'image' ? "const png = Uint8Array.from(atob('" + LOGO + "'), (ch) => ch.charCodeAt(0)); dt.items.add(new File([png], 'image.png', { type: 'image/png' }));" : "dt.setData('text/plain', 'just text');"}
+    ${kind === 'image' ? "const png = Uint8Array.from(atob('" + LOGO + "'), (ch) => ch.charCodeAt(0)); dt.items.add(new File([png], 'clipboard photo (1).png', { type: 'image/png' }));" : "dt.setData('text/plain', 'just text');"}
     const e = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
     c.input.el.dispatchEvent(e);
     return e.defaultPrevented;`;
@@ -1027,7 +1027,7 @@ async function main() {
   );
   check('paste upload: a pasted image is taken for upload', (await R(PASTE('image'))) === true);
   check(
-    'paste upload: the image is uploaded and its link goes into the message',
+    'paste upload: an image with spaces and parentheses in its name is uploaded and linked in the message',
     await waitFor(() => R("return c.input.el.value.startsWith('pasted: https://litter.catbox.moe/')"), 60000),
     await R('return c.input.el.value'),
   );
