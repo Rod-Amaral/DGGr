@@ -1,7 +1,14 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
-import { KickChatReader, kickMessage, kickText, verifyKickSignature, type KickRequest } from '../src/main/kick-chat';
+import {
+  KickChatReader,
+  kickEmotes,
+  kickMessage,
+  kickText,
+  verifyKickSignature,
+  type KickRequest,
+} from '../src/main/kick-chat';
 import { KickWebhookServer } from '../src/main/kick-webhook-server';
 import type { ExternalChatMessage, ExternalStatus } from '../src/shared/external-chats';
 import type { ApiResponse } from '../src/main/youtube-chat';
@@ -132,6 +139,7 @@ describe('Kick chat reader', () => {
         user: { name: 'KickFan', color: '#75fd46' },
         text: 'hi KEKW there',
         timestamp: Date.parse('2026-12-04T21:59:58Z'),
+        emotes: [{ name: 'KEKW', id: '37226' }],
       },
     ]);
     expect(h.statuses.at(-1)).toMatchObject({ state: 'live' });
@@ -239,6 +247,17 @@ describe('Kick payloads', () => {
   it('turn emote codes into their names', () => {
     expect(kickText('[emote:1:PogU] and [emote:22:Wave]')).toBe('PogU and Wave');
     expect(kickText('[emote:x:Bad] [emote:1:]')).toBe('[emote:x:Bad] [emote:1:]');
+    // Back to back, each is still its own word, so each can show as an image.
+    expect(kickText('[emote:1:PogU][emote:22:Wave]!')).toBe('PogU Wave !');
+    expect(kickText('no  emotes  here')).toBe('no  emotes  here');
+  });
+
+  it('list the emotes with their ids, once per name', () => {
+    expect(kickEmotes('[emote:1:PogU] hi [emote:22:Wave] [emote:3:PogU] [emote:x:Bad]')).toEqual([
+      { name: 'PogU', id: '1' },
+      { name: 'Wave', id: '22' },
+    ]);
+    expect(kickEmotes('plain text')).toEqual([]);
   });
 
   it('give the broadcaster and a checked line', () => {

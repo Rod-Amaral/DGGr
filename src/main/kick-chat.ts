@@ -85,9 +85,25 @@ export function verifyKickSignature(
   }
 }
 
-/** Kick writes emotes into the text as `[emote:123:Name]`; show them as their name. */
+const EMOTE_CODE = /\[emote:(\d{1,12}):([^\]\s]{1,64})\]/g;
+
+/**
+ * Kick writes emotes into the text as `[emote:123:Name]`. The line keeps the
+ * name, as its own word (emotes often come back to back), and `kickEmotes`
+ * says which names are emotes so the chat can show Kick's image.
+ */
 export function kickText(content: string): string {
-  return content.replace(/\[emote:\d+:([^\]\s]{1,64})\]/g, '$1');
+  if (!content.includes('[emote:')) return content;
+  return content.replace(EMOTE_CODE, ' $2 ').replace(/ {2,}/g, ' ').trim();
+}
+
+/** The emotes in a Kick message, by name (the first id wins), at most 50. */
+export function kickEmotes(content: string): { name: string; id: string }[] {
+  const found = new Map<string, string>();
+  for (const [, id, name] of content.matchAll(EMOTE_CODE)) {
+    if (!found.has(name!) && found.size < 50) found.set(name!, id!);
+  }
+  return [...found].map(([name, id]) => ({ name, id }));
 }
 
 /** A `chat.message.sent` payload as a chat line. */
@@ -104,6 +120,7 @@ export function kickMessage(payload: unknown): { broadcasterId: number | null; m
       id: p.message_id,
       user: { name: sender.username, color: typeof color === 'string' ? color : null },
       text: typeof p.content === 'string' ? kickText(p.content) : '',
+      emotes: typeof p.content === 'string' ? kickEmotes(p.content) : [],
       timestamp: Number.isFinite(created) ? created : undefined,
     }),
   };
