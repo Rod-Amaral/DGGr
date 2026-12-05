@@ -3452,6 +3452,34 @@ module.exports = function selftest(ctx) {
       );
       await R(`c.skins.activate(${JSON.stringify(skinBefore)}); return true`);
       await waitFor(() => settings().skin === skinBefore, 3000);
+      const editedCopy = await R2(`
+        const result = await c.skins.update((skin) => { skin.colors.accent = '#123456'; });
+        return result.ok && c.skins.active.id;
+      `);
+      const copyInMain =
+        editedCopy && (await waitFor(() => R(`return !!c.skins.get(${JSON.stringify(editedCopy)})`), 5000));
+      check(
+        'editing a built-in skin in an extra window saves the copy without changing the saved selection',
+        copyInMain &&
+          (await R2(`return c.skins.active.id === ${JSON.stringify(editedCopy)} &&
+            c.skins.active.base === ${JSON.stringify(extraSkin)} && c.skins.active.colors.accent === '#123456'`)) &&
+          (await R(`return c.skins.active.id === ${JSON.stringify(skinBefore)}`)) &&
+          settings().skin === skinBefore,
+      );
+      if (copyInMain) {
+        const copyId = JSON.stringify(editedCopy);
+        const saved = await R(`
+          const skin = c.skins.get(${copyId});
+          return await c.skins.persist({ ...skin, colors: { ...skin.colors, accent: '#654321' } });
+        `);
+        check(
+          'the edited copy stays active in the extra window and picks up changes from disk',
+          saved &&
+            (await waitFor(() => R2(`return c.skins.get(${copyId})?.colors.accent === '#654321'`), 5000)) &&
+            (await R2(`return c.skins.active.id === ${copyId} && c.skins.active.colors.accent === '#654321'`)),
+        );
+      }
+      if (editedCopy) await R2(`await c.skins.remove(${JSON.stringify(editedCopy)}); return true`);
       const mine = await R2('const s = await c.skins.create(); return s && s.id');
       check(
         'a skin made in the extra window is saved as a file: the main window lists it but keeps its own skin',
