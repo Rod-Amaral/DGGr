@@ -73,7 +73,15 @@ import { KickWebhookServer } from './kick-webhook-server';
 import { freshToken, GOOGLE_OAUTH, KICK_OAUTH, signIn, type AuthDeps } from './external-auth';
 import { checkText, sendToKick, sendToYouTube, type SendResult } from './external-send';
 import { kickModerate, type ModerationResult } from './kick-moderation';
-import { KICK_MODERATION_HELP, parseKickModeration } from '../shared/kick-moderation';
+import {
+  KICK_MODERATION_HELP,
+  parseKickModeration,
+  parseYouTubeModeration,
+  YOUTUBE_MODERATION_HELP,
+  type KickModeration,
+  type YouTubeModeration,
+} from '../shared/moderation';
+import { youtubeModerate, type BanIds } from './youtube-moderation';
 import { kickOwnChannel, youtubeOwnBroadcast } from './own-channel';
 import { KeyStore } from './key-store';
 import { isReleaseTag } from '../renderer/core/releases';
@@ -969,19 +977,36 @@ async function externalSend(source: ExternalSourceId, raw: string): Promise<Send
   return sendToYouTube(kickRequest, auth.token, chatId, checked.text, auth.account, Date.now());
 }
 
-/** A Kick moderation command (/ban, /timeout, /unban) as the signed-in user, in the chat being read. */
+/** Ban ids of the permanent YouTube bans made from DGGr (needed to lift them); kept until DGGr quits. */
+const youtubeBans: BanIds = new Map();
+
+/** A moderation command (/ban, /timeout, /unban) as the signed-in user, in the Kick or YouTube chat being read. */
 async function externalModerate(source: ExternalSourceId, line: string): Promise<ModerationResult> {
   const chats = settings.externalChats;
-  if (source !== 'kick') return { ok: false, error: 'Only Kick moderation commands are supported.' };
-  if (!chats.powerUser || !chats.kick.show || !chats.kick.send) return { ok: false, error: 'Sending to Kick is off.' };
-  const command = parseKickModeration(line);
-  if (!command) return { ok: false, error: KICK_MODERATION_HELP };
+  const label = SOURCE_LABELS[source];
+  if (!chats.powerUser || !chats[source].show || !chats[source].send) {
+    return { ok: false, error: `Sending to ${label} is off.` };
+  }
+  const command = source === 'kick' ? parseKickModeration(line) : parseYouTubeModeration(line);
+  if (!command) return { ok: false, error: source === 'kick' ? KICK_MODERATION_HELP : YOUTUBE_MODERATION_HELP };
   if ('error' in command) return { ok: false, error: command.error };
-  const auth = await sendToken('kick');
-  if (!auth) return { ok: false, error: 'Sign in to Kick in Settings › Power user to moderate there.' };
-  const broadcaster = kickReader.broadcaster;
-  if (broadcaster === null) return { ok: false, error: 'Kick chat isn’t connected yet, so nothing was done there.' };
-  return kickModerate(kickRequest, auth.token, broadcaster, command);
+  const auth = await sendToken(source);
+  if (!auth) return { ok: false, error: `Sign in to ${label} in Settings › Power user to moderate there.` };
+  if (source === 'kick') {
+    const broadcaster = kickReader.broadcaster;
+    if (broadcaster === null) return { ok: false, error: 'Kick chat isn’t connected yet, so nothing was done there.' };
+    return kickModerate(kickRequest, auth.token, broadcaster, command as KickModeration);
+  }
+  const chatId = youtubeReader.liveChatId;
+  if (!chatId) return { ok: false, error: 'YouTube chat isn’t connected yet, so nothing was done there.' };
+  const channelId = youtubeReader.channelIdOf(command.user);
+  if (!channelId) {
+    return {
+      ok: false,
+      error: `DGGr doesn’t know ${command.user}: it can only moderate people who wrote in this YouTube chat since DGGr started reading it. Check the name as YouTube shows it.`,
+    };
+  }
+  return youtubeModerate(kickRequest, auth.token, chatId, channelId, command as YouTubeModeration, youtubeBans);
 }
 
 function setExternalChats(value: unknown): void {

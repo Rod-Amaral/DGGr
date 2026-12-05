@@ -67,3 +67,58 @@ function usage(action: KickModeration['action']): string {
   if (action === 'timeout') return '/timeout <user> <minutes> [reason]';
   return '/unban <user>';
 }
+
+// YouTube (liveChatBans, scope youtube.force-ssl, 200 quota units each): a
+// permanent ban, or a timeout ("temporary" ban) of 1–86400 seconds. YouTube
+// names users by channel id and takes no reason, so the rest of the line is
+// the name (display names can have spaces); for /timeout the last word is the
+// length. Only permanent bans can be lifted, and only by the id YouTube gave
+// when the ban was made.
+
+export type YouTubeModeration =
+  | { action: 'ban'; user: string }
+  | { action: 'timeout'; user: string; seconds: number }
+  | { action: 'unban'; user: string };
+
+export const YOUTUBE_TIMEOUT_MAX_SECONDS = 86_400;
+
+const YOUTUBE_COMMANDS: Record<string, YouTubeModeration['action']> = {
+  BAN: 'ban',
+  TIMEOUT: 'timeout',
+  UNBAN: 'unban',
+};
+
+export const YOUTUBE_MODERATION_HELP =
+  'YouTube commands: /ban <user>, /timeout <user> <seconds>, /unban <user> (for bans made from DGGr).';
+
+export function isYouTubeModerationCommand(name: string): boolean {
+  return name.toUpperCase() in YOUTUBE_COMMANDS;
+}
+
+/** How a YouTube name is compared: no leading @, case and spacing ignored. */
+export function youtubeNameKey(name: string): string {
+  return name.trim().replace(/^@/, '').replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function parseYouTubeModeration(line: string): YouTubeModeration | { error: string } | null {
+  const match = /^\/(\S+)\s*(.*)$/s.exec(line.trim());
+  if (!match) return null;
+  const action = YOUTUBE_COMMANDS[match[1]!.toUpperCase()];
+  if (!action) return null;
+  const words = match[2]!.split(/\s+/).filter(Boolean);
+  if (action === 'timeout') {
+    const value = words.at(-1) ?? '';
+    const seconds = /^\d+$/.test(value) ? Number(value) : NaN;
+    const user = words.slice(0, -1).join(' ');
+    if (!(seconds >= 1 && seconds <= YOUTUBE_TIMEOUT_MAX_SECONDS)) {
+      return {
+        error: `YouTube timeouts are 1 to ${YOUTUBE_TIMEOUT_MAX_SECONDS} seconds (24 hours). Usage: /timeout <user> <seconds>`,
+      };
+    }
+    if (!user) return { error: 'Usage: /timeout <user> <seconds>' };
+    return { action, user, seconds };
+  }
+  const user = words.join(' ');
+  if (!user) return { error: `Usage: /${action} <user>` };
+  return { action, user };
+}

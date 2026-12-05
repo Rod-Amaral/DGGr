@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { KickRequest } from '../src/main/kick-chat';
 import { kickModerate, kickUserId } from '../src/main/kick-moderation';
 import type { ApiResponse } from '../src/main/youtube-chat';
-import { isKickModerationCommand, parseKickModeration } from '../src/shared/kick-moderation';
+import { isKickModerationCommand, parseKickModeration } from '../src/shared/moderation';
 
 describe('Kick moderation commands', () => {
   it('knows which commands are Kick’s', () => {

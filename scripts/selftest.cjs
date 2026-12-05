@@ -1651,8 +1651,9 @@ module.exports = function selftest(ctx) {
           moderate: async (source, line) => { moderated.push([source, line]); return { ok: true, info: 'Banned troll on Kick.' }; },
           send: async (source, text) => { sent.push([source, text]); return { ok: true, message: { source, id: 'sent-' + sent.length, user: { name: 'Me', color: null }, text, timestamp: Date.now() } }; } } };
         const prefs = await realBridge.prefs.get();
-        c.applyAppPrefs({ ...prefs, externalChats: { ...prefs.externalChats, powerUser: true,
-          kick: { ...prefs.externalChats.kick, show: true, send: true }, sendTarget: 'dgg' }, externalAccounts: { kick: 'Me' } });
+        const shownPrefs = { ...prefs, externalChats: { ...prefs.externalChats, powerUser: true,
+          kick: { ...prefs.externalChats.kick, show: true, send: true }, sendTarget: 'dgg' }, externalAccounts: { kick: 'Me' } };
+        c.applyAppPrefs(shownPrefs);
         const button = document.querySelector('#chat-input-wrap .send-target');
         const before = { visible: !button.hidden, target: button.dataset.target };
         const key = (shift) => document.dispatchEvent(new KeyboardEvent('keydown', { key: shift ? '>' : '.', code: 'Period', ctrlKey: true, shiftKey: shift, bubbles: true }));
@@ -1669,7 +1670,17 @@ module.exports = function selftest(ctx) {
         await new Promise((r) => setTimeout(r, 50));
         const modInfo = String(c.mainWindow.messages.at(-1)?.message ?? '');
         const mainRefuses = await realBridge.externalChats.moderate('kick', '/ban troll');
-        const moderation = { modSent, moderated, modInfo, blockedHint, mainRefuses };
+        // The same for YouTube: a name with spaces and a length in seconds.
+        c.applyAppPrefs({ ...shownPrefs, externalChats: { ...shownPrefs.externalChats, sendTarget: 'youtube',
+          youtube: { ...prefs.externalChats.youtube, show: true, send: true } }, externalAccounts: { kick: 'Me', youtube: 'Me' } });
+        const ytTarget = c.sendTarget();
+        const ytSent = c.send('/timeout Some Viewer 60') === true;
+        await new Promise((r) => setTimeout(r, 50));
+        const ytBlocked = c.send('/help') === false;
+        const ytHint = String(c.mainWindow.messages.at(-1)?.message ?? '');
+        const ytMainRefuses = await realBridge.externalChats.moderate('youtube', '/ban Some Viewer');
+        c.applyAppPrefs({ ...shownPrefs, externalChats: { ...shownPrefs.externalChats, sendTarget: 'kick' } });
+        const moderation = { modSent, moderated, modInfo, blockedHint, mainRefuses, ytTarget, ytSent, ytBlocked, ytHint, ytMainRefuses, backTo: c.sendTarget() };
         key(true);
         const afterAll = { target: c.sendTarget(), icon: document.querySelector('#chat-input-wrap .send-target img')?.getAttribute('src') };
         // "All" while not logged in to destiny.gg: Kick's line is the one line, with DGGr's icon,
@@ -1711,9 +1722,19 @@ module.exports = function selftest(ctx) {
           commandRefused, blocked, afterAll, back, hiddenAgain: document.querySelector('#chat-input-wrap .send-target').hidden };`);
       await R('return true');
       check(
-        'power user: /ban, /timeout and /unban go to Kick while sending there; other commands are refused with the user’s shortcut and the Kick commands',
+        'power user: /ban, /timeout and /unban go to Kick or YouTube while sending there; other commands are refused with the user’s shortcut and the Kick commands',
         sendUi.moderation.modSent &&
-          JSON.stringify(sendUi.moderation.moderated) === JSON.stringify([['kick', '/ban troll spam']]) &&
+          JSON.stringify(sendUi.moderation.moderated) ===
+            JSON.stringify([
+              ['kick', '/ban troll spam'],
+              ['youtube', '/timeout Some Viewer 60'],
+            ]) &&
+          sendUi.moderation.ytTarget === 'youtube' &&
+          sendUi.moderation.ytSent &&
+          sendUi.moderation.ytBlocked &&
+          /\/timeout <user> <seconds>/.test(sendUi.moderation.ytHint) &&
+          sendUi.moderation.ytMainRefuses?.ok === false &&
+          sendUi.moderation.backTo === 'kick' &&
           /Kick: Banned troll/.test(sendUi.moderation.modInfo) &&
           /Ctrl\+\./.test(sendUi.moderation.blockedHint) &&
           /\/timeout <user> <minutes>/.test(sendUi.moderation.blockedHint) &&

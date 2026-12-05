@@ -13,6 +13,7 @@
 // The key travels in the `X-Goog-Api-Key` header, never in a URL. Everything
 // here except the HTTP call is plain logic, unit-tested with fake responses.
 
+import { youtubeNameKey } from '../shared/moderation';
 import { normalizeExternalMessage, type ExternalChatMessage, type ExternalStatus } from '../shared/external-chats';
 
 export const YOUTUBE_API = 'https://www.googleapis.com/youtube/v3';
@@ -114,6 +115,25 @@ export function parseMessages(body: unknown): {
     offline: typeof b.offlineAt === 'string' && b.offlineAt !== '',
   };
 }
+
+/**
+ * Who wrote in a `liveChatMessages.list` page: display name and channel id.
+ * Moderation needs the channel id; the user types the name.
+ */
+export function authorsOf(body: unknown): { name: string; channelId: string }[] {
+  const items = record(body).items;
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((item) => {
+    const author = record(record(item).authorDetails);
+    const { displayName: name, channelId } = author;
+    return typeof name === 'string' && name && typeof channelId === 'string' && /^UC[\w-]{22}$/.test(channelId)
+      ? [{ name, channelId }]
+      : [];
+  });
+}
+
+/** How many names DGGr keeps for /ban and /timeout. */
+const MAX_AUTHORS = 5000;
 
 export interface YouTubeStart {
   videoId: string;
@@ -257,6 +277,20 @@ export class YouTubeChatReader {
     void this.poll(run, video.chatId, video.title, null);
   }
 
+  private readonly authors = new Map<string, string>();
+
+  private rememberAuthor(name: string, channelId: string): void {
+    const key = youtubeNameKey(name);
+    this.authors.delete(key); // most recent last, so the oldest are dropped first
+    this.authors.set(key, channelId);
+    if (this.authors.size > MAX_AUTHORS) this.authors.delete(this.authors.keys().next().value!);
+  }
+
+  /** The channel id of someone who wrote in a chat DGGr read, by display name; null if not seen. */
+  channelIdOf(name: string): string | null {
+    return this.authors.get(youtubeNameKey(name)) ?? null;
+  }
+
   private async poll(run: number, chatId: string, title: string, pageToken: string | null): Promise<void> {
     const options = this.options;
     if (!options) return;
@@ -273,6 +307,7 @@ export class YouTubeChatReader {
     if (this.handleError(run, response, () => this.poll(run, chatId, title, pageToken))) return;
     this.failures = 0;
     const page = parseMessages(response.body);
+    for (const author of authorsOf(response.body)) this.rememberAuthor(author.name, author.channelId);
     this.status('live', title ? `Reading the chat of “${title}”.` : 'Reading the YouTube chat.');
     const lines = pageToken === null ? page.messages.slice(-BACKLOG_LINES) : page.messages;
     if (lines.length) this.deps.onMessages(lines);

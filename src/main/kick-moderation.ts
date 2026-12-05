@@ -4,7 +4,7 @@
 // /public/v1/channels?slug=, scope channel:read). A slug is the username in
 // lower case with "_" as "-", so both spellings are asked for in one request.
 
-import type { KickModeration } from '../shared/kick-moderation';
+import type { KickModeration } from '../shared/moderation';
 import type { KickRequest } from './kick-chat';
 import type { ApiResponse } from './youtube-chat';
 
