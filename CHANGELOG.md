@@ -29,6 +29,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 ### Changed
 
 - Privacy policy: lists the permissions the Android app asks for and why.
+- Desktop: choosing Google, Kick or X in the login window now offers right away to sign in in your normal browser, as Twitch already did, since they refuse sign-in inside apps.
+- Desktop: the app no longer tells websites it is Google Chrome (the `Sec-CH-UA` header).
 
 ### Fixed
 

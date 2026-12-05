@@ -409,7 +409,7 @@ export class SettingsMenu extends Menu {
     login.addEventListener('click', () => c.bridge.auth.login());
     const cookie = h('button', { class: 'btn', type: 'button' }, 'Log in with session cookies');
     cookie.title =
-      'Sign in to destiny.gg in your normal browser (needed for Twitch, Google and Kick), then paste two cookies';
+      'Sign in to destiny.gg in your normal browser (needed for Twitch, Google, Kick and X), then paste two cookies';
     cookie.addEventListener('click', () => c.bridge.auth.cookieLogin());
     const key = h('button', { class: 'btn', type: 'button' }, 'Log in with key');
     key.title = 'Use a destiny.gg login key (Profile › Developer)';
