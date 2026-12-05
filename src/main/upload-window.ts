@@ -5,6 +5,7 @@
 
 import { BrowserWindow, session, type Session, type WebContents } from 'electron';
 import { litterboxExpiry, type LitterboxExpiry, type UploadHost } from '../shared/uploads';
+import type { PastedCopies } from './paste-upload';
 import { extractUploadLinks, isUploadRequest } from './upload-links';
 
 export const UPLOAD_PARTITION = 'persist:uploads';
@@ -37,18 +38,6 @@ interface Deps {
 export interface UploadOptions {
   /** Litterbox: the expiry button to select on its page. */
   litterboxExpiry?: LitterboxExpiry;
-  /**
-   * Files pasted into the message box (paths of DGGr's own temporary copies):
-   * handed to the page's file input, so the site uploads them as if picked.
-   */
-  files?: string[];
-  /**
-   * Pasted files: upload in the background. The window stays hidden unless the site
-   * needs the user (no upload starts in time, a sign-in or consent page, an error).
-   */
-  quiet?: boolean;
-  /** Called once the window is done with `files`: when it closes (the site may still be reading them until then). */
-  release?: () => void;
 }
 
 /** The page's file input on each host (what its "choose a file" button opens). */
@@ -73,21 +62,16 @@ export class UploadWindow {
     win: BrowserWindow;
     host: UploadHost;
     expiry: LitterboxExpiry;
-    /** Pasted files still to hand to the page. */
-    files: string[];
-    /** Lets go of every pasted file this window was given, when it closes. */
-    releases: (() => void)[];
-    loaded: boolean;
-    /** Shows the window if a hidden upload hasn't started in time (cleared once it has). */
+    /** Shows the window if a hidden upload hasn't started in time. */
     watchdog?: NodeJS.Timeout;
-    /**
-     * Pasted or dropped files were handed over and their upload hasn't started yet:
-     * the window must stay open even if an earlier upload in it just finished.
-     */
-    awaiting: boolean;
   } | null = null;
+  private batchStarted = false;
 
-  constructor(private readonly deps: Deps) {}
+  /** A batch owns one window and its temporary copies. An instance without a batch is reusable. */
+  constructor(
+    private readonly deps: Deps,
+    private readonly batch?: PastedCopies,
+  ) {}
 
   get window(): BrowserWindow | null {
     const win = this.active?.win;
@@ -95,6 +79,9 @@ export class UploadWindow {
   }
 
   open(host: UploadHost, options: UploadOptions = {}): void {
+    if (this.batchStarted) return;
+    this.batchStarted = this.batch !== undefined;
+
     const current = this.window;
     const active = this.active;
     const expiry = litterboxExpiry(options.litterboxExpiry);
@@ -103,72 +90,89 @@ export class UploadWindow {
         active.expiry = expiry;
         void selectLitterboxExpiry(current.webContents, expiry);
       }
-      if (options.files?.length) {
-        active.files = options.files;
-        active.awaiting = true;
-        if (options.release) active.releases.push(options.release);
-        if (options.quiet && !current.isVisible()) this.watch(current);
-        if (active.loaded) void this.handFiles(current, active);
-      }
-      if (options.quiet) return; // a paste: leave the window as it is (hidden, or where the user put it)
       if (current.isMinimized()) current.restore();
       current.show();
       current.focus();
       return;
     }
-    current?.close();
+    // A host switch replaces the old manual window even if its page blocks an ordinary close.
+    current?.destroy();
 
-    const win = new BrowserWindow({
-      width: 900,
-      height: 760,
-      title: `Upload — ${host.label}`,
-      icon: process.platform === 'darwin' ? undefined : this.deps.iconPath,
-      backgroundColor: '#1a1a1a',
-      autoHideMenuBar: true,
-      show: !options.quiet,
-      webPreferences: {
-        partition: UPLOAD_PARTITION,
-        contextIsolation: true,
-        sandbox: true,
-        nodeIntegration: false,
-        webviewTag: false,
-        spellcheck: true,
-        // A hidden (pasted) upload must run like a visible one: Chromium otherwise slows
-        // down a hidden page's timers and animation frames, which the sites' upload code uses.
-        backgroundThrottling: false,
-      },
-    });
-    const upload = {
-      win,
-      host,
-      expiry,
-      files: options.files ?? [],
-      releases: options.release ? [options.release] : [],
-      loaded: false,
-      watchdog: undefined as NodeJS.Timeout | undefined,
-      awaiting: !!options.files?.length,
+    const batch = this.batch;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      batch?.release();
     };
+
+    let win: BrowserWindow | undefined;
+    try {
+      win = new BrowserWindow({
+        width: 900,
+        height: 760,
+        title: `Upload — ${host.label}`,
+        icon: process.platform === 'darwin' ? undefined : this.deps.iconPath,
+        backgroundColor: '#1a1a1a',
+        autoHideMenuBar: true,
+        show: !batch,
+        webPreferences: {
+          partition: UPLOAD_PARTITION,
+          contextIsolation: true,
+          sandbox: true,
+          nodeIntegration: false,
+          webviewTag: false,
+          spellcheck: true,
+          // A hidden upload needs the site's timers and animation frames to run normally.
+          backgroundThrottling: false,
+        },
+      });
+      this.setupWindow(win, host, expiry, release);
+    } catch (err) {
+      try {
+        if (win && !win.isDestroyed()) win.destroy();
+      } finally {
+        release();
+      }
+      throw err;
+    }
+  }
+
+  private setupWindow(win: BrowserWindow, host: UploadHost, expiry: LitterboxExpiry, release: () => void): void {
+    const upload = { win, host, expiry, watchdog: undefined as NodeJS.Timeout | undefined };
     this.active = upload;
-    win.setMenuBarVisibility(false);
-    // Keep our title so the window is recognisable in the taskbar.
-    win.on('page-title-updated', (e) => e.preventDefault());
     const id = win.webContents.id;
-    uploadContents.add(id);
-    win.on('closed', () => {
+    win.once('closed', () => {
       clearTimeout(upload.watchdog);
       uploadContents.delete(id);
       if (this.active === upload) this.active = null;
-      for (const release of upload.releases.splice(0)) release();
+      release();
     });
-    if (options.quiet) this.watch(win);
+    uploadContents.add(id);
+    win.setMenuBarVisibility(false);
+    // Keep our title so the window is recognisable in the taskbar.
+    win.on('page-title-updated', (e) => e.preventDefault());
+    if (this.batch) upload.watchdog = setTimeout(() => this.reveal(win), QUIET_REVEAL_MS);
     this.capture(win, host);
-    win.webContents.on('did-finish-load', () => {
-      upload.loaded = true;
-      void (async () => {
-        if (host.id === 'litterbox') await selectLitterboxExpiry(win.webContents, upload.expiry);
-        if (upload.files.length) await this.handFiles(win, upload);
-      })();
-    });
+
+    if (this.batch) {
+      const files = this.batch.paths;
+      let handingFiles = false;
+      let filesHanded = false;
+      win.webContents.on('did-finish-load', () => {
+        if (filesHanded || handingFiles || win.isDestroyed()) return;
+        handingFiles = true;
+        void (async () => {
+          try {
+            filesHanded = await this.handFiles(win, host, upload.expiry, files);
+          } finally {
+            handingFiles = false;
+          }
+        })();
+      });
+    } else if (host.id === 'litterbox') {
+      win.webContents.on('did-finish-load', () => void selectLitterboxExpiry(win.webContents, upload.expiry));
+    }
     win.webContents.loadURL(host.url).catch(() => {});
   }
 
@@ -178,29 +182,16 @@ export class UploadWindow {
 
   /** Shows a hidden upload window: the site needs the user (or something went wrong). */
   private reveal(win: BrowserWindow): void {
-    const active = this.active;
-    if (active?.win === win) {
-      clearTimeout(active.watchdog);
-      active.awaiting = false; // the user takes over in the window
-    }
+    if (this.active?.win === win) clearTimeout(this.active.watchdog);
     if (win.isDestroyed() || win.isVisible()) return;
     win.show();
     win.focus();
-  }
-
-  /** Starts the timer that shows a hidden upload window if no upload begins. */
-  private watch(win: BrowserWindow): void {
-    const active = this.active;
-    if (active?.win !== win) return;
-    clearTimeout(active.watchdog);
-    active.watchdog = setTimeout(() => this.reveal(win), QUIET_REVEAL_MS);
   }
 
   /** An upload request started: the hidden window doesn't need to show. */
   private started(win: BrowserWindow): void {
     if (this.active?.win !== win) return;
     clearTimeout(this.active.watchdog);
-    this.active.awaiting = false;
   }
 
   /**
@@ -208,23 +199,30 @@ export class UploadWindow {
    * them there), once the page has built it. Only on the host's own page: if it
    * went elsewhere (a sign-in page, another site), the files aren't handed over.
    */
-  private async handFiles(win: BrowserWindow, upload: { host: UploadHost; files: string[] }): Promise<void> {
-    const files = upload.files;
+  private async handFiles(
+    win: BrowserWindow,
+    host: UploadHost,
+    expiry: LitterboxExpiry,
+    files: string[],
+  ): Promise<boolean> {
     const wc = win.webContents;
-    const site = new URL(upload.host.url).hostname;
-    for (let i = 0; i < FILE_INPUT_TRIES && upload.files === files && !win.isDestroyed(); i++) {
+    const origin = new URL(host.url).origin;
+    const isHostPage = () => wc.getURL().startsWith(`${origin}/`);
+    for (let i = 0; i < FILE_INPUT_TRIES && !win.isDestroyed(); i++) {
       try {
-        const host = new URL(wc.getURL()).hostname;
-        if (host === site && wc.debugger.isAttached()) {
+        if (isHostPage() && wc.debugger.isAttached()) {
           const doc = (await wc.debugger.sendCommand('DOM.getDocument', { depth: 0 })) as { root: { nodeId: number } };
           const found = (await wc.debugger.sendCommand('DOM.querySelector', {
             nodeId: doc.root.nodeId,
-            selector: FILE_INPUT[upload.host.id],
+            selector: FILE_INPUT[host.id],
           })) as { nodeId: number };
-          if (found.nodeId) {
-            await wc.debugger.sendCommand('DOM.setFileInputFiles', { files, nodeId: found.nodeId });
-            upload.files = [];
-            return;
+          if (found.nodeId && !win.isDestroyed() && isHostPage()) {
+            // The input can appear after a login or consent page, so choose the batch's expiry here.
+            if (host.id === 'litterbox') await selectLitterboxExpiry(wc, expiry);
+            if (!win.isDestroyed() && isHostPage()) {
+              await wc.debugger.sendCommand('DOM.setFileInputFiles', { files, nodeId: found.nodeId });
+              return true;
+            }
           }
         }
       } catch {
@@ -232,8 +230,9 @@ export class UploadWindow {
       }
       await new Promise((resolve) => setTimeout(resolve, FILE_INPUT_EVERY_MS));
     }
-    // The page never offered its file input here (another page, a sign-in, a change on the site).
-    if (upload.files === files && !win.isDestroyed()) this.reveal(win);
+    // The site never made the upload controls available (e.g. it's on a sign-in page).
+    if (!win.isDestroyed()) this.reveal(win);
+    return false;
   }
 
   /** Watches the page's upload requests and collects the links they return. */
@@ -251,16 +250,15 @@ export class UploadWindow {
     const links: string[] = [];
     let busy = 0;
     let timer: NodeJS.Timeout | undefined;
+    win.once('closed', () => clearTimeout(timer));
 
     const settle = () => {
       clearTimeout(timer);
-      if (busy > 0 || links.length === 0) return;
+      if (busy > 0 || links.length === 0 || win.isDestroyed()) return;
       timer = setTimeout(() => {
         if (busy > 0 || links.length === 0 || win.isDestroyed()) return;
         const urls = [...new Set(links.splice(0))];
         this.deps.onLinks(urls);
-        // More files were just pasted or dropped into this window: it closes after their upload instead.
-        if (this.active?.win === win && this.active.awaiting) return;
         win.close();
       }, SETTLE_MS);
     };

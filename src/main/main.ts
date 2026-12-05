@@ -1395,17 +1395,34 @@ const skinStore = (): SkinStore => new SkinStore(path.join(app.getPath('userData
 // Uploads: the chosen file host in its own window; its link goes into the input
 // ---------------------------------------------------------------------------
 
-const uploads = new UploadWindow({
-  iconPath: ICON_PATH,
-  onLinks: (urls) => deliverUploadLinks(urls),
-});
+interface ChatUploads {
+  manual: UploadWindow;
+  batches: Set<UploadWindow>;
+}
 
-/** The chat window that asked for the upload gets its link. */
-let uploadTarget: ChatWindow | null = null;
+const uploadsByChat = new WeakMap<ChatWindow, ChatUploads>();
+
+function uploadsFor(from: ChatWindow): ChatUploads {
+  const existing = uploadsByChat.get(from);
+  if (existing) return existing;
+
+  const manual = new UploadWindow({
+    iconPath: ICON_PATH,
+    onLinks: (urls) => deliverUploadLinks(from, urls, true),
+  });
+  const batches = new Set<UploadWindow>();
+  const uploads = { manual, batches };
+  uploadsByChat.set(from, uploads);
+  from.win.once('closed', () => {
+    manual.window?.destroy();
+    for (const batch of batches) batch.window?.destroy();
+  });
+  return uploads;
+}
 
 function openUpload(from: ChatWindow | null = activeChatWindow()): void {
-  uploadTarget = from;
-  uploads.open(uploadHost(settings.uploadHost), { litterboxExpiry: settings.litterboxExpiry });
+  if (!from) return;
+  uploadsFor(from).manual.open(uploadHost(settings.uploadHost), { litterboxExpiry: settings.litterboxExpiry });
 }
 
 /** Where pasted files wait for the upload window (paste-upload.ts). */
@@ -1425,21 +1442,29 @@ function uploadPasted(from: ChatWindow, value: unknown): void {
     console.error('Could not keep the pasted files for the upload:', err);
     return;
   }
-  uploadTarget = from;
-  uploads.open(uploadHost(settings.uploadHost), {
-    litterboxExpiry: settings.litterboxExpiry,
-    files: copies.paths,
-    release: copies.release,
-    quiet: true,
-  });
+  const { batches } = uploadsFor(from);
+  // A file input and captured responses belong to one batch and one composer.
+  const batch = new UploadWindow(
+    { iconPath: ICON_PATH, onLinks: (urls) => deliverUploadLinks(from, urls, false) },
+    copies,
+  );
+  try {
+    batch.open(uploadHost(settings.uploadHost), { litterboxExpiry: settings.litterboxExpiry });
+  } catch (err) {
+    console.error('Could not open the pasted file upload window:', err);
+    return;
+  }
+  const win = batch.window;
+  if (!win) return;
+  batches.add(batch);
+  win.once('closed', () => batches.delete(batch));
 }
 
-function deliverUploadLinks(urls: string[]): void {
+function deliverUploadLinks(target: ChatWindow, urls: string[], focus: boolean): void {
+  if (target.win.isDestroyed()) return;
   const safe = urls.filter((u) => parseUrl(u)?.protocol === 'https:').slice(0, 20);
   if (!safe.length) return;
-  const target = uploadTarget && !uploadTarget.win.isDestroyed() ? uploadTarget : activeChatWindow();
-  if (!target) return;
-  focusWindow(target);
+  if (focus) focusWindow(target);
   target.win.webContents.send(IPC.uploadLinks, safe);
 }
 
@@ -2422,9 +2447,22 @@ app.whenReady().then(() => {
       loginFlow,
       background: () => background,
       settings: () => settings,
-      getUploadWindow: () => uploads.window,
+      getUploadWindow: () => {
+        for (const chat of chatWindows) {
+          const uploads = uploadsByChat.get(chat);
+          if (!uploads) continue;
+          for (const upload of [uploads.manual, ...uploads.batches]) {
+            const win = upload.window;
+            if (win) return win;
+          }
+        }
+        return null;
+      },
       uploadSession: () => session.fromPartition(UPLOAD_PARTITION),
-      deliverUploadLinks,
+      deliverUploadLinks: (urls: string[]) => {
+        const target = activeChatWindow();
+        if (target) deliverUploadLinks(target, urls, true);
+      },
       openPhoneLogin,
       getPhoneLoginWindow: () => phoneLoginWindow,
     });

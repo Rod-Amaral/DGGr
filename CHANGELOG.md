@@ -39,6 +39,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- Desktop: pasting or dropping files in quick succession keeps each upload batch separate and puts its links in the chat window that started it.
 - Chat drafts keep uploaded links when autocomplete was open or a previous message was recalled.
 - Desktop: maximized chat windows stay in the tray at sign-in and reopen maximized.
 - Android: Back dismisses a preview or card before closing the sheet beneath it.

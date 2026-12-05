@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { UploadWindow } from '../src/main/upload-window';
 import { uploadHost } from '../src/shared/uploads';
 
+const { setMenuBarVisibility } = vi.hoisted(() => ({ setMenuBarVisibility: vi.fn() }));
+
 vi.mock('electron', () => ({
   BrowserWindow: class extends EventEmitter {
     webContents = Object.assign(new EventEmitter(), {
@@ -10,15 +12,23 @@ vi.mock('electron', () => ({
       getURL: vi.fn(() => ''),
       loadURL: vi.fn(async () => {}),
       executeJavaScriptInIsolatedWorld: vi.fn(async () => {}),
-      debugger: Object.assign(new EventEmitter(), { attach: vi.fn(), sendCommand: vi.fn(async () => {}) }),
+      debugger: Object.assign(new EventEmitter(), {
+        attach: vi.fn(),
+        isAttached: vi.fn(() => true),
+        sendCommand: vi.fn(async () => {}),
+      }),
     });
-    setMenuBarVisibility = vi.fn();
+    setMenuBarVisibility = setMenuBarVisibility;
     isDestroyed = vi.fn(() => false);
     isMinimized = vi.fn(() => false);
+    isVisible = vi.fn(() => false);
     show = vi.fn();
     focus = vi.fn();
     close(): void {
       this.emit('closed');
+    }
+    destroy(): void {
+      this.close();
     }
   },
 }));
@@ -72,4 +82,62 @@ describe('Litterbox window reuse', () => {
       upload.close();
     }
   });
+});
+
+it('hands an automatic batch to the file input once across overlapping page loads and releases it on close', async () => {
+  vi.useFakeTimers();
+  const files = ['/staged/image.png'];
+  const release = vi.fn();
+  const upload = new UploadWindow({ onLinks: vi.fn() }, { paths: files, release });
+  let finishHandoff!: () => void;
+  const handoff = new Promise<void>((resolve) => {
+    finishHandoff = resolve;
+  });
+
+  try {
+    const host = uploadHost('femboy');
+    upload.open(host);
+    const page = upload.window!.webContents;
+    vi.mocked(page.getURL).mockReturnValue(host.url);
+    const command = vi.mocked(page.debugger.sendCommand);
+    command.mockImplementation(async (name) => {
+      if (name === 'DOM.getDocument') return { root: { nodeId: 1 } };
+      if (name === 'DOM.querySelector') return { nodeId: 2 };
+      if (name === 'DOM.setFileInputFiles') await handoff;
+    });
+
+    page.emit('did-finish-load');
+    await vi.advanceTimersByTimeAsync(0);
+    const dispatches = () => command.mock.calls.filter(([name]) => name === 'DOM.setFileInputFiles');
+    expect(dispatches()).toEqual([['DOM.setFileInputFiles', { files, nodeId: 2 }]]);
+
+    page.emit('did-finish-load');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dispatches()).toHaveLength(1);
+
+    finishHandoff();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(release).not.toHaveBeenCalled();
+    upload.close();
+    upload.close();
+    expect(release).toHaveBeenCalledTimes(1);
+  } finally {
+    finishHandoff();
+    upload.close();
+    vi.useRealTimers();
+  }
+});
+
+it('releases an automatic batch only once when its window setup fails', () => {
+  const release = vi.fn();
+  const upload = new UploadWindow({ onLinks: vi.fn() }, { paths: ['/staged/image.png'], release });
+  const error = new Error('upload window setup failed');
+  setMenuBarVisibility.mockImplementationOnce(() => {
+    throw error;
+  });
+
+  expect(() => upload.open(uploadHost('femboy'))).toThrow(error);
+  expect(upload.window).toBeNull();
+  upload.close();
+  expect(release).toHaveBeenCalledTimes(1);
 });

@@ -42,6 +42,15 @@ module.exports = function selftest(ctx) {
   const outDir = process.env.DGG_SELFTEST_OUT || path.join(app.getPath('temp'), 'dgg-selftest');
   fs.mkdirSync(outDir, { recursive: true });
   const phase = process.env.DGG_SELFTEST_PHASE || 'full';
+  if (phase === 'upload-overlap') {
+    require('./test-upload-overlap.cjs')(ctx)
+      .then((passed) => app.exit(passed ? 0 : 1))
+      .catch((err) => {
+        console.error('UPLOAD OVERLAP SELFTEST CRASHED', err);
+        app.exit(2);
+      });
+    return;
+  }
   if (phase !== 'full') return restartPhase(ctx, phase);
 
   const opened = [];

@@ -46,8 +46,8 @@ export function uploadHost(id: unknown): UploadHost {
 // "Upload pasted images and videos" (app-only preference, desktop)
 // ---------------------------------------------------------------------------
 // With it on, pasting an image or video into the message box sends it to the
-// chosen upload site, through the same upload window as the upload button, and
-// the link goes into the message. Anything else (text, other files) pastes as usual.
+// chosen upload site through a dedicated upload window. The link goes into the
+// message. Anything else (text, other files) pastes as usual.
 
 /** At most this many files from one paste. */
 export const PASTE_UPLOAD_MAX_FILES = 10;
