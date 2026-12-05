@@ -23,6 +23,11 @@ export class KickWebhookServer {
     return this.server?.listening === true;
   }
 
+  get boundPort(): number | null {
+    const address = this.server?.address();
+    return address && typeof address !== 'string' ? address.port : null;
+  }
+
   /** Starts listening. Resolves to an error message when the port can't be used. */
   start(handler: WebhookHandler): Promise<string | null> {
     if (this.server) return Promise.resolve(null);

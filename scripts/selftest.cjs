@@ -35,6 +35,7 @@ module.exports = function selftest(ctx) {
     loginFlow,
     background,
     settings,
+    kickWebhookPort,
     getUploadWindow,
     uploadSession,
     deliverUploadLinks,
@@ -1494,30 +1495,60 @@ module.exports = function selftest(ctx) {
     await wait(300);
 
     // --- reconnect ------------------------------------------------------------
-    await R('c.reconnect(); return true');
-    const reconnected = await waitFor(
-      () =>
-        R(
-          "return c.source.isConnected() && c.mainWindow.messages.filter(m => m.type === 'STATUS' && /^Connected as Guest/.test(m.message)).length >= 2",
-        ),
-      30000,
-    );
-    check('reconnect works', reconnected);
-    const priorSession = await R('return c.source.connectedAt');
-    const scheduledRetry = await R(`
-      let delay = 0;
-      const unbind = c.source.on('CLOSE', (ms) => { delay = ms; });
-      c.source.onTransport({ type: 'close', code: 1006, reason: '' });
-      unbind();
-      return !c.source.isConnected() && delay > 0;
-    `);
+    // The first guest greeting may already have been trimmed from scrollback.
+    // Observe the next connection's frames and track retries independently of the visible log.
+    const watchReconnect = async (start) => {
+      await R(`
+        const source = c.source;
+        const priorAttempts = source.attempts;
+        const guestLines = () => c.mainWindow.messages.filter(m => m.type === 'STATUS' && /^Connected as Guest/.test(m.message)).length;
+        const initialGuestLines = guestLines();
+        const retries = [];
+        const errors = [];
+        let opened = false;
+        let guest = false;
+        let names = false;
+        const unbind = [
+          source.on('CONNECTING', () => { opened = guest = names = false; }),
+          source.on('OPEN', () => { opened = true; }),
+          source.on('CLOSE', (delay) => retries.push(delay)),
+          source.on('SOCKETERROR', (message) => errors.push(/^Unexpected server response: (\\d+)$/.exec(message)?.[1] ?? 'transport')),
+          source.on('DISPATCH', ({ event, data }) => {
+            if (event === 'ME') guest = data === null;
+            if (event === 'NAMES') names = true;
+            if (event === 'ERR' && data?.description === 'toomanyconnections') errors.push('toomanyconnections');
+          }),
+        ];
+        window.__dggReconnectTest = {
+          ready: () => source.attempts > priorAttempts && source.isConnected() && opened && guest && names,
+          details: () => ({ attempts: source.attempts - priorAttempts, phase: source.phase, opened, guest, names, retries, errors,
+            initialGuestLines, finalGuestLines: guestLines() }),
+          stop: () => unbind.forEach(off => off()),
+        };`);
+      try {
+        const started = await start();
+        const recovered = started && (await waitFor(() => R('return window.__dggReconnectTest.ready()'), 60000));
+        return { started, recovered, ...(await R('return window.__dggReconnectTest.details()')) };
+      } finally {
+        await R('window.__dggReconnectTest.stop(); delete window.__dggReconnectTest');
+      }
+    };
+    const manualReconnect = await watchReconnect(() => R('c.reconnect(); return true'));
+    check('reconnect works', manualReconnect.recovered, manualReconnect);
+
+    // Break the test app's actual websocket so the close travels through main and IPC.
+    let closeCode;
+    const unexpectedClose = await watchReconnect(() => {
+      const ws = ctx.getMainSocket()?.socket;
+      if (!manualReconnect.recovered || !ws || ws.readyState !== ws.OPEN) return false;
+      ws.once('close', (code) => (closeCode = code));
+      ws.terminate();
+      return true;
+    });
     check(
       'an unexpected transport close reconnects without user input',
-      scheduledRetry &&
-        (await waitFor(
-          () => R(`return c.source.isConnected() && c.source.connectedAt > ${JSON.stringify(priorSession)}`),
-          30000,
-        )),
+      closeCode === 1006 && unexpectedClose.recovered && unexpectedClose.retries.some((delay) => delay > 0),
+      { closeCode, ...unexpectedClose },
     );
 
     // --- cookies reach the websocket -----------------------------------------
@@ -1844,11 +1875,14 @@ module.exports = function selftest(ctx) {
           ),
         30000,
       );
+      const webhookPort = kickWebhookPort();
       const unsigned = await new Promise((resolve) => {
+        // Only probe the listener owned by this test instance.
+        if (webhookPort === null) return resolve(null);
         const req = require('node:http').request(
           {
             host: '127.0.0.1',
-            port: 47822,
+            port: webhookPort,
             method: 'POST',
             path: '/',
             headers: { 'Kick-Event-Type': 'chat.message.sent' },
@@ -1879,6 +1913,7 @@ module.exports = function selftest(ctx) {
           !(await R("return c.mainWindow.messages.some((m) => m.message === 'forged')")),
         {
           kickRefused,
+          webhookPort,
           unsigned,
           kickStatus: (await R('return await window.dggDesktop.externalChats.status()')).find(
             (st) => st.source === 'kick',

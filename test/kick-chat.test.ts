@@ -301,9 +301,10 @@ describe('Kick webhook listener', () => {
         return 401;
       }),
     ).toBeNull();
-    const port = (server as unknown as { server: http.Server }).server.address() as { port: number };
-    expect(await post(port.port, 'POST', 'hello')).toBe(401);
-    expect(await post(port.port, 'GET', '')).toBe(405);
+    const port = server.boundPort;
+    if (port === null) throw new Error('Expected the webhook listener to be bound');
+    expect(await post(port, 'POST', 'hello')).toBe(401);
+    expect(await post(port, 'GET', '')).toBe(405);
     expect(seen).toEqual(['1:hello']);
   });
 
@@ -311,10 +312,12 @@ describe('Kick webhook listener', () => {
     const first = new KickWebhookServer('127.0.0.1', 0);
     servers.push(first);
     await first.start(() => 200);
-    const { port } = (first as unknown as { server: http.Server }).server.address() as { port: number };
+    const port = first.boundPort;
+    if (port === null) throw new Error('Expected the first webhook listener to be bound');
     const second = new KickWebhookServer('127.0.0.1', port);
     servers.push(second);
     expect(await second.start(() => 200)).toContain('already in use');
     expect(second.listening).toBe(false);
+    expect(second.boundPort).toBeNull();
   });
 });

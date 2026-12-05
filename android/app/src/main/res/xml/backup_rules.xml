@@ -3,5 +3,7 @@
      or an unsent message kept while the app is in the background (dggr_draft). -->
 <full-backup-content>
     <exclude domain="sharedpref" path="dggr_cookies.xml" />
+    <!-- Includes the temporary sign-in profile if the app closed during login. -->
+    <exclude domain="root" path="app_webview" />
     <exclude domain="sharedpref" path="dggr_draft.xml" />
 </full-backup-content>

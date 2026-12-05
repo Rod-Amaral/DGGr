@@ -1,6 +1,6 @@
 # DGGr for Android (prototype)
 
-Status: **prototype**. Reading chat and chatting with a login key work on a phone. Several desktop features are not ported yet (see [What's missing](#whats-missing)).
+Status: **prototype**. Reading and sending chat, website sign-in, and login keys work on a phone. See [What's missing](#whats-missing) for desktop features that are still pending.
 
 ## How it works
 
@@ -10,7 +10,7 @@ The Android app reuses the chat client unchanged. Only the platform layer is new
 - **`src/android/`** is the web side of the Android platform layer:
   - `bridge.ts` implements `window.dggDesktop` (the `DesktopBridge` contract from `src/shared/ipc.ts`), so the chat client doesn't know it's on a phone.
   - `native.ts` is the typed handle to the native plugin.
-  - `login-dialog.ts` is the login sheet (login key or session cookies).
+  - `login-dialog.ts` is the login sheet for the destiny.gg sign-in page, login keys, session cookies and QR transfer.
   - `draft.ts` decides what of the unsent message to keep while the app is away, and when to put it back.
   - `resume.ts` decides whether to reconnect when the app comes back on screen.
   - `back.ts` makes the Android back gesture close the innermost sheet, menu or whisper before leaving the app.
@@ -19,7 +19,7 @@ The Android app reuses the chat client unchanged. Only the platform layer is new
 - **`android/`** is the native project (Gradle). `DggNativePlugin.java` does what the desktop main process does:
   - the chat websocket, sending `Origin: https://www.destiny.gg` and only the right cookies (the login key wins over `sid`, as in `auth-cookies.ts`);
   - HTTP limited to the same `ALLOWED_HOSTS` as `src/main/http-proxy.ts`;
-  - the login (`setLoginKey`, `setSessionCookies`, `logout`, `savedLogin`);
+  - the login (`startWebsiteLogin`, `setLoginKey`, `setSessionCookies`, `logout`, `savedLogin`);
   - opening links in the browser;
   - the user's skins (`skinsList`/`skinsSave`/`skinsRemove`, files in the app's private storage) and the system pickers for exporting, importing and choosing skin images (see [SKINS.md](SKINS.md)).
 
@@ -34,7 +34,7 @@ Storage and backup:
 Security properties carried over from desktop:
 
 - The web view's CSP still has `connect-src 'none'`. Every request goes through the native plugin, and cookies and keys never reach JavaScript.
-- Capacitor's plugin-call logging is off (`loggingBehavior: "none"`), because debug builds would otherwise write call arguments, a pasted key included, to logcat. Remote WebView debugging is off too.
+- Capacitor's plugin-call logging is off (`loggingBehavior: "none"`), because debug builds would otherwise write call arguments, a pasted key included, to logcat. Remote WebView debugging is available only in debug builds.
 - Links open in the system browser, http(s) only.
 
 Desktop-only behaviour is switched off by the `platform-android` class or `touchFirst()` (coarse pointer). For example, fields aren't auto-focused, so the keyboard only opens when you tap a field.
@@ -58,13 +58,15 @@ Leaving means `onStop`, not `onPause`: a permission dialog or the recents screen
 
 **Notifications** for mentions and whispers are off by default. Settings only lets you turn them on while "Stay connected in the background" is on, because without a background connection there's nothing to deliver them; destiny.gg has no push. The chat decides what's notification-worthy, as on desktop (a highlighted line or a whisper). The bridge only shows it while DGGr is in the background, as Android reports it (`appState`); the page's own focus isn't reliable in the WebView. `DggNativePlugin.notify` shows it in the "Mentions" or "Whispers" channel, and tapping it opens the app at that whisper or mention (`notificationClick`). A mention notification carries the line's md5. The tapped line, and the 30 lines before it, aren't trimmed while you're away (up to 1500 lines past `maxlines`). The tap scrolls it into view instead of to the latest messages. If Android had closed the app, the line is gone and the app opens at the latest messages. Notification ids are seeded from the clock, so after a restart a new notification can't replace an old one still in the shade. "…only from people I've tagged" limits each kind to senders you tagged with `/tag`; the chat marks each notification `tagged`, and the bridge filters it.
 
+**In-app website sign-in.** Choose **Log in › Website › Open sign-in page**. DGGr opens the official destiny.gg sign-in page in a dedicated native WebView with the standard Android WebView user agent. The sign-in WebView uses an isolated AndroidX WebKit profile and has no access to the Capacitor bridge. Once destiny.gg returns to the profile page, the native plugin validates the session with `/api/chat/me` before saving its cookies in `DggCookieJar`. Sign-in browser data is cleared when the flow finishes or is cancelled. The app also clears leftovers on startup if it closed during sign-in. Use session cookies, a login key or a QR code from desktop if your WebView cannot isolate the sign-in profile or your provider blocks embedded sign-in.
+
 **Log in from the desktop (QR):** DGGr on a computer shows its login as a QR code (**File › Log In on Your Phone…**). `src/shared/phone-login.ts` encodes it as `dggr-login:1:` + base64url JSON of the session cookies or the login key, plus an expiry. The phone scans it with `scanLoginQr` (Google's code scanner in Play services; no camera permission), checks it with the same module and saves it through `setSessionCookies`/`setLoginKey`.
 
 - **Security:** the code is shown only on request, hides after 60 s or on blur, is excluded from screen captures (`setContentProtection`), and is rejected by the phone after 2 minutes.
 - **The expiry is DGGr's own:** destiny.gg's `rememberme` cookie is a stateless token the site can't revoke.
 - **Desktop code generation:** only the main process makes the code, and only for its own window. The chat UI can only open that window.
 
-**Whispers with a login key:** the whisper list comes from the website API, which needs a website session; a login key only logs in to chat. The list says so. Whispers you receive still open, and `/w` still works. **Scan from desktop**, session cookies or in-app sign-in (next phase) give the full inbox.
+**Whispers with a login key.** You can open whispers as they arrive and send them with `/w`. The whisper inbox comes from the website API and needs a website session. You can get one through in-app sign-in, by entering session cookies, or by scanning a desktop sign-in that used a website session.
 
 **Uploads** work differently from desktop, where the host's page opens in a window. On Android, the upload button:
 
@@ -137,7 +139,6 @@ Tap **Update** in the release notice or the banner at the top of Settings. DGGr 
 
 Next phases, in [ROADMAP.md](ROADMAP.md):
 
-- Sign-in on destiny.gg's own page (X, Reddit, Discord) inside the app. Google, Twitch and Kick refuse in-app sign-in on Android too.
 - Checking a login key with the chat server before saving it. Desktop does this; Android saves the key and reports it if chat rejects it.
 - "Share to DGGr" from other apps (the upload button and file picker already work), and Imgur with its own app key.
 - Long-press on a message for its actions, and tap-to-show emote names.

@@ -30,7 +30,7 @@ import {
 import { DggNative } from './native';
 import { isReleaseTag } from '../renderer/core/releases';
 import { MAX_IMAGE_BYTES, SKIN_ID_RE, skinFileName, sniffImageMime, type SkinImageKind } from '../shared/skin-files';
-import { showLoginDialog } from './login-dialog';
+import { showLoginDialog, type LoginMode } from './login-dialog';
 import { loadPrefs, savePrefs } from './prefs';
 import { reconnectOnReturn } from './resume';
 import { draftToKeep, draftToRestore } from './draft';
@@ -163,9 +163,10 @@ export function createAndroidBridge(): DesktopBridge {
       credentials: request.credentials === true,
     }).catch(() => ({ ok: false, status: 0, body: 'failed', contentType: '' }));
 
-  const login = (mode: 'key' | 'cookies') =>
+  const login = (mode: LoginMode) =>
     showLoginDialog({
       mode,
+      startWebsiteLogin: () => DggNative.startWebsiteLogin(),
       submitKey: (key) => DggNative.setLoginKey({ key }),
       submitCookies: (sid, rememberme) => DggNative.setSessionCookies({ sid, rememberme }),
       scanQr: () => DggNative.scanLoginQr(),
@@ -222,8 +223,7 @@ export function createAndroidBridge(): DesktopBridge {
       return config;
     },
     auth: {
-      // Signing in on destiny.gg's own page comes later; a login key is the simplest way on a phone.
-      login: () => login('key'),
+      login: () => login('website'),
       logout: () => {
         if (!window.confirm('Log out of destiny.gg in DGGr?')) return;
         void DggNative.logout().then(() => authChanged.emit());

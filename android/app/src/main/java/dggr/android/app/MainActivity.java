@@ -36,6 +36,7 @@ public class MainActivity extends BridgeActivity {
         }
         registerPlugin(DggNativePlugin.class);
         super.onCreate(savedInstanceState);
+        DggWebsiteLogin.clearAfterRestart();
         // Debug builds only: lets developers inspect the web view (chrome://inspect). Release builds stay closed.
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
 

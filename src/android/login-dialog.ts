@@ -1,15 +1,18 @@
-// Android login sheet: a destiny.gg login key (recommended on a phone) or the
-// two website session cookies. Values go straight to the native side; the web
-// view never keeps them.
+// Android login sheet. Website sign-in happens in the native window. Pasted
+// or scanned values go straight to the native side without being stored here.
 
 import { decodePhoneLogin } from '../shared/phone-login';
 import { h } from '../renderer/ui/dom';
+import type { WebsiteLoginResult } from './native';
 
 const KEY_PAGE = 'https://www.destiny.gg/profile/developer';
 const LOGIN_PAGE = 'https://www.destiny.gg/login';
 
+export type LoginMode = 'website' | 'key' | 'cookies';
+
 interface Options {
-  mode: 'key' | 'cookies';
+  mode: LoginMode;
+  startWebsiteLogin(): Promise<WebsiteLoginResult>;
   submitKey(key: string): Promise<{ ok: boolean; error?: string }>;
   submitCookies(sid: string, rememberme: string): Promise<{ ok: boolean; error?: string }>;
   /** "Scan from desktop": the QR code DGGr on a computer shows (File › Log In on Your Phone…). */
@@ -31,6 +34,7 @@ export function closeLoginDialog(): boolean {
 export function showLoginDialog(opts: Options): void {
   closeLoginDialog();
   let mode = opts.mode;
+  let busy = false;
 
   const status = h('p', { class: 'android-login-status', role: 'status' });
   const key = h('input', {
@@ -50,12 +54,13 @@ export function showLoginDialog(opts: Options): void {
     placeholder: 'rememberme',
   });
 
-  const scan = h('button', { type: 'button', class: 'btn btn-primary android-scan' }, 'Scan from desktop');
+  const scan = h('button', { type: 'button', class: 'btn android-scan' }, 'Scan from desktop');
   const scanHelp = h(
     'p',
     { class: 'muted small' },
     'Logged in on DGGr on your computer? Open File › Log In on Your Phone… there, show the code and scan it. This gives the full login (whisper list included).',
   );
+  const websiteTab = h('button', { type: 'button', class: 'android-tab' }, 'Website');
   const keyTab = h('button', { type: 'button', class: 'android-tab' }, 'Login key');
   const cookieTab = h('button', { type: 'button', class: 'android-tab' }, 'Session cookies');
   const openKeyPage = h('button', { type: 'button', class: 'link-btn' }, 'Open Profile › Developer');
@@ -63,6 +68,11 @@ export function showLoginDialog(opts: Options): void {
   openKeyPage.addEventListener('click', () => opts.openUrl(KEY_PAGE));
   openLogin.addEventListener('click', () => opts.openUrl(LOGIN_PAGE));
 
+  const websitePane = h(
+    'div',
+    { class: 'android-login-pane' },
+    h('p', null, 'Choose your sign-in provider on destiny.gg. DGGr picks up your session when you return.'),
+  );
   const keyPane = h(
     'div',
     { class: 'android-login-pane' },
@@ -92,43 +102,59 @@ export function showLoginDialog(opts: Options): void {
   reveal.addEventListener('change', () => {
     for (const input of [key, sid, remember]) input.type = reveal.checked ? 'text' : 'password';
   });
+  const revealLabel = h('label', { class: 'setting check' }, reveal, h('span', null, 'Show values'));
   const cancel = h('button', { type: 'button', class: 'btn' }, 'Cancel');
   const submit = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Log in');
   const form = h(
     'form',
     { class: 'android-login-sheet' },
     h('h3', null, 'Log in to destiny.gg'),
-    scan,
-    scanHelp,
-    h('p', { class: 'android-or muted small' }, 'or'),
-    h('div', { class: 'android-tabs' }, keyTab, cookieTab),
+    h('div', { class: 'android-tabs', role: 'group', 'aria-label': 'Sign-in method' }, websiteTab, keyTab, cookieTab),
+    websitePane,
     keyPane,
     cookiePane,
-    h('label', { class: 'setting check' }, reveal, h('span', null, 'Show values')),
+    revealLabel,
     status,
     h('div', { class: 'android-login-actions' }, cancel, submit),
+    h('div', { class: 'android-login-qr' }, scan, scanHelp),
   );
   const overlay = h('div', { class: 'android-login-overlay' }, form);
 
-  const setMode = (m: 'key' | 'cookies') => {
+  const setMode = (m: LoginMode) => {
     mode = m;
+    websitePane.hidden = m !== 'website';
     keyPane.hidden = m !== 'key';
     cookiePane.hidden = m !== 'cookies';
-    keyTab.classList.toggle('active', m === 'key');
-    cookieTab.classList.toggle('active', m === 'cookies');
+    revealLabel.hidden = m === 'website';
+    submit.textContent = m === 'website' ? 'Open sign-in page' : 'Log in';
+    websiteTab.setAttribute('aria-pressed', String(m === 'website'));
+    keyTab.setAttribute('aria-pressed', String(m === 'key'));
+    cookieTab.setAttribute('aria-pressed', String(m === 'cookies'));
+    status.className = 'android-login-status';
     status.textContent = '';
+  };
+  const setBusy = (value: boolean) => {
+    busy = value;
+    for (const button of [websiteTab, keyTab, cookieTab, scan, submit]) button.disabled = value;
+  };
+  const finishLogin = () => {
+    if (current === overlay) closeLoginDialog();
+    opts.onLoggedIn();
+  };
+  const showError = (error: string) => {
+    status.className = 'android-login-status err';
+    status.textContent = error;
   };
   scan.addEventListener('click', async () => {
     status.className = 'android-login-status';
     status.textContent = '';
-    scan.disabled = true;
+    setBusy(true);
     try {
       const res = await opts.scanQr();
       if (res.cancelled) return;
       const decoded = decodePhoneLogin(res.value ?? '');
       if (!decoded.ok) {
-        status.className = 'android-login-status err';
-        status.textContent = decoded.error;
+        showError(decoded.error);
         return;
       }
       const login = decoded.login;
@@ -137,19 +163,17 @@ export function showLoginDialog(opts: Options): void {
           ? await opts.submitKey(login.key)
           : await opts.submitCookies(login.sid ?? '', login.rememberme ?? '');
       if (!saved.ok) {
-        status.className = 'android-login-status err';
-        status.textContent = saved.error ?? 'Login failed.';
+        showError(saved.error ?? 'Login failed.');
         return;
       }
-      closeLoginDialog();
-      opts.onLoggedIn();
+      finishLogin();
     } catch (err) {
-      status.className = 'android-login-status err';
-      status.textContent = err instanceof Error ? err.message : 'The scanner isn’t available.';
+      showError(err instanceof Error ? err.message : 'The scanner isn’t available.');
     } finally {
-      scan.disabled = false;
+      setBusy(false);
     }
   });
+  websiteTab.addEventListener('click', () => setMode('website'));
   keyTab.addEventListener('click', () => setMode('key'));
   cookieTab.addEventListener('click', () => setMode('cookies'));
   cancel.addEventListener('click', () => closeLoginDialog());
@@ -157,15 +181,20 @@ export function showLoginDialog(opts: Options): void {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (busy) return;
     status.className = 'android-login-status';
-    let res: { ok: boolean; error?: string };
-    if (mode === 'key') {
+    status.textContent = '';
+    let res: WebsiteLoginResult;
+    if (mode === 'website') {
+      setBusy(true);
+      res = await opts.startWebsiteLogin().catch(() => ({ ok: false, error: 'Could not open destiny.gg sign-in.' }));
+    } else if (mode === 'key') {
       const value = key.value.trim();
       if (!value) {
         status.textContent = 'Paste your login key.';
         return;
       }
-      submit.disabled = true;
+      setBusy(true);
       res = await opts.submitKey(value).catch(() => ({ ok: false, error: 'Could not save the key.' }));
     } else {
       const s = sid.value.trim();
@@ -174,21 +203,21 @@ export function showLoginDialog(opts: Options): void {
         status.textContent = 'Paste at least one of the two cookies.';
         return;
       }
-      submit.disabled = true;
+      setBusy(true);
       res = await opts.submitCookies(s, r).catch(() => ({ ok: false, error: 'Could not save the cookies.' }));
     }
-    submit.disabled = false;
+    setBusy(false);
+    if (res.cancelled) return;
     if (!res.ok) {
-      status.className = 'android-login-status err';
-      status.textContent = res.error ?? 'Login failed.';
+      showError(res.error ?? 'Login failed.');
       return;
     }
-    closeLoginDialog();
-    opts.onLoggedIn();
+    finishLogin();
   });
 
   setMode(mode);
   current = overlay;
   document.body.append(overlay);
-  (mode === 'key' ? key : sid).focus();
+  if (mode === 'key') key.focus();
+  if (mode === 'cookies') sid.focus();
 }

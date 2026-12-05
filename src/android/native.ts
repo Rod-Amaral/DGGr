@@ -7,6 +7,12 @@ import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type { HttpRequest, HttpResponse, ReleaseInstallResult, WsEvent } from '../shared/ipc';
 import type { LitterboxExpiry } from '../shared/uploads';
 
+export interface WebsiteLoginResult {
+  ok: boolean;
+  cancelled?: boolean;
+  error?: string;
+}
+
 export interface DggNativePlugin {
   wsConnect(options: { url: string }): Promise<void>;
   wsSend(options: { frame: string }): Promise<void>;
@@ -15,6 +21,8 @@ export interface DggNativePlugin {
 
   http(request: HttpRequest): Promise<HttpResponse>;
 
+  /** Opens destiny.gg's own sign-in page and reports the result without returning cookies. */
+  startWebsiteLogin(): Promise<WebsiteLoginResult>;
   /** Google's QR scanner, for "Scan from desktop" (raw text, or cancelled). */
   scanLoginQr(): Promise<{ value?: string; cancelled?: boolean }>;
   /** Stores a destiny.gg login key (replaces any other saved login). */

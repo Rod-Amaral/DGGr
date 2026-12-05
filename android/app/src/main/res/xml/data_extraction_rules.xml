@@ -4,10 +4,13 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="dggr_cookies.xml" />
+        <!-- Includes the temporary sign-in profile if the app closed during login. -->
+        <exclude domain="root" path="app_webview" />
         <exclude domain="sharedpref" path="dggr_draft.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="dggr_cookies.xml" />
+        <exclude domain="root" path="app_webview" />
         <exclude domain="sharedpref" path="dggr_draft.xml" />
     </device-transfer>
 </data-extraction-rules>

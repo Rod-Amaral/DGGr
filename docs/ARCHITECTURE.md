@@ -139,6 +139,7 @@ The Android app ([ANDROID.md](ANDROID.md)) runs the same `src/renderer` in a Cap
 
 - `src/android/bridge.ts` implements `DesktopBridge` on top of a native plugin (`android/app/src/main/java/dggr/android/app/DggNativePlugin.java`).
 - That plugin takes the main process's role: the websocket with the dgg Origin and cookies, allowlisted HTTP, and the login cookie store.
+- `DggWebsiteLogin` opens the Android sign-in page in a separate WebView profile without the Capacitor bridge. The native side verifies the site session and returns only the outcome to the renderer. The login profile is cleared when the window closes and on the next start after an interruption.
 - The renderer doesn't know which platform it's on. Phone-specific behaviour is kept to `html.platform-android` styles and `touchFirst()` (no auto-focus on touch devices).
 
 ## Build

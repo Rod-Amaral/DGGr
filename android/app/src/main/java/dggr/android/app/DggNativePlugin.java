@@ -116,6 +116,7 @@ public class DggNativePlugin extends Plugin {
     private OkHttpClient withCookies;
     private OkHttpClient uploads;
     private String userAgent = "";
+    private DggWebsiteLogin websiteLogin;
 
     /** The user's "Stay connected in the background" choice (off by default). */
     private volatile boolean stayConnected = false;
@@ -426,6 +427,29 @@ public class DggNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void startWebsiteLogin(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.resolve(loginResult(false, "In-app sign-in is unavailable."));
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed() || websiteLogin != null) {
+                call.resolve(loginResult(false, "Close the current sign-in before trying again."));
+                return;
+            }
+            websiteLogin = new DggWebsiteLogin(activity, plain, (session, error) -> {
+                websiteLogin = null;
+                boolean saved = session != null && jar.replaceWebsiteSession(session);
+                JSObject result = loginResult(saved, session != null && !saved ? "Couldn’t save your destiny.gg session." : error);
+                if (session == null && error == null) result.put("cancelled", true);
+                call.resolve(result);
+            });
+            websiteLogin.start();
+        });
+    }
+
+    @PluginMethod
     public void setLoginKey(PluginCall call) {
         String key = call.getString("key", "").trim();
         if (!LOGIN_KEY.matcher(key).matches()) {
@@ -456,8 +480,11 @@ public class DggNativePlugin extends Plugin {
 
     @PluginMethod
     public void logout(PluginCall call) {
-        jar.remove("sid", "rememberme", DggCookieJar.KEY_COOKIE);
-        call.resolve();
+        getBridge().executeOnMainThread(() -> {
+            if (websiteLogin != null) websiteLogin.cancel();
+            jar.remove("sid", "rememberme", DggCookieJar.KEY_COOKIE);
+            call.resolve();
+        });
     }
 
     @PluginMethod
@@ -1472,6 +1499,7 @@ public class DggNativePlugin extends Plugin {
      * dead web view before it's destroyed; the new page connects again.
      */
     void pageGone() {
+        if (websiteLogin != null) websiteLogin.cancel();
         synchronized (wsLock) {
             generation++;
             if (socket != null) socket.cancel();
@@ -1481,6 +1509,7 @@ public class DggNativePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        if (websiteLogin != null) websiteLogin.cancel();
         // A rebuild (MainActivity's recreate) keeps the background state and,
         // with "Stay connected", the service: the new page connects again.
         boolean rebuilding = getActivity() != null && getActivity().isChangingConfigurations();

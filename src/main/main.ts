@@ -1111,7 +1111,11 @@ const youtubeReader = new YouTubeChatReader({
 /** What the YouTube reader was started with, so unrelated changes don't restart it. */
 let youtubeRunning = '';
 
-const kickServer = new KickWebhookServer(KICK_WEBHOOK_HOST, KICK_WEBHOOK_PORT);
+// The selftest can run beside a normal DGGr process that owns the tunnel port.
+const kickServer = new KickWebhookServer(
+  KICK_WEBHOOK_HOST,
+  process.env.DGG_SELFTEST && !app.isPackaged ? 0 : KICK_WEBHOOK_PORT,
+);
 const kickReader = new KickChatReader({
   request: kickRequest,
   onMessages: deliverExternalMessages,
@@ -2436,6 +2440,7 @@ app.whenReady().then(() => {
       installTarUpdate,
       tarAppArchiveIsFile,
       getMainWindow: primaryWindow,
+      getMainSocket: () => chatWindows.find((c) => c.main)?.socket,
       getChatWindows: () => liveChatWindows().map((c) => c.win),
       openNewWindow: () => openNewWindow()?.win ?? null,
       onSecondInstance,
@@ -2447,6 +2452,7 @@ app.whenReady().then(() => {
       loginFlow,
       background: () => background,
       settings: () => settings,
+      kickWebhookPort: () => kickServer.boundPort,
       getUploadWindow: () => {
         for (const chat of chatWindows) {
           const uploads = uploadsByChat.get(chat);

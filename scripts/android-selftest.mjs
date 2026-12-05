@@ -98,6 +98,11 @@ async function pickDevice() {
 // --- page access over the DevTools socket ---------------------------------------
 let ws = null;
 let msgId = 0;
+async function webViewPages() {
+  const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json();
+  return targets.filter((target) => target.type === 'page');
+}
+
 async function connectPage() {
   ws?.close();
   const pid = await (async () => {
@@ -108,8 +113,7 @@ async function connectPage() {
   adb('forward', `tcp:${CDP_PORT}`, `localabstract:webview_devtools_remote_${pid}`);
   let page;
   await waitFor(async () => {
-    const list = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json();
-    page = list.find((p) => p.type === 'page');
+    page = (await webViewPages()).find(({ url }) => /^https:\/\/localhost(?:\/|$)/.test(url));
     return !!page;
   }, 30000);
   ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -372,19 +376,79 @@ async function main() {
     (await pressBack(() => R("return !c.menus.get('emotes').visible"))) && resumed(),
   );
 
-  // Login sheet (opened, never submitted).
+  // Website login is offered first, with the existing ways to sign in still available.
   await R('b.auth.login(); return true');
+  const loginOptions = await R(`
+    const sheet = document.querySelector('.android-login-sheet');
+    if (!sheet) return {};
+    const tabs = [...sheet.querySelectorAll('.android-tab')];
+    const currentTab = () => tabs.find((tab) => tab.getAttribute('aria-pressed') === 'true')?.textContent;
+    const visible = (selector) => {
+      const element = sheet.querySelector(selector);
+      return !!element && !element.closest('[hidden]');
+    };
+    const button = sheet.querySelector('button[type="submit"]');
+    const website = currentTab() === 'Website' && button?.textContent === 'Open sign-in page';
+    tabs.find((tab) => tab.textContent === 'Login key')?.click();
+    const key = currentTab() === 'Login key' && visible('input[aria-label="Login key"]');
+    tabs.find((tab) => tab.textContent === 'Session cookies')?.click();
+    const cookies = currentTab() === 'Session cookies' && visible('input[placeholder="sid"]');
+    const qr = sheet.querySelector('.android-scan')?.textContent === 'Scan from desktop';
+    tabs.find((tab) => tab.textContent === 'Website')?.click();
+    return { website, key, cookies, qr };
+  `);
   check(
-    'login sheet offers Scan from desktop, a login key and cookies',
-    await waitFor(
-      () =>
-        R(
-          "const s = document.querySelector('.android-login-sheet'); return !!s && /Scan from desktop/.test(s.textContent) && /Login key/.test(s.textContent)",
-        ),
-      3000,
-    ),
+    'login sheet starts with website sign-in and offers a login key, session cookies and QR',
+    loginOptions.website && loginOptions.key && loginOptions.cookies && loginOptions.qr,
+    loginOptions,
   );
-  await wait(1000);
+
+  // A fresh emulator install can open and cancel the public login page as a guest.
+  // The test never selects a provider or enters any credentials.
+  if (serial.startsWith('emulator-')) {
+    const savedBefore = await R('return await b.auth.savedLogin()');
+    await R("document.querySelector('.android-login-sheet button[type=submit]')?.click(); return true");
+    const websiteLoginOpen = async () =>
+      (await webViewPages()).some(({ url }) => /^https:\/\/(?:www\.)?destiny\.gg\/login(?:[/?#]|$)/.test(url));
+    const opened = await waitFor(websiteLoginOpen, 12000);
+    // Report only exact app-authored messages, never text or URLs from the login page.
+    const loginErrors = [
+      'In-app sign-in needs an updated Android System WebView. You can use another sign-in method below.',
+      'Wait for the previous sign-in to close and try again.',
+      'In-app sign-in is unavailable.',
+      'Close the current sign-in before trying again.',
+      'This page can’t open inside DGGr. Choose another sign-in method.',
+      'Couldn’t load the sign-in page. Try again or use another sign-in method.',
+      'The sign-in page closed. Try again or use another sign-in method.',
+      'Couldn’t open in-app sign-in. Use another sign-in method.',
+      'Could not open destiny.gg sign-in.',
+      'Login failed.',
+    ];
+    const diagnostic = opened
+      ? undefined
+      : await R(`
+        const status = document.querySelector('.android-login-status')?.textContent;
+        return ${JSON.stringify(loginErrors)}.includes(status) ? status : status ? 'Unrecognized status' : 'No status';
+      `);
+    check('website sign-in opens the public login page in a separate WebView', opened, diagnostic);
+    if (opened) {
+      shell('input keyevent 4');
+      const sheetReady = await waitFor(
+        async () =>
+          !(await websiteLoginOpen()) &&
+          (await R(`
+            const sheet = document.querySelector('.android-login-sheet');
+            const button = sheet?.querySelector('button[type="submit"]');
+            return !!button && !button.disabled && button.textContent === 'Open sign-in page';
+          `)),
+        12000,
+      );
+      check(
+        'cancelling website sign-in returns to the login sheet without changing the saved login',
+        sheetReady && (await R('return await b.auth.savedLogin()')) === savedBefore,
+      );
+    }
+  }
   check(
     'back closes the login sheet',
     await pressBack(() => R("return !document.querySelector('.android-login-sheet')")),

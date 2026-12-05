@@ -42,12 +42,14 @@ final class DggCookieJar implements CookieJar {
      * and two jars alive at once could write over each other's saved cookies.
      */
     static synchronized DggCookieJar shared(Context context) {
-        if (shared == null) shared = new DggCookieJar(context.getApplicationContext());
+        if (shared == null) {
+            shared = new DggCookieJar(context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE));
+        }
         return shared;
     }
 
-    private DggCookieJar(Context context) {
-        prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    DggCookieJar(SharedPreferences prefs) {
+        this.prefs = prefs;
         load();
     }
 
@@ -84,19 +86,44 @@ final class DggCookieJar implements CookieJar {
         return out;
     }
 
-    /** Sets a persistent destiny.gg-wide cookie. */
-    synchronized void set(String name, String value, long days) {
-        Cookie c = new Cookie.Builder()
+    private static Cookie loginCookie(String name, String value, long days) {
+        Cookie.Builder builder = new Cookie.Builder()
                 .name(name)
                 .value(value)
                 .domain("destiny.gg")
                 .path("/")
                 .secure()
-                .httpOnly()
-                .expiresAt(System.currentTimeMillis() + days * 86_400_000L)
-                .build();
+                .httpOnly();
+        if (days > 0) builder.expiresAt(System.currentTimeMillis() + days * 86_400_000L);
+        return builder.build();
+    }
+
+    /** Sets a persistent destiny.gg-wide cookie. */
+    synchronized void set(String name, String value, long days) {
+        Cookie c = loginCookie(name, value, days);
         cookies.put(id(c), c);
         persist();
+    }
+
+    synchronized boolean replaceWebsiteSession(DggWebsiteSession session) {
+        Map<String, Cookie> previous = new LinkedHashMap<>(cookies);
+        cookies.values().removeIf(cookie -> "sid".equals(cookie.name()) || "rememberme".equals(cookie.name())
+                || KEY_COOKIE.equals(cookie.name()));
+        // A website sid is session-only. The remembered login renews it after a restart.
+        // WebView exports values without expiry; use the manual import bound for rememberme.
+        if (!session.sid.isEmpty()) {
+            Cookie c = loginCookie("sid", session.sid, 0);
+            cookies.put(id(c), c);
+        }
+        if (!session.rememberMe.isEmpty()) {
+            Cookie c = loginCookie("rememberme", session.rememberMe, 365);
+            cookies.put(id(c), c);
+        }
+        if (persist()) return true;
+        cookies.clear();
+        cookies.putAll(previous);
+        persist();
+        return false;
     }
 
     synchronized void remove(String... names) {
@@ -167,7 +194,7 @@ final class DggCookieJar implements CookieJar {
         }
     }
 
-    private void persist() {
+    private boolean persist() {
         JSONArray arr = new JSONArray();
         try {
             for (Cookie c : cookies.values()) {
@@ -184,9 +211,9 @@ final class DggCookieJar implements CookieJar {
                 arr.put(o);
             }
         } catch (Exception ignored) {
-            return;
+            return false;
         }
         // commit(), not apply(): a saved login must survive the app being killed right after.
-        prefs.edit().putString(PREFS_KEY, arr.toString()).commit();
+        return prefs.edit().putString(PREFS_KEY, arr.toString()).commit();
     }
 }

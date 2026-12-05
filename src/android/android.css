@@ -169,9 +169,13 @@ html.platform-android .login-card .link-btn {
   min-height: 48px;
   font-size: 1.05em;
 }
-.android-or {
-  margin: 10px 0;
-  text-align: center;
+.android-login-qr {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-strong);
+}
+.android-login-qr p {
+  margin: 8px 0 0;
 }
 .android-tabs {
   display: flex;
@@ -187,7 +191,7 @@ html.platform-android .login-card .link-btn {
   color: var(--text-muted);
   font: inherit;
 }
-.android-tab.active {
+.android-tab[aria-pressed='true'] {
   border-color: var(--accent);
   background: var(--bg-hover);
   color: var(--text-strong);

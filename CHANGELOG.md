@@ -4,6 +4,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Android users can sign in through the destiny.gg website inside DGGr. A website session enables settings sync and the whisper inbox.
+- The privacy policy describes what the Android sign-in window stores and when DGGr clears it.
+
 ## [3.6.0] - 2026-12-05
 
 ### Summary
