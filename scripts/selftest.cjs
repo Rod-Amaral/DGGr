@@ -1569,7 +1569,13 @@ module.exports = function selftest(ctx) {
             'return c.mainWindow.messages.some((m) => /^Kick chat: Kick didn’t accept your client ID or secret/.test(m.message))',
           )) &&
           !(await R("return c.mainWindow.messages.some((m) => m.message === 'forged')")),
-        { kickRefused, unsigned },
+        {
+          kickRefused,
+          unsigned,
+          kickStatus: (await R('return await window.dggDesktop.externalChats.status()')).find(
+            (st) => st.source === 'kick',
+          ),
+        },
       );
       // Kick sign-in, up to the browser: DGGr opens Kick's page (captured here, not opened) and
       // listens on 127.0.0.1:47821. This test plays the browser and answers "cancelled":
@@ -1640,7 +1646,9 @@ module.exports = function selftest(ctx) {
       const sendUi = await R(`const sent = [];
         const realBridge = c.bridge;
         // Saving the target would make the main process send back the real (signed-out) prefs.
+        const moderated = [];
         c.bridge = { ...realBridge, prefs: { ...realBridge.prefs, setExternalChats: () => {} }, externalChats: { ...realBridge.externalChats,
+          moderate: async (source, line) => { moderated.push([source, line]); return { ok: true, info: 'Banned troll on Kick.' }; },
           send: async (source, text) => { sent.push([source, text]); return { ok: true, message: { source, id: 'sent-' + sent.length, user: { name: 'Me', color: null }, text, timestamp: Date.now() } }; } } };
         const prefs = await realBridge.prefs.get();
         c.applyAppPrefs({ ...prefs, externalChats: { ...prefs.externalChats, powerUser: true,
@@ -1655,6 +1663,13 @@ module.exports = function selftest(ctx) {
         const echo = c.mainWindow.messages.find((m) => m.md5 === 'kick:sent-1');
         const commandRefused = c.send('/me waves') === true && sent.length === 2;
         const blocked = c.send('/help') === false;
+        const blockedHint = String(c.mainWindow.messages.at(-1)?.message ?? '');
+        // Kick moderation commands go to Kick (stubbed); the main process itself refuses without a Kick sign-in.
+        const modSent = c.send('/ban troll spam') === true;
+        await new Promise((r) => setTimeout(r, 50));
+        const modInfo = String(c.mainWindow.messages.at(-1)?.message ?? '');
+        const mainRefuses = await realBridge.externalChats.moderate('kick', '/ban troll');
+        const moderation = { modSent, moderated, modInfo, blockedHint, mainRefuses };
         key(true);
         const afterAll = { target: c.sendTarget(), icon: document.querySelector('#chat-input-wrap .send-target img')?.getAttribute('src') };
         // "All" while not logged in to destiny.gg: Kick's line is the one line, with DGGr's icon,
@@ -1692,9 +1707,20 @@ module.exports = function selftest(ctx) {
         const back = c.sendTarget();
         c.bridge = realBridge;
         c.applyAppPrefs(prefs);
-        return { merged, before, afterNext, cleared, sent, echo: echo && { type: echo.type, own: echo.isown, text: echo.message },
+        return { moderation, merged, before, afterNext, cleared, sent, echo: echo && { type: echo.type, own: echo.isown, text: echo.message },
           commandRefused, blocked, afterAll, back, hiddenAgain: document.querySelector('#chat-input-wrap .send-target').hidden };`);
       await R('return true');
+      check(
+        'power user: /ban, /timeout and /unban go to Kick while sending there; other commands are refused with the user’s shortcut and the Kick commands',
+        sendUi.moderation.modSent &&
+          JSON.stringify(sendUi.moderation.moderated) === JSON.stringify([['kick', '/ban troll spam']]) &&
+          /Kick: Banned troll/.test(sendUi.moderation.modInfo) &&
+          /Ctrl\+\./.test(sendUi.moderation.blockedHint) &&
+          /\/timeout <user> <minutes>/.test(sendUi.moderation.blockedHint) &&
+          sendUi.moderation.mainRefuses?.ok === false &&
+          /off|Sign in/.test(sendUi.moderation.mainRefuses?.error ?? ''),
+        sendUi.moderation,
+      );
       check(
         'power user: the target icon, Ctrl+. and Ctrl+Shift+. pick where messages go; Kick gets plain lines, commands stay on destiny.gg; “All” shows one line with DGGr’s icon',
         sendUi.before.visible &&

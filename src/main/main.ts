@@ -72,6 +72,8 @@ import { KickChatReader, type KickRequest } from './kick-chat';
 import { KickWebhookServer } from './kick-webhook-server';
 import { freshToken, GOOGLE_OAUTH, KICK_OAUTH, signIn, type AuthDeps } from './external-auth';
 import { checkText, sendToKick, sendToYouTube, type SendResult } from './external-send';
+import { kickModerate, type ModerationResult } from './kick-moderation';
+import { KICK_MODERATION_HELP, parseKickModeration } from '../shared/kick-moderation';
 import { kickOwnChannel, youtubeOwnBroadcast } from './own-channel';
 import { KeyStore } from './key-store';
 import { isReleaseTag } from '../renderer/core/releases';
@@ -967,6 +969,21 @@ async function externalSend(source: ExternalSourceId, raw: string): Promise<Send
   return sendToYouTube(kickRequest, auth.token, chatId, checked.text, auth.account, Date.now());
 }
 
+/** A Kick moderation command (/ban, /timeout, /unban) as the signed-in user, in the chat being read. */
+async function externalModerate(source: ExternalSourceId, line: string): Promise<ModerationResult> {
+  const chats = settings.externalChats;
+  if (source !== 'kick') return { ok: false, error: 'Only Kick moderation commands are supported.' };
+  if (!chats.powerUser || !chats.kick.show || !chats.kick.send) return { ok: false, error: 'Sending to Kick is off.' };
+  const command = parseKickModeration(line);
+  if (!command) return { ok: false, error: KICK_MODERATION_HELP };
+  if ('error' in command) return { ok: false, error: command.error };
+  const auth = await sendToken('kick');
+  if (!auth) return { ok: false, error: 'Sign in to Kick in Settings › Power user to moderate there.' };
+  const broadcaster = kickReader.broadcaster;
+  if (broadcaster === null) return { ok: false, error: 'Kick chat isn’t connected yet, so nothing was done there.' };
+  return kickModerate(kickRequest, auth.token, broadcaster, command);
+}
+
 function setExternalChats(value: unknown): void {
   const next = parseExternalChats(value);
   if (JSON.stringify(next) === JSON.stringify(settings.externalChats)) return;
@@ -1821,6 +1838,11 @@ function registerIpc(): void {
     const s = sourceArg(source);
     if (!fromChatUi(event) || !s || typeof text !== 'string') return { ok: false, error: 'Unknown chat.' };
     return externalSend(s, text);
+  });
+  ipcMain.handle(IPC.externalModerate, async (event, source: unknown, line: unknown) => {
+    const s = sourceArg(source);
+    if (!fromChatUi(event) || !s || typeof line !== 'string') return { ok: false, error: 'Unknown chat.' };
+    return externalModerate(s, line);
   });
   ipcMain.handle(IPC.externalKeysRemove, (event, source: unknown) => {
     if (!fromChatUi(event)) return false;

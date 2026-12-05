@@ -74,6 +74,7 @@ export const IPC = {
   externalSignOut: 'dgg:external-sign-out',
   externalSignInCancel: 'dgg:external-sign-in-cancel',
   externalSend: 'dgg:external-send',
+  externalModerate: 'dgg:external-moderate',
 } as const;
 
 /** Events the main process forwards from the chat websocket. */
@@ -290,6 +291,8 @@ export interface DesktopBridge {
       source: ExternalSourceId,
       text: string,
     ): Promise<{ ok: boolean; error?: string; message?: ExternalChatMessage | null }>;
+    /** A Kick moderation command (/ban, /timeout, /unban) as the signed-in user; `info` says what was done. */
+    moderate(source: ExternalSourceId, line: string): Promise<{ ok: boolean; error?: string; info?: string }>;
   };
   upload: {
     /** Open the chosen file host in an upload window. */

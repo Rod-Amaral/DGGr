@@ -45,7 +45,7 @@ export const KICK_OAUTH: OAuthProvider = {
   name: 'Kick',
   authorizeUrl: 'https://id.kick.com/oauth/authorize',
   tokenUrl: 'https://id.kick.com/oauth/token',
-  scopes: ['user:read', 'channel:read', 'chat:write', 'events:subscribe'],
+  scopes: ['user:read', 'channel:read', 'chat:write', 'events:subscribe', 'moderation:ban'],
   extraParams: {},
   port: Number(new URL(KICK_REDIRECT_URI).port),
   redirectUri: () => KICK_REDIRECT_URI,

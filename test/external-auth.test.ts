@@ -45,7 +45,7 @@ describe('browser sign-in', () => {
       response_type: 'code',
       client_id: 'cid',
       redirect_uri: 'http://localhost:47821/callback',
-      scope: 'user:read channel:read chat:write events:subscribe',
+      scope: 'user:read channel:read chat:write events:subscribe moderation:ban',
       state: 'st',
       code_challenge: 'ch',
       code_challenge_method: 'S256',

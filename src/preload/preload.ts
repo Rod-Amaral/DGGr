@@ -101,6 +101,8 @@ const bridge: DesktopBridge = {
       (await ipcRenderer.invoke(IPC.externalSignOut, String(source))) === true,
     send: (source: ExternalSourceId, text: string) =>
       ipcRenderer.invoke(IPC.externalSend, String(source), String(text)),
+    moderate: (source: ExternalSourceId, line: string) =>
+      ipcRenderer.invoke(IPC.externalModerate, String(source), String(line)),
   },
   upload: {
     open: () => ipcRenderer.send(IPC.uploadOpen),

@@ -13,6 +13,7 @@ import {
   normalizeExternalMessage,
   sendableSources,
   parseExternalStatus,
+  shortcutLabel,
   shownSources,
   SOURCE_LABELS,
   type ExternalChatPrefs,
@@ -21,6 +22,7 @@ import {
   type SendTarget,
 } from '../shared/external-chats';
 import type { AppPrefs, ClientConfig, DesktopBridge } from '../shared/ipc';
+import { isKickModerationCommand, KICK_MODERATION_HELP } from '../shared/kick-moderation';
 import { Api } from './core/api';
 import {
   adminHelp,
@@ -539,6 +541,15 @@ export class Chat implements RenderContext {
         }
       }),
     );
+  }
+
+  /** /ban, /timeout or /unban while sending to Kick: done on Kick as the signed-in user. */
+  private async moderateKick(line: string): Promise<void> {
+    const api = this.bridge.externalChats;
+    if (!api) return;
+    const result = await api.moderate('kick', line).catch(() => ({ ok: false, error: 'Something went wrong.' }));
+    if (result.ok) this.info(`Kick: ${'info' in result && result.info ? result.info : 'done.'}`);
+    else this.error(`Kick: ${result.error ?? 'nothing was done.'}`, this.mainWindow);
   }
 
   /** The chats other than destiny.gg that "All" sends to. */
@@ -1674,8 +1685,18 @@ export class Chat implements RenderContext {
     if (target !== 'dgg') {
       const vote = this.poll.isStarted() && this.poll.isVoteFormat(textOnly);
       if (slash && !isMe) {
+        if (target === 'kick' && isKickModerationCommand(slash)) {
+          void this.moderateKick(raw);
+          this.input.history.add(raw);
+          return true;
+        }
         if (target !== 'all') {
-          this.error('Commands only work in destiny.gg chat. Press Ctrl+. to switch to destiny.gg.');
+          const key = this.externalChats.shortcuts.nextChat;
+          const how = key
+            ? `Press ${shortcutLabel(key)} to switch to destiny.gg.`
+            : 'Switch the send target to destiny.gg.';
+          const kick = target === 'kick' ? ` ${KICK_MODERATION_HELP}` : '';
+          this.error(`Commands only work in destiny.gg chat. ${how}${kick}`);
           return false;
         }
         // "All": the command goes to destiny.gg only, below.

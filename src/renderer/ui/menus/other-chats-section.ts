@@ -52,7 +52,7 @@ const KICK_GUIDE: GuidePart[][] = [
     { b: 'Write to Chat feed' },
     ' and ',
     { b: 'Subscribe to events' },
-    '. “Read user information” is always on. Leave the rest off.',
+    '. To use /ban, /timeout and /unban in Kick chat, also tick the permission to ban users. “Read user information” is always on. Leave the rest off.',
   ],
   [
     'Create the app. Copy its ',
