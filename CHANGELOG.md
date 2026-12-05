@@ -16,6 +16,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Desktop, power users: a Kick or Google sign-in waiting for your browser can be stopped with Cancel sign-in.
 - Desktop, power users: a message sent to all chats at once shows as one line with DGGr's icon, instead of one line per chat.
 - Desktop, power users: the shortcuts for choosing where to send can be changed or turned off in Settings › Power user › Shortcuts.
+- Desktop, power users: "My channel" (Kick) and "My stream" (YouTube) read your own chat after you sign in, without typing it; for YouTube, DGGr finds your live stream and checks every 5 minutes while you're not live.
 - Desktop, power users: when Kick or YouTube chat is on but can't start yet (no keys, channel or stream), Settings says what's missing right away, including just after DGGr starts.
 - Desktop, power users: Settings › Power user has a step-by-step guide for creating your Kick and YouTube keys, with buttons that open the right pages and a Copy button for Kick's redirect URL.
 - Android: the message you were writing is still there if Android closed DGGr while you were in another app.

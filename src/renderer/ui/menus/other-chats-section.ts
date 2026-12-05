@@ -91,7 +91,9 @@ const KICK_GUIDE: GuidePart[][] = [
   [
     'Enter the ',
     { b: 'Channel' },
-    ' below and tick Show Kick chat. The status says “Subscribed…” and turns green when the first message arrives. Next time, just start the tunnel (step 9) and open DGGr.',
+    ' below (or choose ',
+    { b: 'My channel' },
+    ' once you’ve signed in, step 12) and tick Show Kick chat. The status says “Subscribed…” and turns green when the first message arrives. Next time, just start the tunnel (step 9) and open DGGr.',
   ],
   [
     { b: 'To send messages:' },
@@ -128,7 +130,13 @@ const YOUTUBE_GUIDE: GuidePart[][] = [
     { b: 'Restrict key' },
     ' under API restrictions and tick only YouTube Data API v3. A leaked key then can’t be used for anything else.',
   ],
-  ['Paste a live stream’s link into ', { b: 'Stream' }, ', press Enter, and tick Show YouTube chat.'],
+  [
+    'Paste a live stream’s link into ',
+    { b: 'Stream' },
+    ', press Enter, and tick Show YouTube chat. Streaming yourself? Choose ',
+    { b: 'My stream' },
+    ' after signing in with Google (next step): DGGr finds your live stream on its own.',
+  ],
   [
     { b: 'To send messages:' },
     ' set up the ',
@@ -183,6 +191,18 @@ export class OtherChatsSection {
     youtube: h('button', { class: 'btn', type: 'button', name: 'app-youtube-sign' }),
   };
   private accounts: AppPrefs['externalAccounts'] = {};
+  private readonly modeInputs: Record<ExternalSourceId, { mine: HTMLInputElement; other: HTMLInputElement }> = {
+    kick: {
+      mine: h('input', { type: 'radio', name: 'app-kick-mode', value: 'mine' }),
+      other: h('input', { type: 'radio', name: 'app-kick-mode', value: 'channel' }),
+    },
+    youtube: {
+      mine: h('input', { type: 'radio', name: 'app-youtube-mode', value: 'mine' }),
+      other: h('input', { type: 'radio', name: 'app-youtube-mode', value: 'stream' }),
+    },
+  };
+  /** The channel/stream field, shown only for "Another channel/stream". */
+  private readonly targetRow: Record<ExternalSourceId, HTMLElement | null> = { kick: null, youtube: null };
   private readonly keyInputs: KeyInput[] = [];
   private readonly status: Record<ExternalSourceId, HTMLElement> = {
     kick: h('p', { class: 'muted small other-chats-status', role: 'status' }),
@@ -222,7 +242,12 @@ export class OtherChatsSection {
         'kick',
         'Kick',
         this.showKick,
-        h('label', { class: 'setting text' }, h('span', null, 'Channel'), this.kickChannel),
+        h(
+          'div',
+          null,
+          this.modeChoice('kick', 'My channel (needs Kick sign-in)', 'Another channel'),
+          (this.targetRow.kick = h('label', { class: 'setting text' }, h('span', null, 'Channel'), this.kickChannel)),
+        ),
         [
           ['kickClientId', 'Client ID'],
           ['kickClientSecret', 'Client secret'],
@@ -236,7 +261,13 @@ export class OtherChatsSection {
         h(
           'div',
           null,
-          h('label', { class: 'setting text' }, h('span', null, 'Stream'), this.youtubeStream),
+          this.modeChoice('youtube', 'My stream (needs Google sign-in)', 'Another stream'),
+          (this.targetRow.youtube = h(
+            'label',
+            { class: 'setting text' },
+            h('span', null, 'Stream'),
+            this.youtubeStream,
+          )),
           h(
             'label',
             {
@@ -304,6 +335,13 @@ export class OtherChatsSection {
       k.input.placeholder = this.saved.has(k.field) ? 'Saved (type to replace)' : 'Not set';
     }
     this.pollSelect.value = String(this.prefs.youtube.pollSeconds);
+    for (const source of ['kick', 'youtube'] as const) {
+      const mine = this.prefs[source].mode === 'mine';
+      this.modeInputs[source].mine.checked = mine;
+      this.modeInputs[source].other.checked = !mine;
+      const row = this.targetRow[source];
+      if (row) row.hidden = mine;
+    }
     for (const which of ['nextChat', 'allChats'] as const) {
       if (this.recording !== which) this.shortcutKeys[which].textContent = shortcutLabel(this.prefs.shortcuts[which]);
     }
@@ -556,6 +594,25 @@ export class OtherChatsSection {
       h('div', { class: 'setting other-chats-actions' }, save, remove),
       h('div', { class: 'setting other-chats-actions' }, this.signButton[source], this.account[source]),
       this.status[source],
+    );
+  }
+
+  /** "My channel/stream" or another one, by name. */
+  private modeChoice(source: ExternalSourceId, mineLabel: string, otherLabel: string): HTMLElement {
+    const { mine, other } = this.modeInputs[source];
+    const set = () => {
+      const mode = mine.checked ? 'mine' : source === 'kick' ? 'channel' : 'stream';
+      this.update({ [source]: { ...this.prefs[source], mode } } as Partial<ExternalChatPrefs>);
+      const row = this.targetRow[source];
+      if (row) row.hidden = mine.checked;
+    };
+    mine.addEventListener('change', set);
+    other.addEventListener('change', set);
+    return h(
+      'div',
+      { class: 'setting mode-choice' },
+      h('label', null, mine, h('span', null, mineLabel)),
+      h('label', null, other, h('span', null, otherLabel)),
     );
   }
 

@@ -72,6 +72,7 @@ import { KickChatReader, type KickRequest } from './kick-chat';
 import { KickWebhookServer } from './kick-webhook-server';
 import { freshToken, GOOGLE_OAUTH, KICK_OAUTH, signIn, type AuthDeps } from './external-auth';
 import { checkText, sendToKick, sendToYouTube, type SendResult } from './external-send';
+import { kickOwnChannel, youtubeOwnBroadcast } from './own-channel';
 import { KeyStore } from './key-store';
 import { isReleaseTag } from '../renderer/core/releases';
 import { PORTABLE_FAILURE_ARG } from './portable-worker';
@@ -906,6 +907,7 @@ async function externalSignIn(source: ExternalSourceId): Promise<{ ok: boolean; 
     accountNames.set(source, result.tokens.account);
     buildMenu();
     broadcast(IPC.prefsChanged, appPrefs());
+    reconcileExternalChats(source); // "My channel/stream" can start now
     return { ok: true };
   } finally {
     signingIn = null;
@@ -919,6 +921,7 @@ function externalSignOut(source: ExternalSourceId): boolean {
     accountNames.delete(source);
     buildMenu();
     broadcast(IPC.prefsChanged, appPrefs());
+    reconcileExternalChats(source);
   }
   return ok;
 }
@@ -1082,34 +1085,75 @@ function reconcileExternalChats(keysChanged: ExternalSourceId | null = null): vo
 let youtubeCheck = 0;
 let kickCheck = 0;
 
+/** "My stream": DGGr looks for the user's live broadcast again this often (1 quota unit each). */
+const OWN_STREAM_CHECK_MS = 5 * 60_000;
+let youtubeOwnTimer: ReturnType<typeof setTimeout> | null = null;
+
+function stopYouTube(status: ExternalStatus['state'], detail: string): void {
+  youtubeReader.stop();
+  youtubeRunning = '';
+  setExternalStatus({ source: 'youtube', state: status, detail });
+}
+
 async function reconcileYouTube(keysChanged: boolean): Promise<void> {
   const check = ++youtubeCheck;
+  if (youtubeOwnTimer) clearTimeout(youtubeOwnTimer);
+  youtubeOwnTimer = null;
   const yt = settings.externalChats.youtube;
   const wanted = settings.externalChats.powerUser && yt.show;
   const key = wanted ? await keyStore().get('youtubeApiKey') : null;
   if (check !== youtubeCheck) return;
-  const ready = wanted && yt.mode === 'stream' && !!yt.stream && !!key;
-  if (!ready || !key) {
-    // Not startable: stop, and always say what's missing (also on the first check at startup,
-    // which an "unchanged" early return used to skip).
-    youtubeReader.stop();
-    youtubeRunning = '';
-    setExternalStatus({
-      source: 'youtube',
-      state: 'off',
-      detail: !wanted
-        ? ''
-        : !key
-          ? 'Add your YouTube API key in Settings › Power user.'
-          : 'Choose a YouTube stream in Settings › Power user.',
-    });
+  const mine = yt.mode === 'mine';
+  const missing = !wanted
+    ? ''
+    : !key
+      ? 'Add your YouTube API key in Settings › Power user.'
+      : mine
+        ? keyStore().signedIn().includes('youtube')
+          ? ''
+          : 'Sign in with Google in Settings › Power user to read your own stream.'
+        : yt.stream
+          ? ''
+          : 'Choose a YouTube stream in Settings › Power user.';
+  if (!wanted || !key || missing) {
+    // Not startable: stop, and always say what's missing (also on the first check at startup).
+    stopYouTube('off', missing);
     return;
   }
-  const signature = `${yt.stream}|${yt.pollSeconds}`;
+  let videoId = yt.stream;
+  if (mine) {
+    // Look again later: catches going live, and the next stream after this one ends.
+    const again = () => {
+      youtubeOwnTimer = setTimeout(() => void reconcileYouTube(false), OWN_STREAM_CHECK_MS);
+    };
+    const auth = await sendToken('youtube');
+    if (check !== youtubeCheck) return;
+    if (!auth)
+      return stopYouTube(
+        'error',
+        'Your Google sign-in has expired. Sign in with Google again in Settings › Power user.',
+      );
+    const own = await youtubeOwnBroadcast(kickRequest, auth.token);
+    if (check !== youtubeCheck) return;
+    again();
+    if ('error' in own) return stopYouTube('error', own.error);
+    if ('none' in own) {
+      return stopYouTube('waiting', 'You’re not live on YouTube right now. DGGr checks again every 5 minutes.');
+    }
+    videoId = own.videoId;
+  }
+  const signature = `${videoId}|${yt.pollSeconds}`;
   if (signature === youtubeRunning && !keysChanged && youtubeReader.running) return;
   youtubeReader.stop();
   youtubeRunning = signature;
-  youtubeReader.start({ videoId: yt.stream, apiKey: key, minIntervalMs: yt.pollSeconds * 1000 });
+  youtubeReader.start({ videoId, apiKey: key, minIntervalMs: yt.pollSeconds * 1000 });
+}
+
+function stopKick(status: ExternalStatus['state'], detail: string): void {
+  kickReader.stop();
+  kickRunning = '';
+  kickServer.stop();
+  setExternalStatus({ source: 'kick', state: status, detail });
 }
 
 async function reconcileKick(keysChanged: boolean): Promise<void> {
@@ -1119,25 +1163,35 @@ async function reconcileKick(keysChanged: boolean): Promise<void> {
   const clientId = wanted ? await keyStore().get('kickClientId') : null;
   const clientSecret = wanted ? await keyStore().get('kickClientSecret') : null;
   if (check !== kickCheck) return;
-  // "My channel" needs Kick sign-in (phase 4); until then the channel is always the one typed in.
-  const ready = wanted && !!kick.channel && !!clientId && !!clientSecret;
-  if (!ready || !clientId || !clientSecret) {
+  const mine = kick.mode === 'mine';
+  const missing = !wanted
+    ? ''
+    : !clientId || !clientSecret
+      ? 'Add your Kick client ID and secret in Settings › Power user.'
+      : mine
+        ? keyStore().signedIn().includes('kick')
+          ? ''
+          : 'Sign in to Kick in Settings › Power user to read your own channel.'
+        : kick.channel
+          ? ''
+          : 'Choose a Kick channel in Settings › Power user.';
+  if (!wanted || !clientId || !clientSecret || missing) {
     // Not startable: stop, and always say what's missing (also on the first check at startup).
-    kickReader.stop();
-    kickRunning = '';
-    kickServer.stop();
-    setExternalStatus({
-      source: 'kick',
-      state: 'off',
-      detail: !wanted
-        ? ''
-        : !clientId || !clientSecret
-          ? 'Add your Kick client ID and secret in Settings › Power user.'
-          : 'Choose a Kick channel in Settings › Power user.',
-    });
+    stopKick('off', missing);
     return;
   }
-  const signature = kick.channel;
+  let channel = kick.channel;
+  if (mine) {
+    const auth = await sendToken('kick');
+    if (check !== kickCheck) return;
+    if (!auth)
+      return stopKick('error', 'Your Kick sign-in has expired. Sign in to Kick again in Settings › Power user.');
+    const own = await kickOwnChannel(kickRequest, auth.token);
+    if (check !== kickCheck) return;
+    if ('error' in own) return stopKick('error', own.error);
+    channel = own.slug;
+  }
+  const signature = channel;
   if (signature === kickRunning && !keysChanged && kickReader.running) return;
   kickReader.stop();
   kickRunning = signature;
@@ -1147,7 +1201,7 @@ async function reconcileKick(keysChanged: boolean): Promise<void> {
     setExternalStatus({ source: 'kick', state: 'error', detail: problem });
     return;
   }
-  kickReader.start({ channel: kick.channel, clientId, clientSecret });
+  kickReader.start({ channel, clientId, clientSecret });
 }
 
 const PREF_KEYS: readonly AppPrefKey[] = [
@@ -2197,6 +2251,7 @@ app.on('before-quit', () => {
   for (const c of liveChatWindows()) c.socket.disconnect();
   // Power-user chats. Kick's subscription stays if the quit is faster than its removal;
   // the next start reuses it, and Kick drops subscriptions whose webhook keeps failing.
+  if (youtubeOwnTimer) clearTimeout(youtubeOwnTimer);
   youtubeReader.stop();
   kickReader.stop();
   kickServer.stop();

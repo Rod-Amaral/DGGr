@@ -1359,6 +1359,22 @@ module.exports = function selftest(ctx) {
         'power user: “Send messages here” for Kick is saved',
         await waitFor(() => settings().externalChats.kick.send === true, 3000),
       );
+      // "My channel" without a Kick sign-in: the channel field hides and the status says to sign in.
+      await R(`${inSettings('input[name=app-kick-mode][value=mine]')}.click(); return true`);
+      await waitFor(() => settings().externalChats.kick.mode === 'mine', 3000);
+      const mineUi = await R(
+        `return { hidden: ${inSettings('input[name=app-kick-channel]')}.closest('label').hidden }`,
+      );
+      await R(`${inSettings('input[name=app-kick-mode][value=channel]')}.click(); return true`);
+      await waitFor(() => settings().externalChats.kick.mode === 'channel', 3000);
+      const otherUi = await R(
+        `return { hidden: ${inSettings('input[name=app-kick-channel]')}.closest('label').hidden }`,
+      );
+      check(
+        'power user: “My channel” hides the channel field; “Another channel” brings it back',
+        mineUi.hidden === true && otherUi.hidden === false,
+        { mineUi, otherUi },
+      );
       check(
         'power user: Kick turned on without keys says what’s missing, in Settings too',
         kickMissing &&
@@ -3189,7 +3205,7 @@ function restartPhase(ctx, phase) {
       );
       // Power-user chats and one of the user's own keys (fake): both must survive.
       await R(
-        "window.dggDesktop.prefs.setExternalChats({ powerUser: true, kick: { show: true, send: false, mode: 'channel', channel: 'destiny' }, youtube: { show: false, send: false, mode: 'stream', stream: 'dQw4w9WgXcQ', pollSeconds: 20 }, sendTarget: 'all', shortcuts: { nextChat: 'F8', allChats: '' } }); return true",
+        "window.dggDesktop.prefs.setExternalChats({ powerUser: true, kick: { show: true, send: false, mode: 'channel', channel: 'destiny' }, youtube: { show: false, send: false, mode: 'mine', stream: 'dQw4w9WgXcQ', pollSeconds: 20 }, sendTarget: 'all', shortcuts: { nextChat: 'F8', allChats: '' } }); return true",
       );
       check(
         'saved a power-user key (fake)',
@@ -3391,6 +3407,7 @@ function restartPhase(ctx, phase) {
         prefs.externalChats.kick.channel === 'destiny' &&
         prefs.externalChats.youtube.stream === 'dQw4w9WgXcQ' &&
         prefs.externalChats.youtube.pollSeconds === 20 &&
+        prefs.externalChats.youtube.mode === 'mine' &&
         prefs.externalChats.sendTarget === 'all' &&
         prefs.externalChats.shortcuts?.nextChat === 'F8' &&
         prefs.externalChats.shortcuts?.allChats === '' &&
