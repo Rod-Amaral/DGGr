@@ -99,24 +99,26 @@ async function pickDevice() {
 let ws = null;
 let msgId = 0;
 async function webViewPages() {
-  const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json();
+  const targets = await (
+    await fetch(`http://127.0.0.1:${CDP_PORT}/json`, { signal: AbortSignal.timeout(3000) })
+  ).json();
   return targets.filter((target) => target.type === 'page');
 }
 
 async function connectPage() {
   ws?.close();
-  const pid = await (async () => {
-    let p = '';
-    await waitFor(() => (p = shell(`pidof ${APP}`)), 20000);
-    return p;
-  })();
+  let pid = '';
+  if (!(await waitFor(() => (pid = shell(`pidof ${APP}`)), 20000))) {
+    throw new Error('DGGr did not start a process on the test device');
+  }
   adb('forward', `tcp:${CDP_PORT}`, `localabstract:webview_devtools_remote_${pid}`);
   let page;
-  await waitFor(async () => {
+  const ready = await waitFor(async () => {
     page = (await webViewPages()).find(({ url }) => /^https:\/\/localhost(?:\/|$)/.test(url));
-    return !!page;
+    return !!page?.webSocketDebuggerUrl;
   }, 30000);
-  ws = new WebSocket(page.webSocketDebuggerUrl);
+  if (!ready) throw new Error('DGGr’s chat WebView did not expose a DevTools target');
+  ws = new WebSocket(page.webSocketDebuggerUrl, { handshakeTimeout: 5000 });
   await new Promise((res, rej) => {
     ws.once('open', res);
     ws.once('error', rej);
@@ -126,23 +128,25 @@ async function connectPage() {
 
 /** Runs an async function body in the page; `c` is the chat, `b` the bridge. Times out after 15 s. */
 function evaluate(body, timeout = 15000) {
+  const socket = ws;
+  if (socket?.readyState !== WebSocket.OPEN) return Promise.reject(new Error('page did not answer'));
   const id = ++msgId;
   const expression = `(async () => { const c = window.__dggChat; const b = window.dggDesktop; ${body} })()`;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      ws.off('message', onMessage);
+      socket.off('message', onMessage);
       reject(new Error('page did not answer'));
     }, timeout);
     const onMessage = (raw) => {
       const msg = JSON.parse(raw);
       if (msg.id !== id) return;
       clearTimeout(timer);
-      ws.off('message', onMessage);
+      socket.off('message', onMessage);
       if (msg.result?.exceptionDetails) reject(new Error(msg.result.exceptionDetails.text));
       else resolve(msg.result?.result?.value);
     };
-    ws.on('message', onMessage);
-    ws.send(
+    socket.on('message', onMessage);
+    socket.send(
       JSON.stringify({
         id,
         method: 'Runtime.evaluate',
@@ -205,13 +209,18 @@ async function R(body) {
   }
 }
 
-/** Android back, then wait; the first press may only close the on-screen keyboard. */
-async function pressBack(until) {
-  for (let i = 0; i < 2; i += 1) {
-    shell('input keyevent 4');
-    if (await waitFor(until, 2500)) return true;
-  }
-  return false;
+/** Send one Android Back only while the intended layer owns the foreground. */
+async function pressBack(before, after) {
+  const ready = await waitFor(
+    async () =>
+      resumed() &&
+      (await evaluate(`return document.hasFocus() && typeof window.__dggBack === 'function' && (${before});`, 2000)),
+    5000,
+  );
+  if (!ready) return false;
+  shell('input keyevent KEYCODE_BACK');
+  // A second key can close another layer or leave DGGr if the first key already worked.
+  return waitFor(async () => resumed() && (await evaluate(`return ${after};`, 2000)), 6000);
 }
 
 const user = (nick, extra = {}) =>
@@ -357,24 +366,32 @@ async function main() {
   );
 
   // Back gesture: closes one layer at a time.
-  await R("c.menus.toggle('emotes'); return true");
-  await waitFor(() => R("return c.menus.get('emotes').visible"), 3000);
-  await wait(1000);
+  const emoteSheet = "c.menus.get('emotes').visible";
+  const emotePreview = "c.menus.get('emote-tooltip').visible";
+  const noDialog =
+    "!c.updates.dialogOpen && c.layout.loginScreen.hidden && !document.querySelector('.android-login-sheet')";
+  await R("c.menus.get('emotes').show(); return true");
+  const emotesReady = await waitFor(
+    () => evaluate(`return ${emoteSheet} && !!document.querySelector('[data-menu=emotes] .emote-item .emote');`, 2000),
+    5000,
+  );
+  if (!emotesReady) throw new Error('The emote sheet did not open with an emote to preview');
   const previewOpen = await R(`
     const emote = document.querySelector('[data-menu=emotes] .emote-item .emote');
     emote?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    return c.menus.get('emote-tooltip').visible;
+    return ${emotePreview};
   `);
-  check(
-    'back closes the emote preview and keeps its sheet open',
+  const previewClosed =
     previewOpen &&
-      (await pressBack(() => R("return !c.menus.get('emote-tooltip').visible"))) &&
-      (await R("return c.menus.get('emotes').visible")),
+    (await pressBack(`${emotePreview} && ${emoteSheet} && ${noDialog}`, `!${emotePreview} && ${emoteSheet}`));
+  check('back closes the emote preview and keeps its sheet open', previewClosed, { previewOpen });
+  if (!previewClosed) throw new Error('Back did not leave the emote sheet open with its preview closed');
+  const sheetClosed = await pressBack(
+    `!${emotePreview} && ${emoteSheet} && ${noDialog}`,
+    `!${emotePreview} && !${emoteSheet}`,
   );
-  check(
-    'back closes the emote sheet and keeps the app open',
-    (await pressBack(() => R("return !c.menus.get('emotes').visible"))) && resumed(),
-  );
+  check('back closes the emote sheet and keeps the app open', sheetClosed);
+  if (!sheetClosed) throw new Error('Back did not leave the chat in the foreground with its emote sheet closed');
 
   // Website login is offered first, with the existing ways to sign in still available.
   await R('b.auth.login(); return true');
@@ -451,7 +468,10 @@ async function main() {
   }
   check(
     'back closes the login sheet',
-    await pressBack(() => R("return !document.querySelector('.android-login-sheet')")),
+    await pressBack(
+      "!!document.querySelector('.android-login-sheet')",
+      "!document.querySelector('.android-login-sheet')",
+    ),
   );
 
   // Default: no background connection.
@@ -844,8 +864,11 @@ async function main() {
       4000,
     ),
   );
-  const closed = await pressBack(() => R("return !document.querySelector('.update-dialog')"));
-  check('updates: back closes the pop-up and keeps the app open', closed && resumed());
+  const closed = await pressBack(
+    "c.updates.dialogOpen && !document.querySelector('.android-login-sheet')",
+    '!c.updates.dialogOpen',
+  );
+  check('updates: back closes the pop-up and keeps the app open', closed);
   check('updates: the pop-up is remembered', (await R('return (await b.prefs.get()).releaseNotified')) === 'v99.0.0');
   // Leaving and coming back right after a lookup doesn't ask GitHub again (rate limit, shared mobile IPs).
   const beforeReturn = await R('return window.__releaseTest.requests');

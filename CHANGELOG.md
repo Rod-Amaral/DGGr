@@ -17,6 +17,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Editing a built-in skin in an extra window keeps the copy active there and preserves the main window’s skin choice.
 - Kick chat recovers when it is turned off or restarted while a subscription is being created or removed.
 - YouTube chat clears the previous send target and moderation names when a stream ends or changes.
+- The Android self-test verifies one layer per Back press and reports when the chat WebView is unavailable.
 
 ## [3.6.0] - 2026-12-05
 
