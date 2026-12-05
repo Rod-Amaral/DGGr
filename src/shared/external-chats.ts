@@ -57,7 +57,18 @@ export interface ExternalChatPrefs {
   youtube: YouTubeChatPrefs;
   /** Where the message box sends: one chat, or all that can be sent to. */
   sendTarget: SendTarget;
+  /** Keyboard shortcuts for choosing where to send ('' = off). */
+  shortcuts: SendShortcuts;
 }
+
+export interface SendShortcuts {
+  /** Send to the next chat (default Ctrl+.). */
+  nextChat: string;
+  /** "All" on/off (default Ctrl+Shift+.). */
+  allChats: string;
+}
+
+export const DEFAULT_SHORTCUTS: SendShortcuts = { nextChat: 'Ctrl+Period', allChats: 'Ctrl+Shift+Period' };
 
 export type SendTarget = ChatSourceId | 'all';
 
@@ -69,6 +80,7 @@ export const DEFAULT_EXTERNAL_CHATS: ExternalChatPrefs = {
   kick: { show: false, send: false, mode: 'channel', channel: '' },
   youtube: { show: false, send: false, mode: 'stream', stream: '', pollSeconds: 10 },
   sendTarget: 'dgg',
+  shortcuts: DEFAULT_SHORTCUTS,
 };
 
 /** Kick channel slugs: letters, digits, `_` and `-`; the public API allows 25 characters. */
@@ -168,7 +180,125 @@ export function parseExternalChats(value: unknown): ExternalChatPrefs {
     sendTarget: ['dgg', 'kick', 'youtube', 'all'].includes(saved.sendTarget as string)
       ? (saved.sendTarget as SendTarget)
       : d.sendTarget,
+    shortcuts: parseShortcuts(saved.shortcuts),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard shortcuts
+// ---------------------------------------------------------------------------
+// Stored by physical key (KeyboardEvent.code), so a shortcut means the same key on any
+// layout: "Ctrl+Shift+Period". Modifiers always in this order: Ctrl, Alt, Shift, Meta.
+
+const KEY_CODE =
+  /^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4])|Numpad[0-9]|Period|Comma|Slash|Backslash|Semicolon|Quote|BracketLeft|BracketRight|Minus|Equal|Backquote|IntlBackslash|Arrow(Up|Down|Left|Right)|Space|Home|End|PageUp|PageDown|Insert|Delete)$/;
+const SHORTCUT = /^(Ctrl\+)?(Alt\+)?(Shift\+)?(Meta\+)?([A-Za-z0-9]+)$/;
+
+/** Keys DGGr already uses (copy and paste, zoom, menu items), refused as power-user shortcuts. */
+export const RESERVED_SHORTCUTS: readonly string[] = [
+  'Ctrl+KeyA',
+  'Ctrl+KeyC',
+  'Ctrl+KeyV',
+  'Ctrl+KeyX',
+  'Ctrl+KeyZ',
+  'Ctrl+KeyY',
+  'Ctrl+Shift+KeyZ',
+  'Ctrl+KeyQ',
+  'Ctrl+KeyR',
+  'Ctrl+KeyW',
+  'Ctrl+Comma',
+  'Ctrl+Equal',
+  'Ctrl+Minus',
+  'Ctrl+Digit0',
+  'Ctrl+Shift+Equal',
+  'Ctrl+BracketRight',
+  'Ctrl+Shift+KeyN',
+  'Ctrl+Shift+KeyU',
+  'Ctrl+Shift+KeyT',
+  'Ctrl+Shift+KeyR',
+  'Ctrl+Shift+KeyI',
+  'F11',
+];
+
+/** A valid shortcut: a known key, and Ctrl, Alt or Meta with it (or an F key alone). */
+export function isShortcut(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const m = SHORTCUT.exec(value);
+  if (!m || !KEY_CODE.test(m[5]!)) return false;
+  return !!(m[1] || m[2] || m[4]) || /^F\d+$/.test(m[5]!);
+}
+
+export function parseShortcuts(value: unknown): SendShortcuts {
+  const v = record(value);
+  const pick = (key: keyof SendShortcuts) =>
+    v[key] === '' ? '' : isShortcut(v[key]) ? (v[key] as string) : DEFAULT_SHORTCUTS[key];
+  const shortcuts = { nextChat: pick('nextChat'), allChats: pick('allChats') };
+  // The same keys can't do both.
+  if (shortcuts.nextChat && shortcuts.nextChat === shortcuts.allChats) shortcuts.allChats = '';
+  return shortcuts;
+}
+
+export interface KeyLike {
+  code: string;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  metaKey: boolean;
+}
+
+/** The shortcut a key press makes, or null if it can't be one (a lone modifier, an unknown key, no Ctrl/Alt/Meta). */
+export function shortcutFromEvent(e: KeyLike): string | null {
+  const combo = `${e.ctrlKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.metaKey ? 'Meta+' : ''}${e.code}`;
+  return isShortcut(combo) ? combo : null;
+}
+
+export function matchesShortcut(shortcut: string, e: KeyLike): boolean {
+  return !!shortcut && shortcutFromEvent(e) === shortcut;
+}
+
+const KEY_LABELS: Record<string, string> = {
+  Period: '.',
+  Comma: ',',
+  Slash: '/',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  BracketLeft: '[',
+  BracketRight: ']',
+  Minus: '-',
+  Equal: '=',
+  Backquote: '`',
+  IntlBackslash: '<',
+  ArrowUp: 'Up',
+  ArrowDown: 'Down',
+  ArrowLeft: 'Left',
+  ArrowRight: 'Right',
+  PageUp: 'Page Up',
+  PageDown: 'Page Down',
+};
+
+function keyName(code: string): string {
+  return KEY_LABELS[code] ?? code.replace(/^Key|^Digit/, '').replace(/^Numpad(\d)$/, 'Num $1');
+}
+
+/** How a shortcut reads (US key names): "Ctrl+Shift+.". */
+export function shortcutLabel(shortcut: string): string {
+  if (!shortcut) return 'Off';
+  const parts = shortcut.split('+');
+  const code = parts.pop()!;
+  return [...parts.map((p) => (p === 'Meta' ? 'Win' : p)), keyName(code)].join('+');
+}
+
+/** The Electron accelerator shown next to a menu item ("CmdOrCtrl+Shift+."), or undefined. */
+export function shortcutAccelerator(shortcut: string): string | undefined {
+  if (!shortcut) return undefined;
+  const parts = shortcut.split('+');
+  const code = parts.pop()!;
+  const key =
+    { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Space: 'Space' }[code] ??
+    (KEY_LABELS[code] && KEY_LABELS[code]!.length === 1 ? KEY_LABELS[code] : keyName(code));
+  if (!key || key.includes(' ')) return undefined;
+  return [...parts.map((p) => (p === 'Ctrl' ? 'CmdOrCtrl' : p === 'Meta' ? 'Super' : p)), key].join('+');
 }
 
 /**

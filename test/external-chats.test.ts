@@ -6,7 +6,15 @@ import { KeyStore, parseKeyFile, type Cipher } from '../src/main/key-store';
 import { parseWindowSettings } from '../src/main/window-settings';
 import {
   DEFAULT_EXTERNAL_CHATS,
+  DEFAULT_SHORTCUTS,
   effectiveTarget,
+  isShortcut,
+  matchesShortcut,
+  parseShortcuts,
+  RESERVED_SHORTCUTS,
+  shortcutAccelerator,
+  shortcutFromEvent,
+  shortcutLabel,
   isPlausibleKey,
   nextChat,
   nextTarget,
@@ -37,6 +45,7 @@ describe('power-user chat preferences', () => {
       kick: { show: true, send: false, mode: 'mine', channel: 'destiny' },
       youtube: { show: true, send: true, mode: 'stream', stream: '', pollSeconds: 10 },
       sendTarget: 'dgg',
+      shortcuts: DEFAULT_SHORTCUTS,
     });
     expect(shownSources(prefs)).toEqual(['dgg', 'kick', 'youtube']);
   });
@@ -93,6 +102,59 @@ describe('where the message box sends', () => {
   it('keeps a valid saved target and drops an unknown one', () => {
     expect(parseExternalChats({ sendTarget: 'kick' }).sendTarget).toBe('kick');
     expect(parseExternalChats({ sendTarget: 'twitch' }).sendTarget).toBe('dgg');
+  });
+});
+
+describe('shortcuts for where to send', () => {
+  const key = (code: string, mods: Partial<Record<'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey', boolean>> = {}) => ({
+    code,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    ...mods,
+  });
+
+  it('default to Ctrl+. and Ctrl+Shift+.', () => {
+    expect(parseExternalChats({}).shortcuts).toEqual({ nextChat: 'Ctrl+Period', allChats: 'Ctrl+Shift+Period' });
+    expect(shortcutLabel(DEFAULT_SHORTCUTS.allChats)).toBe('Ctrl+Shift+.');
+  });
+
+  it('keep valid choices, “off”, and drop junk or a duplicate', () => {
+    expect(parseShortcuts({ nextChat: 'Ctrl+Alt+KeyK', allChats: '' })).toEqual({
+      nextChat: 'Ctrl+Alt+KeyK',
+      allChats: '',
+    });
+    expect(parseShortcuts({ nextChat: 'Ctrl+Nope', allChats: 'KeyK' })).toEqual(DEFAULT_SHORTCUTS);
+    expect(parseShortcuts({ nextChat: 'F8', allChats: 'F8' })).toEqual({ nextChat: 'F8', allChats: '' });
+  });
+
+  it('need Ctrl, Alt or Win with a key, or an F key alone', () => {
+    expect(isShortcut('Ctrl+Period')).toBe(true);
+    expect(isShortcut('Alt+Shift+Digit1')).toBe(true);
+    expect(isShortcut('F9')).toBe(true);
+    expect(isShortcut('Shift+KeyA')).toBe(false);
+    expect(isShortcut('KeyA')).toBe(false);
+    expect(isShortcut('Shift+Ctrl+KeyA')).toBe(false); // modifiers in a fixed order
+  });
+
+  it('come from key presses by physical key, and match them', () => {
+    expect(shortcutFromEvent(key('Period', { ctrlKey: true, shiftKey: true }))).toBe('Ctrl+Shift+Period');
+    expect(shortcutFromEvent(key('KeyA'))).toBeNull();
+    expect(shortcutFromEvent(key('ControlLeft', { ctrlKey: true }))).toBeNull();
+    expect(matchesShortcut('Ctrl+Period', key('Period', { ctrlKey: true }))).toBe(true);
+    expect(matchesShortcut('Ctrl+Period', key('Period', { ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(matchesShortcut('', key('Period', { ctrlKey: true }))).toBe(false);
+  });
+
+  it('read well in Settings and in the menu', () => {
+    expect(shortcutLabel('Alt+Meta+ArrowRight')).toBe('Alt+Win+Right');
+    expect(shortcutLabel('')).toBe('Off');
+    expect(shortcutAccelerator('Ctrl+Shift+Period')).toBe('CmdOrCtrl+Shift+.');
+    expect(shortcutAccelerator('Alt+KeyK')).toBe('Alt+K');
+    expect(shortcutAccelerator('F9')).toBe('F9');
+    expect(shortcutAccelerator('')).toBeUndefined();
+    expect(RESERVED_SHORTCUTS).toContain('Ctrl+Equal');
   });
 });
 

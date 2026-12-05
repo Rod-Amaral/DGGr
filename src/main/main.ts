@@ -61,6 +61,7 @@ import {
   KICK_WEBHOOK_HOST,
   KICK_WEBHOOK_PORT,
   parseExternalChats,
+  shortcutAccelerator,
   SOURCE_LABELS,
   type ExternalChatMessage,
   type ExternalSourceId,
@@ -1913,16 +1914,17 @@ function chatSourcesMenu(): MenuItemConstructorOptions[] {
           },
         ]),
         { type: 'separator' },
-        // The chat window handles the keys itself (it knows which chats can be sent to).
+        // The chat window handles the keys itself (it knows which chats can be sent to);
+        // the user changes them in Settings › Power user.
         {
           label: 'Send to the Next Chat',
-          accelerator: 'CmdOrCtrl+.',
+          accelerator: shortcutAccelerator(chats.shortcuts.nextChat),
           registerAccelerator: false,
           click: () => sendMenuCommand('send-next-chat'),
         },
         {
           label: 'Send to All Chats On/Off',
-          accelerator: 'CmdOrCtrl+Shift+.',
+          accelerator: shortcutAccelerator(chats.shortcuts.allChats),
           registerAccelerator: false,
           click: () => sendMenuCommand('send-toggle-all'),
         },

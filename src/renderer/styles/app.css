@@ -2549,3 +2549,21 @@ a {
   color: var(--text-muted);
   font-size: 0.9em;
 }
+
+/* Settings › Power user › Shortcuts */
+.shortcut-row {
+  flex-wrap: wrap;
+  cursor: default;
+}
+.shortcut-row .shortcut-name {
+  flex: 1 1 100%;
+}
+.shortcut-keys {
+  min-width: 7em;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-input);
+  font: inherit;
+  font-size: 0.9em;
+}

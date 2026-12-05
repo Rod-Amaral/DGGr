@@ -5,6 +5,7 @@
 
 import {
   DEFAULT_EXTERNAL_CHATS,
+  DEFAULT_SHORTCUTS,
   KICK_REDIRECT_URI,
   KICK_WEBHOOK_ADDRESS,
   KICK_WEBHOOK_HOST,
@@ -12,11 +13,15 @@ import {
   parseKickChannel,
   parseExternalStatus,
   parseYouTubeStream,
+  RESERVED_SHORTCUTS,
+  shortcutFromEvent,
+  shortcutLabel,
   YOUTUBE_POLL_SECONDS,
   youtubeHoursPerDay,
   type ExternalChatPrefs,
   type ExternalKeyField,
   type ExternalSourceId,
+  type SendShortcuts,
 } from '../../../shared/external-chats';
 import type { AppPrefs, DesktopBridge } from '../../../shared/ipc';
 import { h } from '../dom';
@@ -251,6 +256,7 @@ export class OtherChatsSection {
         this.guide('How to set up YouTube', YOUTUBE_GUIDE, YOUTUBE_GUIDE_NOTE),
       ),
     );
+    this.details.append(this.buildShortcuts());
     this.el = h(
       'section',
       { class: 'settings-section settings-power-user' },
@@ -298,6 +304,9 @@ export class OtherChatsSection {
       k.input.placeholder = this.saved.has(k.field) ? 'Saved (type to replace)' : 'Not set';
     }
     this.pollSelect.value = String(this.prefs.youtube.pollSeconds);
+    for (const which of ['nextChat', 'allChats'] as const) {
+      if (this.recording !== which) this.shortcutKeys[which].textContent = shortcutLabel(this.prefs.shortcuts[which]);
+    }
     void this.bridge.externalChats
       ?.status()
       .then((list) => list.forEach((st) => this.showStatus(st)))
@@ -367,6 +376,111 @@ export class OtherChatsSection {
 
   /** The chat whose sign-in is waiting for the browser; its button cancels it meanwhile. */
   private pendingSignIn: ExternalSourceId | null = null;
+
+  // -------------------------------------------------------------------------
+  // Shortcuts: where the message box sends (chat.ts handles them)
+  // -------------------------------------------------------------------------
+
+  private readonly shortcutKeys: Record<keyof SendShortcuts, HTMLElement> = {
+    nextChat: h('kbd', { class: 'shortcut-keys' }),
+    allChats: h('kbd', { class: 'shortcut-keys' }),
+  };
+  private readonly shortcutChange: Record<keyof SendShortcuts, HTMLButtonElement> = {
+    nextChat: h('button', { class: 'btn btn-small', type: 'button', name: 'app-shortcut-nextChat' }, 'Change'),
+    allChats: h('button', { class: 'btn btn-small', type: 'button', name: 'app-shortcut-allChats' }, 'Change'),
+  };
+  private readonly shortcutStatus = h('p', { class: 'muted small other-chats-status', role: 'status' });
+  private recording: keyof SendShortcuts | null = null;
+  private stopRecording: (() => void) | null = null;
+
+  private buildShortcuts(): HTMLElement {
+    const row = (which: keyof SendShortcuts, label: string) => {
+      const off = h(
+        'button',
+        { class: 'btn btn-small', type: 'button', name: `app-shortcut-${which}-off` },
+        'Turn off',
+      );
+      const reset = h(
+        'button',
+        { class: 'btn btn-small', type: 'button', name: `app-shortcut-${which}-reset` },
+        'Reset',
+      );
+      this.shortcutChange[which].addEventListener('click', () => this.record(which));
+      off.addEventListener('click', () => this.setShortcut(which, ''));
+      reset.addEventListener('click', () => this.setShortcut(which, DEFAULT_SHORTCUTS[which]));
+      return h(
+        'div',
+        { class: 'setting shortcut-row', dataset: { shortcut: which } },
+        h('span', { class: 'shortcut-name' }, label),
+        this.shortcutKeys[which],
+        this.shortcutChange[which],
+        off,
+        reset,
+      );
+    };
+    return h(
+      'div',
+      { class: 'other-chat other-chat-shortcuts' },
+      h('h5', null, 'Shortcuts'),
+      h(
+        'p',
+        { class: 'muted small' },
+        'Choose where the message box sends. Click Change and press the keys: Ctrl, Alt or Win with a key, or an F key alone. Esc cancels.',
+      ),
+      row('nextChat', 'Send to the next chat'),
+      row('allChats', 'Send to all chats on/off'),
+      this.shortcutStatus,
+    );
+  }
+
+  private setShortcut(which: keyof SendShortcuts, value: string): void {
+    this.stopRecording?.();
+    this.update({ shortcuts: { ...this.prefs.shortcuts, [which]: value } });
+    this.shortcutKeys[which].textContent = shortcutLabel(value);
+    this.shortcutStatus.textContent = value ? `Saved: ${shortcutLabel(value)}.` : 'Turned off.';
+  }
+
+  /** Waits for the next key press and makes it the shortcut (Esc cancels). */
+  private record(which: keyof SendShortcuts): void {
+    this.stopRecording?.();
+    this.recording = which;
+    const button = this.shortcutChange[which];
+    button.textContent = 'Press the keys…';
+    this.shortcutKeys[which].textContent = '…';
+    this.shortcutStatus.textContent = '';
+    const onKey = (e: KeyboardEvent) => {
+      // Ahead of the chat's own key handling, so the old shortcut doesn't fire meanwhile.
+      e.preventDefault();
+      e.stopPropagation();
+      if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(e.key)) return; // wait for the key itself
+      stop();
+      if (e.key === 'Escape') return;
+      const combo = shortcutFromEvent(e);
+      const other = which === 'nextChat' ? 'allChats' : 'nextChat';
+      // Zoom works by the character too (Ctrl and "+"), whatever key makes it on this layout.
+      const zoomKey = (e.ctrlKey || e.metaKey) && ['+', '=', '-', '0'].includes(e.key);
+      if (!combo) {
+        this.shortcutStatus.textContent = `“${e.key}” can’t be a shortcut on its own. Use Ctrl, Alt or Win with a key, or an F key.`;
+      } else if (RESERVED_SHORTCUTS.includes(combo) || zoomKey) {
+        this.shortcutStatus.textContent = `DGGr already uses ${shortcutLabel(combo)}${zoomKey ? ` (it zooms: the key gives “${e.key}”)` : ''}. Pick other keys.`;
+      } else if (this.prefs.shortcuts[other] === combo) {
+        this.shortcutStatus.textContent = `${shortcutLabel(combo)} is already the other shortcut.`;
+      } else {
+        this.setShortcut(which, combo);
+        // Says which character the key gives on this keyboard, as the label uses US key names.
+        if (e.key.length === 1) this.shortcutStatus.textContent += ` (On your keyboard that key gives “${e.key}”.)`;
+      }
+    };
+    const stop = () => {
+      window.removeEventListener('keydown', onKey, true);
+      this.recording = null;
+      this.stopRecording = null;
+      button.textContent = 'Change';
+      this.shortcutKeys[which].textContent = shortcutLabel(this.prefs.shortcuts[which]);
+    };
+    this.stopRecording = stop;
+    window.addEventListener('keydown', onKey, true);
+  }
 
   private async toggleSignIn(source: ExternalSourceId): Promise<void> {
     const api = this.bridge.externalChats;

@@ -1716,6 +1716,37 @@ module.exports = function selftest(ctx) {
       await wait(200);
       await shot(wc, '6g-power-user-send-target');
       await R("c.input.setValue(''); c.applyAppPrefs(window.__realPrefs); return true");
+      // Changing a shortcut: press new keys; DGGr's own zoom keys are refused; Reset goes back.
+      const recorded = await R(`document.querySelector('[data-tool=settings]').click();
+        await new Promise((r) => setTimeout(r, 300));
+        const q = (sel) => document.querySelector('[data-menu=settings] ' + sel);
+        const press = (init) => window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+        q('button[name=app-shortcut-nextChat]').click();
+        const waiting = q('[data-shortcut=nextChat] .shortcut-keys').textContent;
+        press({ key: 'Control', code: 'ControlLeft', ctrlKey: true });
+        press({ key: 'k', code: 'KeyK', ctrlKey: true, altKey: true });
+        await new Promise((r) => setTimeout(r, 300));
+        const saved = { label: q('[data-shortcut=nextChat] .shortcut-keys').textContent, status: q('.other-chat-shortcuts .other-chats-status').textContent };
+        q('button[name=app-shortcut-allChats]').click();
+        press({ key: '=', code: 'Equal', ctrlKey: true });
+        await new Promise((r) => setTimeout(r, 300));
+        const refused = q('.other-chat-shortcuts .other-chats-status').textContent;
+        return { waiting, saved, refused };`);
+      await waitFor(() => settings().externalChats.shortcuts.nextChat === 'Ctrl+Alt+KeyK', 3000);
+      const nextItem = chatSources()?.submenu?.items.find((i) => i.label === 'Send to the Next Chat');
+      check(
+        'power user: a shortcut can be changed by pressing keys; zoom keys are refused; the menu shows it',
+        recorded.waiting === '…' &&
+          recorded.saved.label === 'Ctrl+Alt+K' &&
+          /Saved: Ctrl\+Alt\+K/.test(recorded.saved.status) &&
+          /already uses Ctrl\+=/.test(recorded.refused) &&
+          settings().externalChats.shortcuts.allChats === 'Ctrl+Shift+Period' &&
+          nextItem?.accelerator === 'CmdOrCtrl+Alt+K',
+        { recorded, accelerator: nextItem?.accelerator },
+      );
+      await R(`document.querySelector('[data-menu=settings] button[name=app-shortcut-nextChat-reset]').click();
+        document.querySelector('[data-tool=settings]').click(); return true`);
+      await waitFor(() => settings().externalChats.shortcuts.nextChat === 'Ctrl+Period', 3000);
       check(
         'power user: View › Chat Sources lists sending and the shortcuts',
         !!chatSources()?.submenu?.items.some((i) => /^Send Messages to Kick/.test(i.label)) &&
@@ -3158,7 +3189,7 @@ function restartPhase(ctx, phase) {
       );
       // Power-user chats and one of the user's own keys (fake): both must survive.
       await R(
-        "window.dggDesktop.prefs.setExternalChats({ powerUser: true, kick: { show: true, send: false, mode: 'channel', channel: 'destiny' }, youtube: { show: false, send: false, mode: 'stream', stream: 'dQw4w9WgXcQ', pollSeconds: 20 }, sendTarget: 'all' }); return true",
+        "window.dggDesktop.prefs.setExternalChats({ powerUser: true, kick: { show: true, send: false, mode: 'channel', channel: 'destiny' }, youtube: { show: false, send: false, mode: 'stream', stream: 'dQw4w9WgXcQ', pollSeconds: 20 }, sendTarget: 'all', shortcuts: { nextChat: 'F8', allChats: '' } }); return true",
       );
       check(
         'saved a power-user key (fake)',
@@ -3361,6 +3392,8 @@ function restartPhase(ctx, phase) {
         prefs.externalChats.youtube.stream === 'dQw4w9WgXcQ' &&
         prefs.externalChats.youtube.pollSeconds === 20 &&
         prefs.externalChats.sendTarget === 'all' &&
+        prefs.externalChats.shortcuts?.nextChat === 'F8' &&
+        prefs.externalChats.shortcuts?.allChats === '' &&
         prefs.externalKeysSaved?.includes('youtubeApiKey') &&
         (await R("return document.getElementById('app').classList.contains('chat-multi-source')")),
       { externalChats: prefs.externalChats, keys: prefs.externalKeysSaved },

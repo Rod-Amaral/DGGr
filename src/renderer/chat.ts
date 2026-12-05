@@ -7,6 +7,7 @@ import {
   DEFAULT_EXTERNAL_CHATS,
   effectiveTarget,
   EXTERNAL_SOURCES,
+  matchesShortcut,
   nextChat,
   nextTarget,
   normalizeExternalMessage,
@@ -318,13 +319,18 @@ export class Chat implements RenderContext {
       else if (command === 'send-next-chat') this.sendToNextChat();
       else if (command === 'send-toggle-all') this.toggleSendToAll();
     });
-    // Ctrl+. and Ctrl+Shift+. (shown in View › Chat Sources, handled here): by key position,
-    // so Shift giving ">" on some layouts doesn't matter.
+    // The user's shortcuts for where to send (Settings › Power user; default Ctrl+. and
+    // Ctrl+Shift+.), shown in View › Chat Sources and handled here, by physical key.
     document.addEventListener('keydown', (e) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.code !== 'Period' || !this.externalChats.powerUser) return;
-      e.preventDefault();
-      if (e.shiftKey) this.toggleSendToAll();
-      else this.sendToNextChat();
+      if (!this.externalChats.powerUser || e.repeat) return;
+      const { nextChat, allChats } = this.externalChats.shortcuts;
+      if (matchesShortcut(nextChat, e)) {
+        e.preventDefault();
+        this.sendToNextChat();
+      } else if (matchesShortcut(allChats, e)) {
+        e.preventDefault();
+        this.toggleSendToAll();
+      }
     });
     await this.source.connect();
   }

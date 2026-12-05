@@ -15,6 +15,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Desktop, power users: send messages to Kick and YouTube chat. Sign in with your own Kick app or Google project in your browser, turn on "Send messages here", and pick where a message goes with the icon in the message box, Ctrl+. (next chat) or Ctrl+Shift+. (all chats at once). Commands and whispers always go to destiny.gg.
 - Desktop, power users: a Kick or Google sign-in waiting for your browser can be stopped with Cancel sign-in.
 - Desktop, power users: a message sent to all chats at once shows as one line with DGGr's icon, instead of one line per chat.
+- Desktop, power users: the shortcuts for choosing where to send can be changed or turned off in Settings › Power user › Shortcuts.
 - Desktop, power users: when Kick or YouTube chat is on but can't start yet (no keys, channel or stream), Settings says what's missing right away, including just after DGGr starts.
 - Desktop, power users: Settings › Power user has a step-by-step guide for creating your Kick and YouTube keys, with buttons that open the right pages and a Copy button for Kick's redirect URL.
 - Android: the message you were writing is still there if Android closed DGGr while you were in another app.
