@@ -1842,7 +1842,8 @@ module.exports = function selftest(ctx) {
         return { count: g.length, folded, steps: g.map((d) => d.querySelectorAll('li').length),
           redirect: kick.querySelector('.guide-copy code')?.textContent,
           button: kick.querySelector('.guide-copy button')?.textContent,
-          youtubeText: g.find((d) => d.closest('[data-source=youtube]'))?.textContent ?? '' };`);
+          youtubeText: g.find((d) => d.closest('[data-source=youtube]'))?.textContent ?? '',
+          keepSafe: g.filter((d) => /Keep your keys: .*somewhere safe/.test(d.querySelector(':scope > .guide-keep-safe')?.textContent ?? '')).length };`);
       await wait(200);
       await shot(wc, '6e-power-user-guide');
       await R(
@@ -1854,7 +1855,7 @@ module.exports = function selftest(ctx) {
       // Electron's clipboard.readText() returns a Promise in this version.
       const clip = await require('electron').clipboard.readText();
       check(
-        'power user: setup guides start folded, open their pages in the browser, copy the redirect URL, say which Google data type to pick and how to add yourself as a test user',
+        'power user: setup guides start folded, open their pages in the browser, copy the redirect URL, say which Google data type to pick and how to add yourself as a test user, and tell users to keep their keys safe',
         guides.count === 2 &&
           guides.folded &&
           guides.steps[0] >= 6 &&
@@ -1866,7 +1867,8 @@ module.exports = function selftest(ctx) {
           guideLinks.includes('https://kick.com/settings/developer') &&
           guideLinks.includes('https://console.cloud.google.com/apis/library/youtube.googleapis.com') &&
           guideLinks.includes('https://console.cloud.google.com/auth/audience') &&
-          /Test users.*Add users/.test(guides.youtubeText),
+          /Test users.*Add users/.test(guides.youtubeText) &&
+          guides.keepSafe === 2,
         { guides: { ...guides, youtubeText: guides.youtubeText.slice(0, 120) }, clip, links: guideLinks.length },
       );
       await R("document.querySelector('[data-tool=settings]').click(); return true");

@@ -22,7 +22,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Desktop, power users: moderate YouTube chat from DGGr with /ban, /timeout (in seconds, up to 24 hours) and /unban while sending to YouTube. DGGr can act on people who wrote in that chat while it was reading, and lift the bans it made.
 - Privacy policy: says that YouTube moderation commands you give are sent to Google.
 - Desktop, power users: when Kick or YouTube chat is on but can't start yet (no keys, channel or stream), Settings says what's missing right away, including just after DGGr starts.
-- Desktop, power users: Settings › Power user has a step-by-step guide for creating your Kick and YouTube keys, with buttons that open the right pages, a Copy button for Kick's redirect URL, and which data type to pick when Google asks (Public data for the API key, User data for the sign-in), and how to add yourself as a test user so Google doesn't block the sign-in.
+- Desktop, power users: Settings › Power user has a step-by-step guide for creating your Kick and YouTube keys, with buttons that open the right pages, a Copy button for Kick's redirect URL, and which data type to pick when Google asks (Public data for the API key, User data for the sign-in), and how to add yourself as a test user so Google doesn't block the sign-in. Each guide starts with a reminder to keep your keys somewhere safe.
 - Android: the message you were writing is still there if Android closed DGGr while you were in another app.
 - Privacy policy: says that, on Android, an unsent message is kept on the phone while you're away from the app.
 

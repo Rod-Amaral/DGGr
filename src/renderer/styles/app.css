@@ -2488,6 +2488,15 @@ a {
   user-select: all;
   overflow-wrap: anywhere;
 }
+/* "Keep your keys" at the top of each guide: set apart so it's read before the keys are made. */
+.other-chat-guide .guide-keep-safe {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-left: 3px solid var(--warn);
+  border-radius: 3px;
+  background: var(--bg-hover);
+  line-height: 1.4;
+}
 /* A value to copy (redirect URL, tunnel command): on its own line, next to its Copy button. */
 .other-chat-guide .guide-copy {
   display: flex;

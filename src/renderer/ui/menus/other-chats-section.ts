@@ -171,6 +171,11 @@ const YOUTUBE_GUIDE: GuidePart[][] = [
     ', approve in your browser, and tick Send messages here.',
   ],
 ];
+// Shown at the top of each guide, so it's read before the keys are made.
+const KICK_KEEP_SAFE =
+  'Keep your Client ID and Client Secret saved somewhere safe, such as a password manager. You’ll need them again if you reinstall DGGr or use another computer. Never share them or show them on stream: anyone with the secret can act as your Kick app.';
+const YOUTUBE_KEEP_SAFE =
+  'Keep your API key, OAuth client ID and client secret saved somewhere safe, such as a password manager. Google may show the client secret only once, when you create it, and you’ll need them again if you reinstall DGGr or use another computer. Never share them or show them on stream.';
 const YOUTUBE_GUIDE_NOTE =
   'Each project gets 10,000 quota units a day; reading uses 5 per check. While the project is in “Testing”, Google ends your sign-in every 7 days.';
 
@@ -275,7 +280,7 @@ export class OtherChatsSection {
           ['kickClientId', 'Client ID'],
           ['kickClientSecret', 'Client secret'],
         ],
-        this.guide('How to set up Kick', KICK_GUIDE, KICK_GUIDE_NOTE, KICK_GUIDE_EXTRA),
+        this.guide('How to set up Kick', KICK_KEEP_SAFE, KICK_GUIDE, KICK_GUIDE_NOTE, KICK_GUIDE_EXTRA),
       ),
       this.serviceBlock(
         'youtube',
@@ -307,7 +312,7 @@ export class OtherChatsSection {
           ['youtubeClientId', 'OAuth client ID'],
           ['youtubeClientSecret', 'OAuth client secret'],
         ],
-        this.guide('How to set up YouTube', YOUTUBE_GUIDE, YOUTUBE_GUIDE_NOTE),
+        this.guide('How to set up YouTube', YOUTUBE_KEEP_SAFE, YOUTUBE_GUIDE, YOUTUBE_GUIDE_NOTE),
       ),
     );
     this.details.append(this.buildShortcuts());
@@ -640,7 +645,13 @@ export class OtherChatsSection {
   }
 
   /** A folded step-by-step guide, with buttons for the pages it mentions and values to copy. */
-  private guide(title: string, steps: GuidePart[][], note: string, extra: GuidePart[] = []): HTMLElement {
+  private guide(
+    title: string,
+    keepSafe: string,
+    steps: GuidePart[][],
+    note: string,
+    extra: GuidePart[] = [],
+  ): HTMLElement {
     const part = (p: GuidePart): Node => {
       if (typeof p === 'string') return document.createTextNode(p);
       if ('b' in p) return h('b', null, p.b);
@@ -674,6 +685,7 @@ export class OtherChatsSection {
       'details',
       { class: 'other-chat-guide' },
       h('summary', null, title),
+      h('p', { class: 'guide-keep-safe', role: 'note' }, h('b', null, 'Keep your keys: '), keepSafe),
       h(
         'ol',
         null,
