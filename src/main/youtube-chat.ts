@@ -172,7 +172,7 @@ export class YouTubeChatReader {
   stop(): void {
     this.run++;
     this.options = null;
-    this.chatId = null;
+    this.clearChat();
     this.failures = 0;
     this.lastStatus = '';
     if (this.timer !== null) this.deps.clearTimer(this.timer);
@@ -192,6 +192,17 @@ export class YouTubeChatReader {
     if (key === this.lastStatus) return;
     this.lastStatus = key;
     this.deps.onStatus({ source: 'youtube', state, detail });
+  }
+
+  private clearChat(): void {
+    this.chatId = null;
+    this.authors.clear();
+  }
+
+  private findChatAgain(run: number, detail: string): void {
+    this.clearChat();
+    this.status('waiting', detail);
+    this.later(run, NOT_LIVE_RETRY_MS, () => this.resolve(run));
   }
 
   private async get(run: number, url: string): Promise<ApiResponse | null> {
@@ -246,8 +257,9 @@ export class YouTubeChatReader {
         reason === 'accessNotConfigured' || reason === 'SERVICE_DISABLED'
           ? 'The YouTube Data API v3 isn’t turned on in your Google Cloud project. Turn it on, then turn YouTube chat off and on again.'
           : 'Google didn’t accept your YouTube API key. Check it in Settings › Power user.';
-      this.status('error', detail);
       this.options = null; // needs the user; starting again happens when they change something
+      this.clearChat();
+      this.status('error', detail);
       return true;
     }
     this.status('waiting', 'YouTube answered with an error. Trying again in a minute.');
@@ -264,13 +276,12 @@ export class YouTubeChatReader {
     this.failures = 0;
     const video = parseVideo(response.body);
     if (!video.ok) {
-      this.status(
-        'waiting',
+      this.findChatAgain(
+        run,
         video.why === 'not-found'
           ? 'That YouTube video wasn’t found. Checking again in a minute.'
           : 'That stream isn’t live with chat on right now. Checking again every minute.',
       );
-      this.later(run, NOT_LIVE_RETRY_MS, () => this.resolve(run));
       return;
     }
     this.chatId = video.chatId;
@@ -300,20 +311,20 @@ export class YouTubeChatReader {
     if (!response) return;
     const { reason } = apiError(response.body);
     if (['liveChatEnded', 'liveChatNotFound', 'liveChatDisabled'].includes(reason)) {
-      this.status('waiting', 'The YouTube stream’s chat has ended. Checking for it again every minute.');
-      this.later(run, NOT_LIVE_RETRY_MS, () => this.resolve(run));
+      this.findChatAgain(run, 'The YouTube stream’s chat has ended. Checking for it again every minute.');
       return;
     }
     if (this.handleError(run, response, () => this.poll(run, chatId, title, pageToken))) return;
     this.failures = 0;
     const page = parseMessages(response.body);
-    for (const author of authorsOf(response.body)) this.rememberAuthor(author.name, author.channelId);
-    this.status('live', title ? `Reading the chat of “${title}”.` : 'Reading the YouTube chat.');
+    if (!page.offline) {
+      for (const author of authorsOf(response.body)) this.rememberAuthor(author.name, author.channelId);
+      this.status('live', title ? `Reading the chat of “${title}”.` : 'Reading the YouTube chat.');
+    }
     const lines = pageToken === null ? page.messages.slice(-BACKLOG_LINES) : page.messages;
     if (lines.length) this.deps.onMessages(lines);
     if (page.offline) {
-      this.status('waiting', 'The YouTube stream has ended. Checking for it again every minute.');
-      this.later(run, NOT_LIVE_RETRY_MS, () => this.resolve(run));
+      this.findChatAgain(run, 'The YouTube stream has ended. Checking for it again every minute.');
       return;
     }
     const wait = Math.max(page.waitMs, options.minIntervalMs);

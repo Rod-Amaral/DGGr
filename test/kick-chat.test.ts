@@ -62,7 +62,18 @@ function happyPath(existing: unknown[] = []): ApiResponse[] {
   ];
 }
 
-function harness(responses: ApiResponse[]) {
+function deferredResponse() {
+  let resolve!: (response: ApiResponse) => void;
+  const promise = new Promise<ApiResponse>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function harness(
+  responses: (ApiResponse | Promise<ApiResponse>)[],
+  respond?: (request: KickRequest) => ApiResponse | Promise<ApiResponse> | undefined,
+) {
   const requests: KickRequest[] = [];
   const messages: ExternalChatMessage[] = [];
   const statuses: ExternalStatus[] = [];
@@ -70,7 +81,7 @@ function harness(responses: ApiResponse[]) {
   const reader = new KickChatReader({
     request: async (req) => {
       requests.push(req);
-      return responses.shift() ?? { status: 0, body: null };
+      return respond?.(req) ?? responses.shift() ?? { status: 0, body: null };
     },
     onMessages: (m) => messages.push(...m),
     onStatus: (s) => statuses.push(s),
@@ -124,6 +135,50 @@ describe('Kick chat reader', () => {
     h.reader.stop();
     await h.settle();
     expect(h.requests.some((r) => r.method === 'DELETE')).toBe(false); // not ours to remove
+  });
+
+  it('removes its subscription when creation finishes after the reader stopped', async () => {
+    const creating = deferredResponse();
+    const responses = happyPath();
+    const created = responses.pop()!;
+    const h = harness([...responses, creating.promise, ok({}, 204)]);
+    h.reader.start(START);
+    await h.settle();
+    expect(h.requests.at(-1)).toMatchObject({
+      method: 'POST',
+      url: 'https://api.kick.com/public/v1/events/subscriptions',
+    });
+
+    h.reader.stop();
+    creating.resolve(created);
+    await h.settle();
+
+    expect(h.requests.at(-1)).toMatchObject({
+      method: 'DELETE',
+      url: 'https://api.kick.com/public/v1/events/subscriptions?id=sub-1',
+    });
+    expect(h.reader.running).toBe(false);
+  });
+
+  it('waits for the old subscription to be deleted before looking up subscriptions on restart', async () => {
+    const deleting = deferredResponse();
+    const responses = happyPath();
+    const h = harness([...responses, ...responses.slice(2)], (req) =>
+      req.method === 'DELETE' ? deleting.promise : undefined,
+    );
+    const subscriptionRequests = () =>
+      h.requests.filter((r) => r.url.includes('/events/subscriptions')).map((r) => r.method);
+    h.reader.start(START);
+    await h.settle();
+
+    h.reader.start(START);
+    await h.settle();
+    expect(subscriptionRequests()).toEqual(['GET', 'POST', 'DELETE']);
+
+    deleting.resolve(ok({}, 204));
+    await h.settle();
+    expect(subscriptionRequests()).toEqual(['GET', 'POST', 'DELETE', 'GET', 'POST']);
+    expect(h.statuses.at(-1)?.detail).toContain('Subscribed to destiny');
   });
 
   it('shows signed chat lines for its channel, once it is subscribed', async () => {

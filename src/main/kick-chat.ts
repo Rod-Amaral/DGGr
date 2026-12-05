@@ -150,6 +150,8 @@ export class KickChatReader {
   private broadcasterId: number | null = null;
   /** A subscription this reader created, removed again when it stops. */
   private createdSubscription: string | null = null;
+  /** Keep a restarted reader from reusing a subscription that is still being removed. */
+  private subscriptionWork = Promise.resolve();
   private failures = 0;
   private receiving = false;
   private lastStatus = '';
@@ -187,7 +189,7 @@ export class KickChatReader {
     for (const t of [this.timer, this.hintTimer]) if (t !== null) this.deps.clearTimer(t);
     this.timer = null;
     this.hintTimer = null;
-    if (options && created) void this.unsubscribe(options, created);
+    if (options && created) this.queueSubscriptionWork(() => this.unsubscribe(options, created));
   }
 
   /**
@@ -244,6 +246,10 @@ export class KickChatReader {
       response = { status: 0, body: null };
     }
     return run === null || run === this.run ? response : null;
+  }
+
+  private queueSubscriptionWork(work: () => Promise<void>): void {
+    this.subscriptionWork = this.subscriptionWork.then(work);
   }
 
   /** Network trouble, rate limits and server errors: try the whole set-up again, waiting longer each time. */
@@ -303,7 +309,7 @@ export class KickChatReader {
       url: `${KICK_API}/channels?slug=${encodeURIComponent(options.channel)}`,
       token,
     });
-    if (!channel) return;
+    if (!channel || run !== this.run) return;
     if (this.transient(channel)) return this.retry(run, 'Can’t reach Kick.');
     const id = list(record(channel.body).data)[0]?.broadcaster_user_id;
     if (channel.status !== 200 || typeof id !== 'number') {
@@ -315,29 +321,42 @@ export class KickChatReader {
       return;
     }
     this.broadcasterId = id;
+    this.queueSubscriptionWork(() => this.subscribe(run, options, id, token));
+  }
 
+  private async subscribe(run: number, options: KickStart, id: number, token: string): Promise<void> {
+    if (run !== this.run) return;
     const existing = await this.call(run, {
       method: 'GET',
       url: `${KICK_API}/events/subscriptions?broadcaster_user_id=${id}`,
       token,
     });
-    if (!existing) return;
+    if (!existing || run !== this.run) return;
     if (this.transient(existing)) return this.retry(run, 'Can’t reach Kick.');
     const has = list(record(existing.body).data).some(
       (s) =>
         (s.event ?? s.name) === CHAT_EVENT && (s.broadcaster_user_id === undefined || s.broadcaster_user_id === id),
     );
     if (!has) {
-      const created = await this.call(run, {
+      // Even if this run stops during the request, we need the ID to clean up what it created.
+      const created = await this.call(null, {
         method: 'POST',
         url: `${KICK_API}/events/subscriptions`,
         token,
         json: { broadcaster_user_id: id, events: [{ name: CHAT_EVENT, version: 1 }], method: 'webhook' },
       });
       if (!created) return;
-      if (this.transient(created)) return this.retry(run, 'Can’t reach Kick.');
       const result = list(record(created.body).data)[0] ?? {};
-      if (created.status >= 300 || typeof result.subscription_id !== 'string' || result.error) {
+      const subscriptionId =
+        created.status >= 200 && created.status < 300 && typeof result.subscription_id === 'string' && !result.error
+          ? result.subscription_id
+          : null;
+      if (run !== this.run) {
+        if (subscriptionId !== null) await this.unsubscribe(options, subscriptionId);
+        return;
+      }
+      if (this.transient(created)) return this.retry(run, 'Can’t reach Kick.');
+      if (subscriptionId === null) {
         const why = (typeof result.error === 'string' && result.error) || kickError(created.body) || 'no reason given';
         this.status(
           'error',
@@ -346,7 +365,7 @@ export class KickChatReader {
         this.options = null;
         return;
       }
-      this.createdSubscription = result.subscription_id;
+      this.createdSubscription = subscriptionId;
     }
 
     this.failures = 0;
