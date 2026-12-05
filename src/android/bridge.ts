@@ -18,7 +18,15 @@ import {
 } from '../shared/ipc';
 import { DEFAULT_CONFIG, parseClientConfig } from '../main/client-config';
 import { extractUploadLinks } from '../main/upload-links';
-import { litterboxExpiry, uploadHost, type LitterboxExpiry, type UploadHostId } from '../shared/uploads';
+import {
+  bytesToBase64,
+  litterboxExpiry,
+  PASTE_UPLOAD_MAX_BYTES_ANDROID,
+  uploadHost,
+  type LitterboxExpiry,
+  type PastedFile,
+  type UploadHostId,
+} from '../shared/uploads';
 import { DggNative } from './native';
 import { isReleaseTag } from '../renderer/core/releases';
 import { MAX_IMAGE_BYTES, SKIN_ID_RE, skinFileName, sniffImageMime, type SkinImageKind } from '../shared/skin-files';
@@ -75,6 +83,12 @@ function emitter<T>() {
   };
 }
 
+/** Where keyboard images go: the upload site while "Upload pasted images and videos" is on ('' = nowhere). */
+function pasteTarget(prefs: AppPrefs): 'femboy' | 'litterbox' | '' {
+  const host = uploadHost(prefs.uploadHost).id;
+  return prefs.pasteUpload && host !== 'imgur' ? host : '';
+}
+
 export function createAndroidBridge(): DesktopBridge {
   const authChanged = emitter<void>();
   const prefsChanged = emitter<AppPrefs>();
@@ -94,8 +108,10 @@ export function createAndroidBridge(): DesktopBridge {
       (next.closeToTray && !prefs.closeToTray) ||
       (next.notifyMentions && !prefs.notifyMentions) ||
       (next.notifyWhispers && !prefs.notifyWhispers);
+    const pasteChanged = pasteTarget(next) !== pasteTarget(prefs) || next.litterboxExpiry !== prefs.litterboxExpiry;
     prefs = next;
     savePrefs(localStorage, prefs);
+    if (pasteChanged) syncPasteUpload();
     if (backgroundChanged || ask) void DggNative.setBackgroundMode({ stayConnected: prefs.closeToTray, ask });
     prefsChanged.emit({ ...prefs });
   };
@@ -156,6 +172,25 @@ export function createAndroidBridge(): DesktopBridge {
       openUrl: (url) => void DggNative.openUrl({ url }),
       onLoggedIn: () => authChanged.emit(),
     });
+
+  // Keyboard images (Gboard's clipboard, GIFs, stickers) for "Upload pasted images and videos":
+  // the native side accepts them only while the setting is on with femboy.beauty or Litterbox.
+  const syncPasteUpload = () =>
+    void DggNative.setPasteUpload({ host: pasteTarget(prefs), time: prefs.litterboxExpiry }).catch(() => {});
+  syncPasteUpload();
+  void DggNative.addListener('keyboardUpload', (e) => {
+    const label = uploadHost(prefs.uploadHost).label;
+    if (e.error) {
+      note(`That pasted file is too big to upload from the phone (at most ${PASTE_UPLOAD_MAX_BYTES_ANDROID / 1024 / 1024} MB).`);
+    } else if (e.started) {
+      note(`Uploading the pasted ${e.type?.startsWith('video/') ? 'video' : 'image'} to ${label}. The link goes into your message when it’s done.`);
+    } else {
+      const host = e.url?.startsWith('https://litterbox.catbox.moe/') ? 'litterbox' : 'femboy';
+      const links = extractUploadLinks({ host, url: e.url ?? '', status: e.status ?? 0, body: e.body ?? '' });
+      if (links.length) uploadLinks.emit(links);
+      else note(`The upload to ${label} failed${e.status ? ` (HTTP ${e.status})` : ''}. Try again or pick another site in Settings.`);
+    }
+  });
 
   void DggNative.addListener('uploadStarted', (e) => {
     const mb = e.size > 0 ? ` (${(e.size / 1048576).toFixed(1)} MB)` : '';
@@ -300,6 +335,49 @@ export function createAndroidBridge(): DesktopBridge {
           .finally(() => {
             uploading = false;
           });
+      },
+      // Pasted images and videos go straight to the host's upload API, one after the other,
+      // and all their links go into the message together.
+      paste: (files: PastedFile[]) => {
+        const host = uploadHost(prefs.uploadHost);
+        if (host.id === 'imgur') {
+          note('Pasting to upload works with femboy.beauty and Litterbox on Android. Pick one in Settings › Upload site.');
+          return false;
+        }
+        if (uploading) {
+          note('An upload is still in progress.');
+          return false;
+        }
+        if (files.some((f) => f.data.byteLength > PASTE_UPLOAD_MAX_BYTES_ANDROID)) {
+          note(`That paste is too big to upload from the phone (at most ${PASTE_UPLOAD_MAX_BYTES_ANDROID / 1024 / 1024} MB per file).`);
+          return false;
+        }
+        const hostId = host.id; // femboy or Litterbox from here on
+        uploading = true;
+        void (async () => {
+          const links: string[] = [];
+          let failed = '';
+          for (const file of files) {
+            try {
+              const res = await DggNative.uploadBytes({
+                host: hostId,
+                time: prefs.litterboxExpiry,
+                name: file.name,
+                type: file.type,
+                data: bytesToBase64(file.data),
+              });
+              const found = extractUploadLinks({ host: host.id, url: res.url ?? '', status: res.status ?? 0, body: res.body ?? '' });
+              if (found.length) links.push(...found);
+              else failed = `The upload to ${host.label} failed${res.status ? ` (HTTP ${res.status})` : ''}. Try again or pick another site in Settings.`;
+            } catch (err) {
+              failed = `Upload failed: ${err instanceof Error ? err.message : String(err)}`;
+            }
+          }
+          uploading = false;
+          if (links.length) uploadLinks.emit(links);
+          if (failed) note(failed);
+        })();
+        return true;
       },
       onLinks: (listener: (urls: string[]) => void) => uploadLinks.on(listener),
     },

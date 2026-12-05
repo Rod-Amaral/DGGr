@@ -41,3 +41,60 @@ export function litterboxExpiry(id: unknown): LitterboxExpiry {
 export function uploadHost(id: unknown): UploadHost {
   return UPLOAD_HOSTS.find((h) => h.id === id) ?? UPLOAD_HOSTS.find((h) => h.id === DEFAULT_UPLOAD_HOST)!;
 }
+
+// ---------------------------------------------------------------------------
+// "Upload pasted images and videos" (app-only preference, desktop)
+// ---------------------------------------------------------------------------
+// With it on, pasting an image or video into the message box sends it to the
+// chosen upload site, through the same upload window as the upload button, and
+// the link goes into the message. Anything else (text, other files) pastes as usual.
+
+/** At most this many files from one paste. */
+export const PASTE_UPLOAD_MAX_FILES = 10;
+/** At most this much from one paste, in bytes (the files are handed over in memory). */
+export const PASTE_UPLOAD_MAX_BYTES = 200 * 1024 * 1024;
+
+/** Android sends pasted files to its upload code in memory (base64): at most this much per file. */
+export const PASTE_UPLOAD_MAX_BYTES_ANDROID = 25 * 1024 * 1024;
+
+/** Bytes as base64, in chunks (a whole video at once would overflow the call stack). */
+export function bytesToBase64(data: Uint8Array): string {
+  let text = '';
+  for (let i = 0; i < data.length; i += 0x8000) text += String.fromCharCode(...data.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+/** A file pasted into the message box, on its way to the upload window. */
+export interface PastedFile {
+  name: string;
+  type: string;
+  data: Uint8Array;
+}
+
+/** Whether a pasted file of this type is uploaded: images and videos only. */
+export function isPasteUploadType(type: string): boolean {
+  return /^(image|video)\/[a-z0-9][a-z0-9.+-]{0,60}$/i.test(type);
+}
+
+const EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/svg+xml': 'svg',
+  'video/quicktime': 'mov',
+  'video/x-matroska': 'mkv',
+  'video/x-msvideo': 'avi',
+};
+
+/**
+ * A safe file name for a pasted file: its own name with only letters, digits,
+ * "-", "_" and "." kept, else `pasted-<n>.<ext>` from its type (a screenshot
+ * from the clipboard is usually called image.png). Never a path.
+ */
+export function pasteFileName(name: string, type: string, index: number): string {
+  const ext = (EXTENSIONS[type.toLowerCase()] ?? type.split('/')[1] ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const clean = name
+    .replace(/[^\w.-]+/g, '_')
+    .replace(/^[._]+/, '')
+    .slice(-80);
+  if (/\.[A-Za-z0-9]{1,10}$/.test(clean) && clean !== `.${ext}`) return clean;
+  return `pasted-${index + 1}${ext ? `.${ext}` : ''}`;
+}

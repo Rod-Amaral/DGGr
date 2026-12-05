@@ -19,7 +19,7 @@ import type {
   NgrokStatus,
 } from '../shared/external-chats';
 import type { SkinImageKind } from '../shared/skin-files';
-import type { LitterboxExpiry, UploadHostId } from '../shared/uploads';
+import type { LitterboxExpiry, PastedFile, UploadHostId } from '../shared/uploads';
 
 function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, payload: T) => listener(payload);
@@ -109,6 +109,18 @@ const bridge: DesktopBridge = {
   },
   upload: {
     open: () => ipcRenderer.send(IPC.uploadOpen),
+    // Plain data only; the main process checks every file again.
+    paste: (files: PastedFile[]) => {
+      ipcRenderer.send(
+        IPC.uploadPaste,
+        (Array.isArray(files) ? files : []).map((f) => ({
+          name: String(f?.name ?? ''),
+          type: String(f?.type ?? ''),
+          data: f?.data instanceof Uint8Array ? f.data : new Uint8Array(),
+        })),
+      );
+      return true;
+    },
     onLinks: (listener: (urls: string[]) => void) =>
       subscribe<unknown>(IPC.uploadLinks, (urls) => {
         if (Array.isArray(urls)) listener(urls.filter((u): u is string => typeof u === 'string'));

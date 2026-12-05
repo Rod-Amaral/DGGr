@@ -12,7 +12,7 @@ import type {
   NgrokStatus,
 } from './external-chats';
 import type { SkinImageKind } from './skin-files';
-import type { LitterboxExpiry, UploadHostId } from './uploads';
+import type { LitterboxExpiry, PastedFile, UploadHostId } from './uploads';
 
 export const IPC = {
   wsConnect: 'dgg:ws-connect',
@@ -50,6 +50,7 @@ export const IPC = {
   prefsSetLitterboxExpiry: 'dgg:prefs-set-litterbox-expiry',
   uploadOpen: 'dgg:upload-open',
   uploadLinks: 'dgg:upload-links',
+  uploadPaste: 'dgg:upload-paste',
   phoneLoginOpen: 'dgg:phone-login-open',
   phoneLoginCode: 'dgg:phone-login-code',
   prefsSetSkin: 'dgg:prefs-set-skin',
@@ -184,6 +185,8 @@ export interface AppPrefs {
   skin: string;
   /** Show emotes in chat as their name (text) instead of the image. */
   emotesAsText: boolean;
+  /** Pasting an image or video into the message box uploads it to the upload site (desktop). */
+  pasteUpload: boolean;
   /** Tag of the release the "new version" pop-up was last shown for ('' = none). */
   releaseNotified: string;
   /** Kick and YouTube chats for power users (shared/external-chats.ts). Desktop only. */
@@ -201,7 +204,8 @@ export type AppPrefKey =
   | 'notifyWhispers'
   | 'notifyMentionsTaggedOnly'
   | 'notifyWhispersTaggedOnly'
-  | 'emotesAsText';
+  | 'emotesAsText'
+  | 'pasteUpload';
 
 /** Commands the app menu sends to the renderer. */
 export type MenuCommand =
@@ -305,6 +309,11 @@ export interface DesktopBridge {
     open(): void;
     /** Links from a finished upload, to put into the chat input. */
     onLinks(listener: (urls: string[]) => void): () => void;
+    /**
+     * Upload images or videos pasted into the message box (needs the pasteUpload pref).
+     * False if they weren't taken (the bridge has said why).
+     */
+    paste(files: PastedFile[]): boolean;
   };
   /**
    * The user's own skins, kept as files on the device (desktop: the app's data

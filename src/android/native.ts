@@ -35,6 +35,24 @@ export interface DggNativePlugin {
     status?: number;
     body?: string;
   }>;
+  /** "Upload pasted images and videos": one pasted file (base64), uploaded like uploadFile. */
+  uploadBytes(options: {
+    host: 'femboy' | 'litterbox';
+    time?: LitterboxExpiry;
+    name: string;
+    type: string;
+    data: string;
+  }): Promise<{ cancelled: boolean; url?: string; status?: number; body?: string }>;
+  /**
+   * Images and videos from the keyboard (Gboard's clipboard, GIFs, stickers): where to
+   * upload them, or '' to not accept them (the keyboard then says DGGr can't take images).
+   */
+  setPasteUpload(options: { host: 'femboy' | 'litterbox' | ''; time: LitterboxExpiry }): Promise<void>;
+  /** A keyboard image upload: `started`, `error`, or the host's raw response like uploadFile. */
+  addListener(
+    event: 'keyboardUpload',
+    listener: (e: { started?: boolean; type?: string; error?: string; url?: string; status?: number; body?: string }) => void,
+  ): Promise<PluginListenerHandle>;
   addListener(event: 'uploadStarted', listener: (e: { name: string; size: number }) => void): Promise<PluginListenerHandle>;
 
   /** Shows a mention/whisper notification (the web side applies the user's settings). */

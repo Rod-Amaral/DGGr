@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS: WindowSettings = {
   litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
   skin: 'default',
   emotesAsText: false,
+  pasteUpload: false,
   releaseNotified: '',
   externalChats: DEFAULT_EXTERNAL_CHATS,
 };
@@ -75,6 +76,7 @@ export function parseWindowSettings(json = '{}'): WindowSettings {
     'notifyWhispersTaggedOnly',
     'trayHintShown',
     'emotesAsText',
+    'pasteUpload',
   ] as const) {
     const value = saved[key];
     if (typeof value === 'boolean') settings[key] = value;

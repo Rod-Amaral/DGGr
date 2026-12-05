@@ -50,6 +50,7 @@ import { encodePhoneLogin, PHONE_LOGIN_TTL_MS, type PhoneLogin } from '../shared
 import qrcode from 'qrcode-generator';
 import { LITTERBOX_EXPIRIES, UPLOAD_HOSTS, uploadHost } from '../shared/uploads';
 import { setupUploadSession, UPLOAD_PARTITION, uploadContents, UploadWindow } from './upload-window';
+import { checkPastedFiles, clearPastedFiles, writePastedFiles } from './paste-upload';
 import { isPlausibleLoginKey, LOGIN_KEY_COOKIE, LOGIN_KEY_PAGE, verifyLoginKey } from './login-key';
 import { DGG_ORIGIN, isDggHost, isMainProcessUrl, proxyRequest } from './http-proxy';
 import { exportSkinFile, importSkinFile, pickSkinImage, SkinStore } from './skin-store';
@@ -820,6 +821,7 @@ function appPrefs(): AppPrefs {
     litterboxExpiry: settings.litterboxExpiry,
     skin: settings.skin,
     emotesAsText: settings.emotesAsText,
+    pasteUpload: settings.pasteUpload,
     releaseNotified: settings.releaseNotified,
     externalChats: settings.externalChats,
     externalKeysSaved: keyStore().savedFields(),
@@ -1323,6 +1325,7 @@ const PREF_KEYS: readonly AppPrefKey[] = [
   'notifyMentionsTaggedOnly',
   'notifyWhispersTaggedOnly',
   'emotesAsText',
+  'pasteUpload',
 ];
 
 function setPref(key: AppPrefKey, value: boolean): void {
@@ -1393,6 +1396,32 @@ let uploadTarget: ChatWindow | null = null;
 function openUpload(from: ChatWindow | null = activeChatWindow()): void {
   uploadTarget = from;
   uploads.open(uploadHost(settings.uploadHost), { litterboxExpiry: settings.litterboxExpiry });
+}
+
+/** Where pasted files wait for the upload window (paste-upload.ts). */
+function pastedFilesFolder(): string {
+  return path.join(app.getPath('userData'), 'pasted-uploads');
+}
+
+/** Images or videos pasted into a chat window's message box ("Upload pasted images and videos"). */
+function uploadPasted(from: ChatWindow, value: unknown): void {
+  if (!settings.pasteUpload) return;
+  const files = checkPastedFiles(value);
+  if (!files) return;
+  let copies;
+  try {
+    copies = writePastedFiles(pastedFilesFolder(), files);
+  } catch (err) {
+    console.error('Could not keep the pasted files for the upload:', err);
+    return;
+  }
+  uploadTarget = from;
+  uploads.open(uploadHost(settings.uploadHost), {
+    litterboxExpiry: settings.litterboxExpiry,
+    files: copies.paths,
+    release: copies.release,
+    quiet: true,
+  });
 }
 
 function deliverUploadLinks(urls: string[]): void {
@@ -1924,6 +1953,10 @@ function registerIpc(): void {
     const cw = senderChatWindow(event);
     if (cw) openUpload(cw);
   });
+  ipcMain.on(IPC.uploadPaste, (event, files: unknown) => {
+    const cw = senderChatWindow(event);
+    if (cw) uploadPasted(cw, files);
+  });
   ipcMain.on(IPC.prefsSetUploadHost, (event, id: unknown) => fromChatUi(event) && setUploadHost(id));
   ipcMain.on(IPC.prefsSetLitterboxExpiry, (event, id: unknown) => fromChatUi(event) && setLitterboxExpiry(id));
   ipcMain.on(IPC.prefsSetSkin, (event, id: unknown) => fromChatUi(event) && setSkin(id));
@@ -2160,6 +2193,12 @@ function buildMenu(): void {
           })),
         },
         {
+          label: 'Upload Pasted Images and Videos',
+          type: 'checkbox',
+          checked: settings.pasteUpload,
+          click: (item) => setPref('pasteUpload', item.checked),
+        },
+        {
           label: 'Litterbox Keeps Files For',
           submenu: LITTERBOX_EXPIRIES.map((e) => ({
             label: e.label,
@@ -2304,6 +2343,7 @@ app.whenReady().then(() => {
   setupDggSession();
   setupAppSession();
   setupUploadSession(userAgent);
+  clearPastedFiles(pastedFilesFolder());
   ensureWindowsShortcut(APP_ID);
   background = new Background({
     iconPath: ICON_PATH,

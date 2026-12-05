@@ -24,6 +24,7 @@ export const DEFAULT_ANDROID_PREFS: AppPrefs = {
   litterboxExpiry: DEFAULT_LITTERBOX_EXPIRY,
   skin: 'default',
   emotesAsText: false,
+  pasteUpload: false,
   releaseNotified: '',
   // Power-user chats are desktop only for now: always off here.
   externalChats: DEFAULT_EXTERNAL_CHATS,
@@ -52,6 +53,7 @@ export function loadPrefs(storage: StorageLike): AppPrefs {
       litterboxExpiry: litterboxExpiry(saved.litterboxExpiry),
       skin: typeof saved.skin === 'string' && SKIN_ID_RE.test(saved.skin) ? saved.skin : DEFAULT_ANDROID_PREFS.skin,
       emotesAsText: bool(saved.emotesAsText, false),
+      pasteUpload: bool(saved.pasteUpload, false),
       releaseNotified: isReleaseTag(saved.releaseNotified) ? saved.releaseNotified : '',
     };
   } catch {
