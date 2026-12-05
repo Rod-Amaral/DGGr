@@ -120,6 +120,8 @@ Message hash (spotlight key, dedup): `md5("" + timestampMs + (userId ?? "") + te
 
 DGGr saves committed changes to the device immediately (the website debounces list edits). Profile uploads use the same settings payload and run one at a time so an earlier request cannot replace the latest edit. If the profile read fails, DGGr retries the read on the next settings edit before attempting an upload.
 
+Desktop extra windows read the shared settings cache once at startup and retain their in-memory settings when a reconnect sends a new `ME` frame.
+
 ## HTTP endpoints
 
 All requests go through the main-process proxy (`src/main/http-proxy.ts`, allowlisted hosts). destiny.gg `POST`s need `X-CSRF-Guard: YEE`; the proxy adds `Origin`/`Referer`.

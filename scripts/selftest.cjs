@@ -3413,6 +3413,11 @@ module.exports = function selftest(ctx) {
         (await R2("return c.settings.get('showtime') === false")) &&
           (await R("return new Map(JSON.parse(localStorage.getItem('chat.settings'))).get('showtime') === true")),
       );
+      check(
+        'the extra window keeps its settings after reconnecting as a guest',
+        await R2(`c.source.dispatchRaw('ME null');
+          return c.settings.get('showtime') === false && !c.layout.root.classList.contains('pref-showtime');`),
+      );
       await R(`c.set('showtime', ${showtime}); return true`);
       await R(
         'window.__prefsSeen = []; window.dggDesktop.prefs.onChanged((p) => window.__prefsSeen.push(p)); return true',
