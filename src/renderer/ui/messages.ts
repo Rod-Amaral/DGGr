@@ -2,7 +2,7 @@
 // CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
 
 import md5 from 'md5';
-import { SOURCE_LABELS, type ChatSourceId, type ExternalChatMessage } from '../../shared/external-chats';
+import { kickEmoteUrl, SOURCE_LABELS, type ChatSourceId, type ExternalChatMessage } from '../../shared/external-chats';
 import type { ClientConfig } from '../../shared/ipc';
 import type { EmoteRegistry } from '../core/emotes/registry';
 import type { FlairRegistry } from '../core/flairs';
@@ -476,6 +476,19 @@ function comboStep(count: number): string {
  * whisper, mentions or mod actions. Links are formatted like destiny.gg's;
  * destiny.gg emotes are not (they mean nothing in the other chat).
  */
+/** A Kick emote as Kick's own image; its name stays the text for copying and screen readers. */
+function kickEmoteImage(name: string, id: string): HTMLElement {
+  return h('img', {
+    class: 'kick-emote',
+    src: kickEmoteUrl(id),
+    alt: name,
+    title: name,
+    loading: 'lazy',
+    decoding: 'async',
+    referrerPolicy: 'no-referrer',
+  });
+}
+
 export class ExternalMessage extends ChatMessage {
   /** The one line for a message sent to every chat, when destiny.gg didn't get it. */
   allChats = false;
@@ -496,8 +509,10 @@ export class ExternalMessage extends ChatMessage {
     const name = h('span', { class: 'user external-user non-chat-user' }, user.name);
     if (user.color) name.style.color = user.color;
     const text = h('span', { class: 'text' });
+    // Kick emotes: the words Kick marked as emotes show Kick's image (never destiny.gg's emotes).
+    const kickEmotes = new Map((this.external.emotes ?? []).map((e) => [e.name, e.id]));
     const result = formatText(this.message, {
-      emotes: new Set<string>(),
+      emotes: new Set(kickEmotes.keys()),
       mentioned: [],
       showEntireUrl: ctx.setting('showentireurl') === true,
       censorBadWords: ctx.setting('censorbadwords') === true,
@@ -505,7 +520,10 @@ export class ExternalMessage extends ChatMessage {
       // destiny.gg's affiliate tags are for destiny.gg chat; links from other chats stay as they were.
       amazonTags: null,
     });
-    text.append(...renderTokens(result.tokens, ctx));
+    for (const token of result.tokens) {
+      const id = token.t === 'emote' ? kickEmotes.get(token.prefix) : undefined;
+      text.append(...(token.t === 'emote' && id ? [kickEmoteImage(token.prefix, id)] : renderTokens([token], ctx)));
+    }
     return h(
       'div',
       { class: this.wrapClasses([`msg-source-${source}`]), dataset: { source } },

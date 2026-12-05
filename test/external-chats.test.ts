@@ -20,6 +20,7 @@ import {
   nextTarget,
   sendableSources,
   sendTargets,
+  kickEmoteUrl,
   normalizeExternalMessage,
   parseExternalChats,
   parseKickChannel,
@@ -197,6 +198,32 @@ describe('messages from other chats', () => {
       text: 'hi',
       timestamp: now - 5,
     });
+  });
+
+  it('keep Kick emotes only when they are words of the line with numeric ids', () => {
+    const base = { source: 'kick', id: '1', user: { name: 'x' }, text: 'hi KEKW and PogU' };
+    const m = normalizeExternalMessage(
+      {
+        ...base,
+        emotes: [
+          { name: 'KEKW', id: '37226' },
+          { name: 'PogU', id: '../../evil' },
+          { name: 'Missing', id: '5' },
+          { name: 'has space', id: '6' },
+          'junk',
+        ],
+      },
+      now,
+    );
+    expect(m?.emotes).toEqual([{ name: 'KEKW', id: '37226' }]);
+    expect(normalizeExternalMessage({ ...base, emotes: [{ name: 'PogU', id: 'x' }] }, now)).not.toHaveProperty(
+      'emotes',
+    );
+    expect(kickEmoteUrl('37226')).toBe('https://files.kick.com/emotes/37226/fullsize');
+    // YouTube lines never carry Kick emotes.
+    expect(
+      normalizeExternalMessage({ ...base, source: 'youtube', emotes: [{ name: 'KEKW', id: '1' }] }, now),
+    ).not.toHaveProperty('emotes');
   });
 
   it('drop colours that aren’t plain hex and control characters', () => {

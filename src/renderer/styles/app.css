@@ -422,6 +422,15 @@ a {
 }
 
 /* Which chat a line came from (power-user chats): only while more than one chat is on. */
+/* Kick emotes in Kick lines: Kick's own image at about Kick's size, so lines don't jump. */
+.kick-emote {
+  height: 28px;
+  width: auto;
+  max-width: 112px;
+  margin: -4px 0;
+  vertical-align: middle;
+  object-fit: contain;
+}
 .source-icon {
   display: none;
 }

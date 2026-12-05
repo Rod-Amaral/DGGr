@@ -402,6 +402,18 @@ export interface ExternalChatMessage {
   text: string;
   /** Milliseconds since the epoch. */
   timestamp: number;
+  /** Kick only: which words in `text` are Kick emotes, and their ids (the image is files.kick.com/emotes/<id>/fullsize). */
+  emotes?: KickEmote[];
+}
+
+export interface KickEmote {
+  name: string;
+  id: string;
+}
+
+/** Kick's emote images, by id (digits only, checked by normalizeExternalMessage). */
+export function kickEmoteUrl(id: string): string {
+  return `https://files.kick.com/emotes/${id}/fullsize`;
 }
 
 const MAX_TEXT = 2048;
@@ -429,5 +441,30 @@ export function normalizeExternalMessage(value: unknown, now = Date.now()): Exte
   if (!id || !name || !text) return null;
   const color = typeof user.color === 'string' && HEX_COLOR.test(user.color) ? user.color.toLowerCase() : null;
   const ts = typeof m.timestamp === 'number' && Number.isFinite(m.timestamp) && m.timestamp > 0 ? m.timestamp : now;
-  return { source: m.source, id, user: { name, color }, text, timestamp: Math.min(ts, now + 60_000) };
+  const message: ExternalChatMessage = {
+    source: m.source,
+    id,
+    user: { name, color },
+    text,
+    timestamp: Math.min(ts, now + 60_000),
+  };
+  if (m.source === 'kick' && Array.isArray(m.emotes)) {
+    // Only names that are a single word of the line and ids that are digits, so the
+    // image URL can't be anything but Kick's emote CDN.
+    const words = new Set(text.split(/\s+/));
+    const emotes = m.emotes
+      .map(record)
+      .filter(
+        (e): e is { name: string; id: string } =>
+          typeof e.name === 'string' &&
+          /^[^\s[\]]{1,64}$/.test(e.name) &&
+          words.has(e.name) &&
+          typeof e.id === 'string' &&
+          /^\d{1,12}$/.test(e.id),
+      )
+      .slice(0, 50)
+      .map(({ name, id }) => ({ name, id }));
+    if (emotes.length) message.emotes = emotes;
+  }
+  return message;
 }

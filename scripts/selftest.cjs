@@ -1466,6 +1466,42 @@ module.exports = function selftest(ctx) {
         'power user: right-clicking a Kick name opens no destiny.gg user card',
         !(await R("return c.menus.get('user-info').visible")),
       );
+      // Kick emotes: the words Kick marked show Kick's image (from files.kick.com), as their name
+      // in text; a marked word with a bad id, or a word that's only text, stays text.
+      sendExternal({
+        source: 'kick',
+        id: 'pu-emotes',
+        user: { name: 'KickViewer', color: '#53fc18' },
+        text: 'nice KEKW KEKW Evil KEKWNOT',
+        timestamp: at + 2,
+        emotes: [
+          { name: 'KEKW', id: '37226' },
+          { name: 'Evil', id: '../x' },
+        ],
+      });
+      let emoteLine = null;
+      await waitFor(async () => {
+        const r = await R(`const line = [...document.querySelectorAll('.chat-lines .msg-external')].pop();
+          const imgs = [...line.querySelectorAll('img.kick-emote')];
+          return { count: imgs.length, src: imgs[0]?.getAttribute('src'), alt: imgs[0]?.alt,
+            loaded: imgs.every((i) => i.complete && i.naturalWidth > 0), height: imgs[0]?.getBoundingClientRect().height,
+            text: line.querySelector('.text').textContent, noDggEmote: !line.querySelector('.emote') }`);
+        emoteLine = r;
+        return r.count === 2 && r.loaded;
+      }, 8000);
+      check(
+        'power user: Kick emotes show as Kick’s images; other words and bad ids stay text',
+        !!emoteLine &&
+          emoteLine.count === 2 &&
+          emoteLine.loaded &&
+          emoteLine.src === 'https://files.kick.com/emotes/37226/fullsize' &&
+          emoteLine.alt === 'KEKW' &&
+          emoteLine.height > 16 &&
+          emoteLine.height <= 32 &&
+          /Evil KEKWNOT/.test(emoteLine.text) &&
+          emoteLine.noDggEmote,
+        emoteLine,
+      );
       await R(
         `window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, youtube: { ...c.externalChats.youtube, show: true } }); return true`,
       );
