@@ -213,9 +213,11 @@ export class PollView {
   }
 
   markVote(option: number): void {
-    if (!this.poll) return;
+    const selected = this.options.children[option - 1];
+    // A poll snapshot may use -1 for no previous vote. Keep its canvote flag until an option is confirmed.
+    if (!this.poll || !selected) return;
     this.poll.canVote = false;
-    this.options.children[option - 1]?.classList.add('opt-marked');
+    selected.classList.add('opt-marked');
   }
 
   private renderBars(): void {

@@ -83,6 +83,7 @@ export function parseTokens(json: string): StoredTokens | null {
 
 export class KeyStore {
   private saved: Saved;
+  private readonly revisions = new Map<Field, number>();
 
   constructor(
     private readonly file: string,
@@ -120,8 +121,21 @@ export class KeyStore {
     return this.read(field);
   }
 
-  async setTokens(source: ExternalSourceId, tokens: StoredTokens): Promise<boolean> {
-    return this.store(TOKEN_FIELDS[source], JSON.stringify(tokens));
+  /** Captures the sign-in a refresh belongs to, including while its network request is pending. */
+  tokenRevision(source: ExternalSourceId): number {
+    return this.revisions.get(TOKEN_FIELDS[source]) ?? 0;
+  }
+
+  async setTokens(source: ExternalSourceId, tokens: StoredTokens, signal?: AbortSignal): Promise<boolean> {
+    return this.store(TOKEN_FIELDS[source], JSON.stringify(tokens), signal);
+  }
+
+  refreshTokens(source: ExternalSourceId, tokens: StoredTokens, revision: number): Promise<boolean> {
+    return this.encryptAndSave(
+      TOKEN_FIELDS[source],
+      JSON.stringify(tokens),
+      () => this.saved[TOKEN_FIELDS[source]] !== undefined && this.tokenRevision(source) === revision,
+    );
   }
 
   async getTokens(source: ExternalSourceId): Promise<StoredTokens | null> {
@@ -132,23 +146,49 @@ export class KeyStore {
   /** Forgets a service's sign-in (its keys stay). */
   removeTokens(source: ExternalSourceId): boolean {
     const next = { ...this.saved };
-    delete next[TOKEN_FIELDS[source]];
-    return this.write(next);
+    const field = TOKEN_FIELDS[source];
+    delete next[field];
+    if (!this.write(next)) return false;
+    this.invalidate(field);
+    return true;
   }
 
   /** Removes every key of one service, and its sign-in. */
   remove(source: unknown): boolean {
     if (source !== 'kick' && source !== 'youtube') return false;
     const next = { ...this.saved };
-    for (const field of Object.keys(next) as Field[]) if (fieldSource(field) === source) delete next[field];
-    return this.write(next);
+    const fields = [...EXTERNAL_KEY_FIELDS, TOKEN_FIELDS[source]].filter((field) => fieldSource(field) === source);
+    for (const field of fields) delete next[field];
+    if (!this.write(next)) return false;
+    // A first save for this service can still be waiting for the OS cipher.
+    for (const field of fields) this.invalidate(field);
+    return true;
   }
 
-  private async store(field: Field, plain: string): Promise<boolean> {
+  private invalidate(field: Field): number {
+    const revision = (this.revisions.get(field) ?? 0) + 1;
+    this.revisions.set(field, revision);
+    return revision;
+  }
+
+  private async store(field: Field, plain: string, signal?: AbortSignal): Promise<boolean> {
+    const revision = this.invalidate(field);
+    return this.encryptAndSave(field, plain, () => !signal?.aborted && this.revisions.get(field) === revision, true);
+  }
+
+  private async encryptAndSave(
+    field: Field,
+    plain: string,
+    current: () => boolean,
+    replacing = false,
+  ): Promise<boolean> {
     try {
-      if (!(await this.cipher.available())) return false;
+      if (!current() || !(await this.cipher.available())) return false;
       const value = (await this.cipher.encrypt(plain)).toString('base64');
-      return this.write({ ...this.saved, [field]: value });
+      if (!current() || !this.write({ ...this.saved, [field]: value })) return false;
+      // Reads may have started against the previous value while encryption was pending.
+      if (replacing) this.invalidate(field);
+      return true;
     } catch {
       return false;
     }
@@ -157,10 +197,13 @@ export class KeyStore {
   private async read(field: Field): Promise<string | null> {
     const value = this.saved[field];
     if (value === undefined) return null;
+    const revision = this.revisions.get(field);
+    const current = () => this.revisions.get(field) === revision && this.saved[field] === value;
     try {
       if (!(await this.cipher.available())) return null;
       const { result, reencrypt } = await this.cipher.decrypt(Buffer.from(value, 'base64'));
-      if (reencrypt) void this.store(field, result);
+      if (this.revisions.get(field) !== revision) return null;
+      if (reencrypt) void this.encryptAndSave(field, result, current);
       return result;
     } catch {
       return null;

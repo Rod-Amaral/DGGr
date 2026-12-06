@@ -72,7 +72,7 @@ import {
 import { YouTubeChatReader, type ApiResponse } from './youtube-chat';
 import { KickChatReader, type KickRequest } from './kick-chat';
 import { KickWebhookServer } from './kick-webhook-server';
-import { freshToken, GOOGLE_OAUTH, KICK_OAUTH, signIn, type AuthDeps } from './external-auth';
+import { freshToken, GOOGLE_OAUTH, KICK_OAUTH, signIn, SIGN_IN_CANCELLED, type AuthDeps } from './external-auth';
 import { checkText, sendToKick, sendToYouTube, type SendResult } from './external-send';
 import { kickModerate, type ModerationResult } from './kick-moderation';
 import {
@@ -868,8 +868,9 @@ function keyStore(): KeyStore {
 const accountNames = new Map<ExternalSourceId, string>();
 async function loadAccountNames(): Promise<void> {
   for (const source of keyStore().signedIn()) {
+    const revision = keyStore().tokenRevision(source);
     const tokens = await keyStore().getTokens(source);
-    accountNames.set(source, tokens?.account ?? '');
+    if (revision === keyStore().tokenRevision(source)) accountNames.set(source, tokens?.account ?? '');
   }
   broadcast(IPC.prefsChanged, appPrefs());
 }
@@ -902,25 +903,30 @@ async function externalSignIn(source: ExternalSourceId): Promise<{ ok: boolean; 
       error: `The ${SOURCE_LABELS[signingIn]} sign-in is still waiting for your browser. Finish it, or click Cancel sign-in.`,
     };
   }
-  const [idField, secretField] = CLIENT_FIELDS[source];
-  const clientId = await keyStore().get(idField);
-  const clientSecret = await keyStore().get(secretField);
-  if (!clientId || !clientSecret) {
-    return {
-      ok: false,
-      error:
-        source === 'kick'
-          ? 'Save your Kick client ID and secret first.'
-          : 'Save your Google OAuth client ID and secret first (see “How to set up YouTube”).',
-    };
-  }
   signingIn = source;
   const abort = new AbortController();
   signInAbort = abort;
+  const revision = keyStore().tokenRevision(source);
+  const cancelled = () => abort.signal.aborted || keyStore().tokenRevision(source) !== revision;
   try {
+    const [idField, secretField] = CLIENT_FIELDS[source];
+    const clientId = await keyStore().get(idField);
+    const clientSecret = await keyStore().get(secretField);
+    if (cancelled()) return { ok: false, error: SIGN_IN_CANCELLED };
+    if (!clientId || !clientSecret) {
+      return {
+        ok: false,
+        error:
+          source === 'kick'
+            ? 'Save your Kick client ID and secret first.'
+            : 'Save your Google OAuth client ID and secret first (see “How to set up YouTube”).',
+      };
+    }
     const result = await signIn(OAUTH[source], clientId, clientSecret, authDeps(), abort.signal);
+    if (cancelled()) return { ok: false, error: SIGN_IN_CANCELLED };
     if (!result.ok) return result;
-    if (!(await keyStore().setTokens(source, result.tokens))) {
+    if (!(await keyStore().setTokens(source, result.tokens, abort.signal))) {
+      if (abort.signal.aborted) return { ok: false, error: SIGN_IN_CANCELLED };
       return { ok: false, error: 'Signed in, but DGGr couldn’t store the sign-in encrypted on this computer.' };
     }
     accountNames.set(source, result.tokens.account);
@@ -938,6 +944,7 @@ function externalSignOut(source: ExternalSourceId): boolean {
   const ok = keyStore().removeTokens(source);
   if (ok) {
     accountNames.delete(source);
+    if (signingIn === source) cancelExternalSignIn();
     buildMenu();
     broadcast(IPC.prefsChanged, appPrefs());
     reconcileExternalChats(source);
@@ -945,18 +952,32 @@ function externalSignOut(source: ExternalSourceId): boolean {
   return ok;
 }
 
-/** A current access token for sending, refreshed when it's about to expire; null when signing in again is needed. */
-async function sendToken(source: ExternalSourceId): Promise<{ token: string; account: string } | null> {
+type SendToken = { token: string; account: string } | null;
+const tokenReads = new Map<ExternalSourceId, { revision: number; result: Promise<SendToken> }>();
+
+/** Reading, sending and moderation can request the same rotating refresh token at once. */
+function sendToken(source: ExternalSourceId): Promise<SendToken> {
+  const revision = keyStore().tokenRevision(source);
+  const active = tokenReads.get(source);
+  if (active?.revision === revision) return active.result;
+  const result = readSendToken(source, revision).finally(() => {
+    if (tokenReads.get(source)?.result === result) tokenReads.delete(source);
+  });
+  tokenReads.set(source, { revision, result });
+  return result;
+}
+
+async function readSendToken(source: ExternalSourceId, revision: number): Promise<SendToken> {
   const stored = await keyStore().getTokens(source);
   if (!stored) return null;
   const [idField, secretField] = CLIENT_FIELDS[source];
   const clientId = await keyStore().get(idField);
   const clientSecret = await keyStore().get(secretField);
-  if (!clientId || !clientSecret) return null;
+  if (!clientId || !clientSecret || keyStore().tokenRevision(source) !== revision) return null;
   const token = await freshToken(OAUTH[source], stored, clientId, clientSecret, authDeps(), (t) =>
-    keyStore().setTokens(source, t),
+    keyStore().refreshTokens(source, t, revision),
   );
-  return token ? { token, account: stored.account } : null;
+  return token && keyStore().tokenRevision(source) === revision ? { token, account: stored.account } : null;
 }
 
 /** Sends one message as the signed-in user, to the chat being read. */
@@ -2049,7 +2070,11 @@ function registerIpc(): void {
       keyStore().remove(source),
       source === 'kick' || source === 'youtube' ? source : null,
     );
-    if (ok && (source === 'kick' || source === 'youtube')) accountNames.delete(source);
+    if (ok && (source === 'kick' || source === 'youtube')) {
+      accountNames.delete(source);
+      if (signingIn === source) cancelExternalSignIn();
+      buildMenu();
+    }
     return ok;
   });
   ipcMain.handle(IPC.installRelease, (event, tag: unknown) => {

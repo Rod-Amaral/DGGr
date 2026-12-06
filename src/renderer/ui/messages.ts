@@ -639,7 +639,7 @@ export class EventMessage extends ChatMessage {
     type: MessageType,
     public data: EventData,
   ) {
-    super(String(data.data ?? ''), data.timestamp ?? null, type);
+    super(String((type === 'XPOST' ? data.text : data.data) ?? ''), data.timestamp ?? null, type);
     this.uuid = String(data.uuid ?? '');
     this.expiration = Number(data.expirationTimestamp) || 0;
     if (data.user && typeof data.user === 'object' && 'nick' in data.user) {

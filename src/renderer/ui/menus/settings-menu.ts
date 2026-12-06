@@ -347,7 +347,6 @@ export class SettingsMenu extends Menu {
       input.addEventListener('change', () => {
         const value = field.inverted ? !input.checked : input.checked;
         this.chat.set(field.key, value);
-        if (field.key === 'focusmentioned') this.chat.focus.rebuild();
       });
       this.inputs.set(field.key, input);
       return h(

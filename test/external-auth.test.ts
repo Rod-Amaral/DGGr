@@ -144,12 +144,17 @@ describe('browser sign-in', () => {
       openExternal: () => {},
       request: async () => ({ status: 200, body: { access_token: 'new', expires_in: 3600 } }),
     };
-    expect(await freshToken(GOOGLE_OAUTH, stored, 'c', 's', deps, async (t) => saved.push(t))).toBe('old');
+    const save = async (value: unknown) => {
+      saved.push(value);
+      return true;
+    };
+    expect(await freshToken(GOOGLE_OAUTH, stored, 'c', 's', deps, save)).toBe('old');
     const later = { ...deps, now: () => 150_000 };
-    expect(await freshToken(GOOGLE_OAUTH, stored, 'c', 's', later, async (t) => saved.push(t))).toBe('new');
+    expect(await freshToken(GOOGLE_OAUTH, stored, 'c', 's', later, save)).toBe('new');
     expect(saved).toEqual([{ access: 'new', refresh: 'keep-me', expires: 150_000 + 3_600_000, account: 'me' }]);
     const refused = { ...later, request: async (): Promise<ApiResponse> => ({ status: 400, body: {} }) };
-    expect(await freshToken(GOOGLE_OAUTH, stored, 'c', 's', refused, async () => {})).toBeNull();
+    expect(await freshToken(GOOGLE_OAUTH, stored, 'c', 's', refused, save)).toBeNull();
+    expect(await freshToken(GOOGLE_OAUTH, stored, 'c', 's', later, async () => false)).toBeNull();
   });
 });
 

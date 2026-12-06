@@ -261,7 +261,7 @@ export async function freshToken(
   clientId: string,
   clientSecret: string,
   deps: AuthDeps,
-  save: (tokens: StoredTokens) => Promise<unknown>,
+  save: (tokens: StoredTokens) => Promise<boolean>,
 ): Promise<string | null> {
   if (stored.expires > deps.now() + 60_000) return stored.access;
   if (!stored.refresh) return null;
@@ -277,6 +277,6 @@ export async function freshToken(
   });
   const tokens = tokensFrom(response.body, deps.now(), stored.refresh);
   if (response.status !== 200 || !tokens) return null;
-  await save({ ...tokens, account: stored.account });
-  return tokens.access;
+  const saved = await save({ ...tokens, account: stored.account });
+  return saved ? tokens.access : null;
 }

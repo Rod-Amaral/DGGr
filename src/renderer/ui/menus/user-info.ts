@@ -1,8 +1,11 @@
+// Adapted in part (last public message) from destinygg/chat-gui by destiny.gg,
+// CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
+
 import type { Chat } from '../../chat';
 import { ChatUser } from '../../core/user';
 import { dayjs, formatFull, toTime } from '../../core/time';
 import { h, icon } from '../dom';
-import { flairIcons, UserMessage } from '../messages';
+import { ComboMessage, flairIcons, UserMessage } from '../messages';
 import { Menu } from './base';
 
 const GENDER_LABELS: Record<string, string> = { male: 'Male', female: 'Female', nonbinary: 'Nonbinary' };
@@ -27,21 +30,29 @@ export class UserInfoMenu extends Menu {
   private durations = h('div', { class: 'user-info-durations', hidden: true });
   private history = h('div', { class: 'user-info-history' });
   private historyStatus = h('p', { class: 'muted small' });
+  private readonly profileControls = h(
+    'div',
+    null,
+    this.actions,
+    this.durations,
+    h('h6', { class: 'user-info-history-title' }, 'Recent messages'),
+    this.historyStatus,
+    this.history,
+  );
+  private readonly lastMessageTime = h('time');
+  private readonly lastMessage = h(
+    'h5',
+    { class: 'subheader' },
+    h('span', { class: 'label' }, 'Last message: '),
+    this.lastMessageTime,
+  );
   private request = 0;
 
   constructor(chat: Chat) {
     super(chat, 'user-info', '', { floating: true, closesOnOutside: false, className: 'user-info-menu' });
     const close = h('button', { class: 'menu-close', type: 'button', title: 'Close' }, icon('close'));
     close.addEventListener('click', () => this.hide());
-    this.body.append(
-      h('div', { class: 'user-info-top' }, this.header, close),
-      this.details,
-      this.actions,
-      this.durations,
-      h('h6', { class: 'user-info-history-title' }, 'Recent messages'),
-      this.historyStatus,
-      this.history,
-    );
+    this.body.append(h('div', { class: 'user-info-top' }, this.header, close), this.details, this.profileControls);
   }
 
   /** `messageEl` is the chat line that was clicked (its text is shown first). */
@@ -50,6 +61,16 @@ export class UserInfoMenu extends Menu {
     this.nick = nick.toLowerCase();
     const req = ++this.request;
     const cached = this.chat.users.get(this.nick) ?? new ChatUser(nick);
+    let latest = -Infinity;
+    for (const line of this.chat.mainWindow.messages) {
+      for (const message of line instanceof ComboMessage ? line.messages : [line]) {
+        if (message.type === 'USER' && !message.target && message.user?.username === this.nick) {
+          latest = Math.max(latest, message.timestamp.valueOf());
+        }
+      }
+    }
+    this.showLastMessage(latest);
+    this.profileControls.hidden = false;
     this.renderUser(cached);
     this.renderActions(cached);
     this.durations.hidden = true;
@@ -71,7 +92,10 @@ export class UserInfoMenu extends Menu {
       .then((data) => {
         if (req !== this.request) return;
         if (!data) {
+          this.request++; // A late history response cannot populate a missing profile.
+          this.header.replaceChildren(h('span', { class: 'username' }, cached.displayName));
           this.details.replaceChildren(h('p', { class: 'muted' }, 'User not found.'));
+          this.profileControls.hidden = true;
           return;
         }
         const user = new ChatUser(data as never);
@@ -85,6 +109,10 @@ export class UserInfoMenu extends Menu {
       .then((messages) => {
         if (req !== this.request) return;
         const list = messages.slice(0, HISTORY_COUNT);
+        for (const m of list) {
+          if (Number.isFinite(m.timestamp)) latest = Math.max(latest, m.timestamp);
+        }
+        this.showLastMessage(latest);
         this.historyStatus.textContent = list.length ? '' : 'No recent messages.';
         const user = this.chat.users.get(this.nick) ?? cached;
         const nodes = list.reverse().map((m) => {
@@ -99,6 +127,13 @@ export class UserInfoMenu extends Menu {
       .catch(() => {
         if (req === this.request) this.historyStatus.textContent = 'Could not load message history.';
       });
+  }
+
+  private showLastMessage(timestamp: number): void {
+    this.lastMessage.hidden = !Number.isFinite(timestamp);
+    if (this.lastMessage.hidden) return;
+    this.lastMessageTime.dateTime = new Date(timestamp).toISOString();
+    this.lastMessageTime.textContent = dayjs(Math.min(timestamp, Date.now())).fromNow();
   }
 
   private renderUser(user: ChatUser): void {
@@ -123,10 +158,7 @@ export class UserInfoMenu extends Menu {
     };
     if (user.watching?.platform) row('Watching: ', `${user.watching.platform}/${user.watching.id}`);
     if (user.createdDate) row('Joined: ', formatFull(toTime(user.createdDate)).replace(/, .*$/, ''));
-    const last = [...this.chat.mainWindow.messages]
-      .reverse()
-      .find((m) => m.type === 'USER' && m.user?.username === this.nick);
-    if (last) row('Last message: ', dayjs(last.timestamp).fromNow());
+    rows.push(this.lastMessage);
     if (user.subscription?.tier)
       row(
         'Subscription: ',

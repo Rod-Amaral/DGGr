@@ -18,11 +18,13 @@ export class UserFocus {
   /** Handles a click inside the chat output. */
   toggleElement(target: HTMLElement): void {
     if (target.classList.contains('chat-user')) {
+      const nick = target.textContent ?? '';
       if (!this.chat.bool('focusmentioned')) {
         const author = target.closest<HTMLElement>('.msg-chat')?.dataset.username;
-        if (author) this.toggleFocus(author, false, true);
+        // A self-mention names the same target twice. Toggle it only once.
+        if (author && author !== nick.toLowerCase()) this.toggleFocus(author, false, true);
       }
-      this.toggleFocus(target.textContent ?? '');
+      this.toggleFocus(nick);
     } else if (
       target.classList.contains('user') &&
       !target.classList.contains('tier') &&
@@ -37,9 +39,10 @@ export class UserFocus {
   }
 
   toggleFocus(value: string, isFlair = false, onlyAdd = false): void {
-    const v = value.toLowerCase().trim();
+    const v = isFlair ? value.trim() : value.toLowerCase().trim();
     if (!v || !/^[\w-]+$/.test(v)) return;
-    const index = this.focused.findIndex((f) => f.value === v);
+    // Unlike the website, keep identically named flairs and users independent.
+    const index = this.focused.findIndex((f) => f.value === v && f.flair === isFlair);
     if (index === -1) this.focused.push({ value: v, flair: isFlair });
     else if (!onlyAdd) this.focused.splice(index, 1);
     this.rebuild();
@@ -50,7 +53,7 @@ export class UserFocus {
   }
 
   isFocusedOn(value: string): boolean {
-    return this.focused.some((f) => f.value === value.toLowerCase());
+    return this.focused.some((f) => !f.flair && f.value === value.toLowerCase());
   }
 
   clearFocus(): void {
@@ -58,30 +61,16 @@ export class UserFocus {
     this.rebuild();
   }
 
-  /** Rebuild rules, e.g. after the "include mentions" setting changes. */
-  rebuild(): void {
+  private rebuild(): void {
     while (this.sheet.cssRules.length) this.sheet.deleteRule(0);
-    const mentions = this.chat.bool('focusmentioned');
-    const types = [
-      'death',
-      'broadcast',
-      'subscription',
-      'giftsub',
-      'massgift',
-      'donation',
-      'pinned',
-      'user',
-      'spotlight',
-    ];
     for (const { value, flair } of this.focused) {
-      let selectors: string[];
-      if (flair) {
-        selectors = [`.msg-user.${value}`];
-      } else {
-        selectors = types.map((t) => `.msg-${t}[data-username="${value}"]`);
-        selectors.push(`.msg-giftsub[data-giftee="${value}"]`);
-        if (mentions) selectors.push(...types.map((t) => `.msg-${t}[data-mentioned~="${value}"]`));
-      }
+      const selectors = flair
+        ? [`.msg-user.${CSS.escape(value)}`]
+        : [
+            `.msg-chat[data-username="${value}"]`,
+            `.msg-giftsub[data-giftee="${value}"]`,
+            `.pref-focusmentioned .msg-chat[data-mentioned~="${value}"]`,
+          ];
       this.sheet.insertRule(`${selectors.join(',')}{opacity:1 !important;}`, this.sheet.cssRules.length);
     }
     this.chat.layout.root.classList.toggle('focus', this.isFocused());

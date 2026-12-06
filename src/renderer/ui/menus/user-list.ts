@@ -87,15 +87,24 @@ export class UserListMenu extends Menu {
     this.changed();
   }
 
-  addUser(user: UserData): void {
-    if (!user?.nick) return;
-    this.present.set(String(user.nick).toLowerCase(), user);
-    this.changed();
+  applyDelta(joined: UserData[], removed: UserData[]): void {
+    let changed = false;
+    for (const u of removed) {
+      if (u?.nick && this.present.delete(String(u.nick).toLowerCase())) changed = true;
+    }
+    for (const u of joined) {
+      if (!u?.nick) continue;
+      this.present.set(String(u.nick).toLowerCase(), u);
+      changed = true;
+    }
+    if (changed) this.changed();
   }
 
-  removeUser(user: UserData): void {
-    if (!user?.nick) return;
-    if (this.present.delete(String(user.nick).toLowerCase())) this.changed();
+  updateUser(user: UserData): void {
+    const nick = String(user?.nick ?? '').toLowerCase();
+    if (!nick || !this.present.has(nick)) return;
+    this.present.set(nick, user);
+    this.changed();
   }
 
   override redraw(): void {

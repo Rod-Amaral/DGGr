@@ -25,6 +25,7 @@ Parts of the code are adapted from [destinygg/chat-gui](https://github.com/desti
 - message formatting rules (`src/renderer/core/text/tokenize.ts`)
 - autocomplete ranking (`src/renderer/ui/autocomplete.ts`)
 - user-list sections (`src/renderer/ui/menus/user-list.ts`)
+- last public message time on user cards (`src/renderer/ui/menus/user-info.ts`)
 - the Vestaboard character map (`src/renderer/ui/messages.ts`)
 
 Those files say so in a header comment.

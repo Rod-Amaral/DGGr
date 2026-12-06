@@ -11,6 +11,12 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- Collapsed polls show the winning option. Reconnecting to a poll keeps eligible voters able to vote, and a numeric `/me` action stays a chat message.
+- X posts show their text and link in chat and in the event bar. When an event disappears on reconnect, its open card closes and the pinned message returns.
+- Removing a Kick or YouTube key or signing out takes precedence over unfinished saves and token refreshes.
+- User cards show the latest public message from local chat or log history. The member list updates roles and tiers while open and keeps people who leave and rejoin in one update.
+- Selecting a flair and a username with the same name now focuses both independently. Mention focus follows changes to the chat setting immediately.
+- On Windows, the Android test runner recognizes a connected test phone when an emulator is also listed.
 - Whisper tabs hide the chat selector. Returning to public chat restores the selected destination. A whisper to a user named `Main` opens its own conversation.
 - Pasting or editing a recalled message keeps the edited draft. The character counter updates as you cycle through completions.
 - If one file in a desktop upload fails, successful links reach the draft and the upload window stays open for a retry.

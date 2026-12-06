@@ -8,7 +8,7 @@ interface BarEvent {
   uuid: string;
   type: MessageType;
   data: Record<string, unknown>;
-  el: HTMLElement;
+  el: HTMLButtonElement;
   interval: ReturnType<typeof setInterval> | null;
 }
 
@@ -27,6 +27,7 @@ const BAR_TYPES = new Set<MessageType>([
 /** The strip of recent paid events above chat; click one to read it. */
 export class EventBar {
   private events: BarEvent[] = [];
+  private selected: BarEvent | null = null;
 
   constructor(private readonly chat: Chat) {
     const bar = chat.layout.eventBar;
@@ -46,14 +47,23 @@ export class EventBar {
   }
 
   replaceFromLines(lines: string[]): void {
+    const selectedUuid = this.selected?.uuid;
     for (const e of this.events) this.dispose(e, false);
     this.events = [];
+    this.chat.layout.eventBar.replaceChildren();
     for (const line of lines) {
       if (typeof line !== 'string') continue;
       const { event, data } = parseFrame(line);
       if (data && typeof data === 'object') this.add(event as MessageType, data as Record<string, unknown>, false);
     }
     this.sort();
+    this.chat.layout.root.classList.toggle('has-events', this.events.length > 0);
+    // DGGr keeps the open card in sync with the server's replacement list, including removals.
+    if (selectedUuid) {
+      const current = this.events.find((event) => event.uuid === selectedUuid);
+      if (current) this.select(current);
+      else this.unselect();
+    }
     this.chat.mainWindow.update();
   }
 
@@ -62,7 +72,7 @@ export class EventBar {
     const uuid = String(data.uuid ?? '');
     const expires = Number(data.expirationTimestamp) || 0;
     if (!uuid || this.events.some((e) => e.uuid === uuid)) return;
-    if (expires && expires < Date.now()) return;
+    if (expires && expires <= Date.now()) return;
     if (data.fromMassGift) return;
 
     const el = h('button', {
@@ -97,7 +107,7 @@ export class EventBar {
 
     const ev: BarEvent = { uuid, type, data, el, interval: null };
     el.addEventListener('click', () => {
-      if (this.chat.layout.eventSelected.querySelector(`[data-uuid="${CSS.escape(uuid)}"]`)) this.unselect();
+      if (this.selected === ev) this.unselect();
       else this.select(ev);
     });
     this.events.push(ev);
@@ -114,12 +124,13 @@ export class EventBar {
         }
         contents.style.setProperty('--left', `${left}%`);
       };
-      tick();
       ev.interval = setInterval(tick, 1000);
+      tick();
     }
   }
 
   private select(ev: BarEvent): void {
+    this.selected = ev;
     const msg = new EventMessage(ev.type, ev.data);
     const el = msg.render(this.chat);
     msg.el = el;
@@ -132,14 +143,15 @@ export class EventBar {
 
   unselect(): void {
     const panel = this.chat.layout.eventSelected;
-    if (panel.hidden) return;
+    if (!this.selected) return;
+    this.selected = null;
     panel.replaceChildren();
     panel.hidden = true;
     this.chat.pinned.setSuppressed(false);
   }
 
   isSelected(): boolean {
-    return !this.chat.layout.eventSelected.hidden;
+    return this.selected !== null;
   }
 
   remove(uuid: string): void {
@@ -147,18 +159,19 @@ export class EventBar {
     if (!ev) return;
     this.events = this.events.filter((e) => e !== ev);
     this.dispose(ev, true);
-    if (this.chat.layout.eventSelected.querySelector(`[data-uuid="${CSS.escape(uuid)}"]`)) this.unselect();
+    if (this.selected === ev) this.unselect();
+    if (this.events.length === 0) this.chat.layout.root.classList.remove('has-events');
   }
 
   private dispose(ev: BarEvent, animate: boolean): void {
     if (ev.interval) clearInterval(ev.interval);
     if (animate) {
+      ev.el.disabled = true;
       ev.el.classList.add('removed');
       setTimeout(() => ev.el.remove(), 300);
     } else {
       ev.el.remove();
     }
-    if (this.events.length === 0) this.chat.layout.root.classList.remove('has-events');
   }
 
   private sort(): void {

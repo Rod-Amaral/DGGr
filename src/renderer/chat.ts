@@ -1331,8 +1331,8 @@ export class Chat implements RenderContext {
     on('NAMES', (data: { users: UserData[]; connectioncount?: number }) => this.onNAMES(data));
     on('HISTORY', (data: string[]) => this.onHISTORY(data));
     on('PIN', (data: MsgData) => this.pinned.onPin(data));
-    on('JOIN', (data: UserData) => this.menus.get('users')?.addUser(data));
-    on('QUIT', (data: UserData) => this.onQUIT(data));
+    on('JOIN', (data: UserData) => this.onUSERSDELTA({ users: [data] }));
+    on('QUIT', (data: UserData) => this.onUSERSDELTA({ removed: [data] }));
     on('USERSDELTA', (data: { users?: UserData[]; removed?: UserData[] }) => this.onUSERSDELTA(data));
     on('MSG', (data: MsgData) => this.onMSG(data));
     on('MUTE', (data: MsgData & { duration?: number }) => this.onMUTE(data));
@@ -1482,19 +1482,21 @@ export class Chat implements RenderContext {
     this.mainWindow.update();
   }
 
-  private onQUIT(data: UserData): void {
-    const n = String(data?.nick ?? '').toLowerCase();
-    const user = this.users.get(n);
-    if (user && n !== this.user.username) {
-      this.users.delete(n);
-      this.autocomplete.remove(user.displayName, true);
-    }
-    this.menus.get('users')?.removeUser(data);
-  }
-
   private onUSERSDELTA(data: { users?: UserData[]; removed?: UserData[] }): void {
-    for (const u of data?.removed ?? []) this.onQUIT(u);
-    for (const u of data?.users ?? []) this.menus.get('users')?.addUser(u);
+    const joined = data?.users ?? [];
+    const removed = data?.removed ?? [];
+    // DISPATCH already cached the joiners, including anyone who rejoined in this batch.
+    const rejoined = new Set(joined.map((u) => String(u?.nick ?? '').toLowerCase()));
+    for (const departure of removed) {
+      const n = String(departure?.nick ?? '').toLowerCase();
+      if (!n || n === this.user.username || rejoined.has(n)) continue;
+      const user = this.users.get(n);
+      if (user) {
+        this.users.delete(n);
+        this.autocomplete.remove(user.displayName, true);
+      }
+    }
+    this.menus.get('users')?.applyDelta(joined, removed);
   }
 
   private onMSG(data: MsgData): void {
@@ -1713,6 +1715,8 @@ export class Chat implements RenderContext {
       this.setUser(data);
       for (const w of this.windows.values()) this.updateMessages(w);
       this.refreshEmoteAutocomplete();
+    } else {
+      this.menus.get('users')?.updateUser(data);
     }
   }
 
@@ -1762,8 +1766,9 @@ export class Chat implements RenderContext {
     // Power-user chats: a line for Kick or YouTube (or "All") goes there through the main process.
     // Commands, whispers, private windows and poll votes stay destiny.gg-only.
     const target = this.sendTarget();
+    // Only the entire draft can be a ballot. The web client strips /me before checking but sends the unstripped draft.
+    const vote = this.poll.isStarted() && this.poll.isVoteFormat(raw);
     if (target !== 'dgg') {
-      const vote = this.poll.isStarted() && this.poll.isVoteFormat(textOnly);
       if (slash && !isMe) {
         if (
           (target === 'kick' && isKickModerationCommand(slash)) ||
@@ -1832,7 +1837,7 @@ export class Chat implements RenderContext {
       this.input.history.add(raw);
       return true;
     }
-    if (this.poll.isStarted() && this.poll.isVoteFormat(textOnly)) {
+    if (vote) {
       if (this.poll.canVote()) {
         this.info('Your vote has been cast!');
         this.source.send('CASTVOTE', { vote: raw });

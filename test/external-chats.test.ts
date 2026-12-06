@@ -353,6 +353,96 @@ describe('the user’s own keys', () => {
     expect(await new KeyStore(file, cipher()).get('kickClientId')).toBe('01ABCDEFGHJK');
   });
 
+  function holdNextEncryption() {
+    const fake = cipher(true, true);
+    const encrypt = fake.encrypt;
+    let release!: () => void;
+    let started!: () => void;
+    const pending = new Promise<void>((resolve) => (started = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    fake.encrypt = async (plain) => {
+      fake.encrypt = encrypt;
+      started();
+      await gate;
+      return encrypt(plain);
+    };
+    return { fake, pending, release };
+  }
+
+  it('keeps the newest edit when two saves finish in reverse order', async () => {
+    const file = tempFile();
+    const { fake, pending, release } = holdNextEncryption();
+    const store = new KeyStore(file, fake);
+    const older = store.set('kickClientId', 'earlier-edit');
+    await pending;
+    expect(await store.set('kickClientId', 'latest-edit')).toBe(true);
+    release();
+    expect(await older).toBe(false);
+    expect(await new KeyStore(file, cipher()).get('kickClientId')).toBe('latest-edit');
+  });
+
+  it('removes a service even while its first key is being encrypted', async () => {
+    const file = tempFile();
+    const { fake, pending, release } = holdNextEncryption();
+    const store = new KeyStore(file, fake);
+    const first = store.set('kickClientSecret', 'example-secret');
+    await pending;
+    expect(await store.set('youtubeApiKey', 'unrelated-key')).toBe(true);
+    expect(store.remove('kick')).toBe(true);
+    release();
+    expect(await first).toBe(false);
+    expect(new KeyStore(file, cipher()).savedFields()).toEqual(['youtubeApiKey']);
+  });
+
+  it('does not re-create a removed key when background re-encryption finishes', async () => {
+    const file = tempFile();
+    await new KeyStore(file, cipher()).set('kickClientId', 'example-key');
+    const { fake, pending, release } = holdNextEncryption();
+    const store = new KeyStore(file, fake);
+    await store.get('kickClientId');
+    await pending;
+    expect(store.remove('kick')).toBe(true);
+    release();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(new KeyStore(file, cipher()).savedFields()).toEqual([]);
+  });
+
+  it('keeps renewed tokens when background re-encryption of the old tokens finishes later', async () => {
+    const file = tempFile();
+    const old = { access: 'first', refresh: 'first-refresh', expires: 10, account: 'example' };
+    await new KeyStore(file, cipher()).setTokens('kick', old);
+    const { fake, pending, release } = holdNextEncryption();
+    const store = new KeyStore(file, fake);
+    const revision = store.tokenRevision('kick');
+    await store.getTokens('kick');
+    await pending;
+    const renewed = { ...old, access: 'renewed', refresh: 'rotated', expires: 20 };
+    expect(await store.refreshTokens('kick', renewed, revision)).toBe(true);
+    release();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(await new KeyStore(file, cipher()).getTokens('kick')).toEqual(renewed);
+  });
+
+  it('discards refreshes from a session that was signed out or replaced', async () => {
+    const file = tempFile();
+    const tokens = { access: 'first', refresh: 'first-refresh', expires: 10, account: 'example' };
+    await new KeyStore(file, cipher()).setTokens('kick', tokens);
+    const { fake, pending, release } = holdNextEncryption();
+    const store = new KeyStore(file, fake);
+    const revision = store.tokenRevision('kick');
+    const refresh = { ...tokens, access: 'renewed' };
+    const saving = store.refreshTokens('kick', refresh, revision);
+    await pending;
+    expect(store.removeTokens('kick')).toBe(true);
+    release();
+    expect(await saving).toBe(false);
+    expect(new KeyStore(file, cipher()).signedIn()).toEqual([]);
+    const replacement = { ...tokens, account: 'other' };
+    expect(await store.setTokens('kick', replacement)).toBe(true);
+    expect(await store.refreshTokens('kick', refresh, revision)).toBe(false);
+    expect(await new KeyStore(file, cipher()).getTokens('kick')).toEqual(replacement);
+  });
+
   it('ignore unknown or malformed entries in the file', () => {
     expect(parseKeyFile('{"kickClientId":"QUJD","other":"QUJD","youtubeApiKey":"not base64!"}')).toEqual({
       kickClientId: 'QUJD',

@@ -67,7 +67,7 @@ async function pickDevice() {
   if (flag > 0) serial = process.argv[flag + 1];
   const list = () =>
     adbRaw(['devices'])
-      .split('\n')
+      .split(/\r?\n/)
       .slice(1)
       .map((l) => l.split('\t'))
       .filter(([, state]) => state === 'device')

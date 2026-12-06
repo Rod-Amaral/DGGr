@@ -1198,7 +1198,8 @@ a {
   max-height: 34vh;
   overflow-y: auto;
 }
-#chat-poll-frame.poll-collapsed .poll-options {
+#chat-poll-frame.poll-collapsed .poll-options:not(:has(.opt-winner)),
+#chat-poll-frame.poll-collapsed .opt:not(.opt-winner) {
   display: none;
 }
 #chat-poll-frame.poll-collapsed .poll-frame {

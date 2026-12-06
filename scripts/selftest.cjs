@@ -415,8 +415,40 @@ module.exports = function selftest(ctx) {
         "return document.getElementById('chat-pinned-message').classList.contains('active') && /Pinned text/.test(document.getElementById('chat-pinned-message').textContent)",
       ),
     );
+    // XPOST uses "text" on the wire. Inspect the links locally without opening the post.
+    const xpost = {
+      uuid: 'xpost-test',
+      handle: 'Example',
+      url: 'https://x.com/Example/status/123',
+      text: 'Post with its own text',
+      timestamp: Date.now(),
+      expirationTimestamp: Date.now() + 60_000,
+    };
+    const xpostFrame = `XPOST ${JSON.stringify(xpost)}`;
+    await sim(xpostFrame);
+    const xpostShown = await R(`
+      const card = c.mainWindow.lastmessage.el;
+      c.layout.eventBar.querySelector('[data-uuid="xpost-test"]').click();
+      const selected = c.layout.eventSelected;
+      return [card, selected].every(el => el.querySelector('.event-bottom')?.textContent.includes('Post with its own text') &&
+        el.querySelector('.event-link')?.href === ${JSON.stringify(xpost.url)}) && c.layout.pinned.classList.contains('suppressed');`);
+    check('X posts show their text and link in the chat and the expanded event card', xpostShown);
+    await sim(`PAIDEVENTS ${JSON.stringify([xpostFrame])}`);
+    check(
+      'a paid-event replay keeps the selected event open when it is still active',
+      await R(
+        "return c.eventBar.isSelected() && c.layout.eventSelected.querySelector('[data-uuid]')?.dataset.uuid === 'xpost-test'",
+      ),
+    );
+    await sim('PAIDEVENTS []');
+    check(
+      'an empty paid-event replay clears the bar, closes the removed card and reveals the current pin',
+      await R(`return !c.layout.root.classList.contains('has-events') && !c.layout.eventBar.childElementCount &&
+        c.layout.eventSelected.hidden && !c.layout.eventSelected.childElementCount &&
+        c.layout.pinned.classList.contains('active') && !c.layout.pinned.classList.contains('suppressed');`),
+    );
     await sim(
-      `POLLSTART ${JSON.stringify({ canvote: true, myvote: 0, weighted: false, hidden: false, start: new Date().toISOString(), now: new Date().toISOString(), time: 30000, question: 'Test poll?', options: ['Yes', 'No'], totals: [0, 0], nick: 'PollMod', totalvotes: 0 })}`,
+      `POLLSTART ${JSON.stringify({ canvote: true, myvote: -1, weighted: false, hidden: false, start: new Date().toISOString(), now: new Date().toISOString(), time: 30000, question: 'Test poll?', options: ['Yes', 'No'], totals: [0, 0], nick: 'PollMod', totalvotes: 0 })}`,
     );
     await sim(`VOTECAST ${JSON.stringify({ vote: 1, quantity: 3 })}`);
     await sim(`VOTECAST ${JSON.stringify({ vote: 2, quantity: 1 })}`);
@@ -433,12 +465,48 @@ module.exports = function selftest(ctx) {
       'typing a number while a poll runs is a vote',
       await R("return c.poll.isVoteFormat('2') && !c.poll.isVoteFormat('3')"),
     );
+    const ballots = await R(`const sent = [];
+      const send = c.source.send, isConnected = c.source.isConnected;
+      try {
+        c.source.send = (event, data) => { sent.push([event, data]); return true; };
+        c.source.isConnected = () => true;
+        c.setUser({ nick: 'PollTester', id: 920017 });
+        c.send('2');
+        c.send('/me 2');
+        c.source.dispatchRaw('VOTECOUNTED {"vote":2}');
+        return { sent, counted: !c.poll.canVote() && !!document.querySelector('.opt-marked[data-index="2"]') };
+      } finally {
+        c.source.send = send;
+        c.source.isConnected = isConnected;
+        c.setUser(null);
+      }`);
+    check(
+      'an eligible voter can vote from a poll snapshot, and a numeric /me action remains a chat message',
+      ballots.counted &&
+        JSON.stringify(ballots.sent) ===
+          JSON.stringify([
+            ['CASTVOTE', { vote: '2' }],
+            ['MSG', { data: '/me 2' }],
+          ]),
+      ballots,
+    );
+    const collapsedBefore = await R(
+      "const old = c.bool('collapsepolls'); c.set('collapsepolls', true, false); return old",
+    );
     await sim(`POLLSTOP ${JSON.stringify({ totals: [3, 1], totalvotes: 4 })}`);
     check(
       'POLLSTOP announces the winner',
       (await lastLines(1))[0].includes('Option 1 won with 75% of the vote.'),
       await lastLines(1),
     );
+    check(
+      'a collapsed poll shows the winning option when voting ends',
+      await R(`const frame = c.layout.pollFrame;
+        const visible = [...frame.querySelectorAll('.opt')].filter(opt => opt.getClientRects().length);
+        return frame.classList.contains('poll-collapsed') && visible.length === 1 &&
+          visible[0].querySelector('.opt-bar-option').textContent === 'Yes';`),
+    );
+    await R(`c.set('collapsepolls', ${collapsedBefore}, false); return true`);
     await sim(`PRIVMSG ${JSON.stringify({ ...user('Whisperer'), timestamp: now, data: 'psst', messageid: 123 })}`);
     check(
       'PRIVMSG raises the unread whisper badge',
@@ -810,6 +878,42 @@ module.exports = function selftest(ctx) {
       "const m = document.querySelector('[data-menu=users]'); return { open: !m.hidden, entries: m.querySelectorAll('.user-entry').length, sections: [...m.querySelectorAll('.section .title')].map(t => t.textContent).slice(0, 4) }",
     );
     check('user list menu', users.open && users.entries > 20, users);
+    const memberDelta = await R(`
+      const list = document.querySelector('[data-menu=users] .user-sections');
+      const search = document.querySelector('[data-menu=users] input[type=search]');
+      const previousSearch = search.value;
+      search.value = 'PresenceTest';
+      search.dispatchEvent(new Event('input'));
+      const a = { id: 986521, nick: 'PresenceTestA', features: ['admin'] };
+      const b = { id: 986522, nick: 'PresenceTestB', features: ['moderator'] };
+      const dispatch = (event, data) => c.source.dispatchRaw(event + ' ' + JSON.stringify(data));
+      const section = () => list.querySelector('[data-username=presencetesta]')?.closest('.section')?.dataset.section;
+      const observer = new MutationObserver(() => {});
+      try {
+        observer.observe(list, { childList: true });
+        dispatch('USERSDELTA', { users: [a, b] });
+        const singleUpdate = observer.takeRecords().length === 1;
+        const before = section();
+        dispatch('UPDATEUSER', { ...a, features: ['flair42'] });
+        const after = section();
+        dispatch('USERSDELTA', { removed: [a, b], users: [a] });
+        return { singleUpdate, before, after, rejoined: section() === 'Admin' && c.users.has('presencetesta'),
+          left: !list.querySelector('[data-username=presencetestb]') && !c.users.has('presencetestb') };
+      } finally {
+        observer.disconnect();
+        dispatch('USERSDELTA', { removed: [a, b] });
+        search.value = previousSearch;
+        search.dispatchEvent(new Event('input'));
+      }`);
+    check(
+      'an open member list updates a presence batch once and immediately moves a user to their new tier',
+      memberDelta.singleUpdate &&
+        memberDelta.before === 'Admin' &&
+        memberDelta.after === 'Subscriber Tier 5' &&
+        memberDelta.rejoined &&
+        memberDelta.left,
+      memberDelta,
+    );
     await R("document.querySelector('[data-menu=users] .menu-close').click(); return true");
 
     // Right-click a real user in chat -> user info card with rustlesearch history.
@@ -848,6 +952,40 @@ module.exports = function selftest(ctx) {
     );
     await shot(wc, '5-user-info');
     await R('document.querySelector(\'[data-menu="user-info"] .menu-close\').click(); return true');
+    const profileActivity = await R(`
+      const menu = c.menus.get('user-info');
+      const fetched = c.api.userInfo, logs = c.api.rustleLogs;
+      const nick = 'ProfileHistoryTest';
+      const newest = Date.now() - 3_600_000;
+      let finishProfile;
+      c.api.userInfo = () => new Promise(resolve => { finishProfile = resolve; });
+      c.api.rustleLogs = async () => [{ text: 'Recent public message', timestamp: newest }];
+      const timestamp = () => menu.el.querySelector('.user-info-details time')?.dateTime;
+      try {
+        menu.open(nick, null, 10, 10);
+        await Promise.resolve();
+        const fromHistory = timestamp() === new Date(newest).toISOString();
+        finishProfile({ nick, bio: 'Profile arrived after history.' });
+        await Promise.resolve();
+        const retained = fromHistory && timestamp() === new Date(newest).toISOString();
+        menu.open('MissingProfileTest', null, 10, 10);
+        finishProfile(null);
+        await Promise.resolve();
+        const missing = menu.el.querySelector('.user-info-details').textContent.includes('User not found') &&
+          !menu.el.querySelector('.user-identity-link') &&
+          !!menu.el.querySelector('.user-info-actions').closest('[hidden]') &&
+          !!menu.el.querySelector('.user-info-history').closest('[hidden]');
+        return { retained, missing };
+      } finally {
+        c.api.userInfo = fetched;
+        c.api.rustleLogs = logs;
+        menu.hide();
+      }`);
+    check(
+      'a user card keeps the newest public history timestamp when the profile arrives later',
+      profileActivity.retained,
+    );
+    check('a missing profile hides its actions, profile link and history', profileActivity.missing);
 
     // Right-click an emote -> tooltip
     await R(
@@ -872,6 +1010,52 @@ module.exports = function selftest(ctx) {
       await R("return c.focus.isFocused() && document.getElementById('app').classList.contains('focus')"),
     );
     await R('c.focus.clearFocus(); return true');
+
+    const focusSelection = await R(`
+      const old = c.bool('focusmentioned');
+      const line = (nick, data, features = []) => {
+        c.source.dispatchRaw('MSG ' + JSON.stringify({ nick, data, features, timestamp: Date.now() }));
+        return c.mainWindow.lastmessage.el;
+      };
+      const bright = el => getComputedStyle(el).opacity === '1';
+      try {
+        c.set('focusmentioned', false, false);
+        const author = line('Flair13', 'I am Flair13');
+        const supporter = line('FocusTester', 'hello Flair13', ['flair13']);
+        const badge = supporter.querySelector('.flair[data-flair="flair13"]');
+        badge.click();
+        const flairOnly = bright(supporter) && !bright(author) && !c.focus.isFocusedOn('Flair13');
+        author.querySelector('.user').click();
+        const both = bright(supporter) && bright(author) && c.focus.isFocusedOn('Flair13');
+        badge.click();
+        const nickOnly = !bright(supporter) && bright(author) && c.focus.isFocusedOn('Flair13');
+        c.setSettings(new Map([['focusmentioned', true]]));
+        const includesMentions = bright(supporter);
+        c.setSettings(new Map([['focusmentioned', false]]));
+        const excludesMentions = !bright(supporter);
+        c.focus.clearFocus();
+        const selfMention = author.querySelector('.chat-user');
+        selfMention.click();
+        const selfOn = c.focus.isFocusedOn('Flair13') && bright(author) && !bright(supporter);
+        selfMention.click();
+        return { flairOnly, both, nickOnly, includesMentions, excludesMentions, selfOn, selfOff: !c.focus.isFocused() };
+      } finally {
+        c.focus.clearFocus();
+        c.set('focusmentioned', old, false);
+      }`);
+    check(
+      'username and flair focus can be selected and removed independently when their names match',
+      focusSelection.flairOnly && focusSelection.both && focusSelection.nickOnly,
+      focusSelection,
+    );
+    check(
+      'applying profile settings updates focused mentions, and clicking a self-mention toggles focus once',
+      focusSelection.includesMentions &&
+        focusSelection.excludesMentions &&
+        focusSelection.selfOn &&
+        focusSelection.selfOff,
+      focusSelection,
+    );
 
     // Whisper window
     await R("c.openConversation('Whisperer'); return true");
@@ -2013,6 +2197,20 @@ module.exports = function selftest(ctx) {
         'power user: Cancel sign-in stops waiting for the browser and frees the port',
         waiting && /cancelled/.test(afterCancel.status) && afterCancel.button === 'Sign in to Kick' && portFree,
         { waiting, afterCancel, portFree },
+      );
+      // Deliberately overlap the IPC calls while the first sign-in is reading its encrypted keys.
+      const overlappingSignIns = await R(`const api = window.dggDesktop.externalChats;
+        const attempts = Promise.all([api.signIn('kick'), api.signIn('kick'), api.cancelSignIn()]);
+        try {
+          return await Promise.race([attempts, new Promise(resolve => setTimeout(() => resolve([]), 5000))]);
+        } finally {
+          await api.cancelSignIn();
+        }`);
+      check(
+        'power user: simultaneous sign-ins reserve one browser flow and can be cancelled immediately',
+        /cancelled/i.test(overlappingSignIns[0]?.error) &&
+          /still waiting for your browser/i.test(overlappingSignIns[1]?.error) &&
+          overlappingSignIns[2] === true,
       );
       await R("document.querySelector('[data-tool=settings]').click(); return true");
 
