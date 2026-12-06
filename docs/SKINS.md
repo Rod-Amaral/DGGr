@@ -81,6 +81,8 @@ Desktop and Android read every released skin format, both from device storage an
 
 The CRT screen background (`"kind": "crt"`) and the emote tint (`"text": { "emoteTint": "#rrggbb" }`) arrived after the first v2 release, so the file version stays 2. Files without `emoteTint` keep their emotes in colour (`null`). An older DGGr that doesn't know them shows no background and untinted emotes.
 
+An export uses the skin’s name followed by `.dggr-skin.json`. Reserved Windows filenames get an underscore prefix, so a skin called `CON` exports as `_CON.dggr-skin.json` on either platform.
+
 Import makes a new copy. Saving or exporting writes the complete current format (v2), even if you export immediately after importing. The original export stays available. Fixed exports under `test/fixtures/skins/` exercise these conversions whenever the format changes.
 
 ## Safety

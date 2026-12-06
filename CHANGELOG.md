@@ -11,6 +11,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- Whisper tabs hide the chat selector. Returning to public chat restores the selected destination. A whisper to a user named `Main` opens its own conversation.
+- Pasting or editing a recalled message keeps the edited draft. The character counter updates as you cycle through completions.
+- If one file in a desktop upload fails, successful links reach the draft and the upload window stays open for a retry.
+- Microsoft Store builds skip GitHub update checks even when Settings opens immediately after launch.
+- Skin exports use a single `.dggr-skin.json` extension on Android and suggest usable filenames for skins named after Windows devices.
 - Extra chat windows keep their own chat settings across reconnects.
 - Desktop reserves room for the main window, restores small windows at their saved size, and saves view preferences immediately.
 - Android can upload pasted images and videos with names containing spaces or parentheses.

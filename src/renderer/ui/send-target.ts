@@ -26,6 +26,7 @@ export class SendTargetButton {
 
   render(target: SendTarget, visible: boolean): void {
     this.el.hidden = !visible;
+    this.el.disabled = !visible;
     this.wrap.classList.toggle('has-send-target', visible);
     if (!visible || target === this.current) return;
     this.current = target;

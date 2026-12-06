@@ -249,17 +249,25 @@ export class UploadWindow {
     const pending = new Map<string, PendingRequest>();
     const links: string[] = [];
     let busy = 0;
+    let hadFailure = false;
+    let receivedLinks = 0;
     let timer: NodeJS.Timeout | undefined;
     win.once('closed', () => clearTimeout(timer));
 
     const settle = () => {
       clearTimeout(timer);
-      if (busy > 0 || links.length === 0 || win.isDestroyed()) return;
+      if (busy > 0 || win.isDestroyed()) return;
       timer = setTimeout(() => {
-        if (busy > 0 || links.length === 0 || win.isDestroyed()) return;
+        if (busy > 0 || win.isDestroyed()) return;
         const urls = [...new Set(links.splice(0))];
+        if (!urls.length) return;
         this.deps.onLinks(urls);
-        win.close();
+        // A pasted batch can still have outstanding files when the site handles them one at a time.
+        const complete = this.batch ? receivedLinks >= this.batch.paths.length : !hadFailure;
+        if (complete) win.close();
+        else if (this.batch && this.active?.win === win && !win.isVisible()) {
+          this.active.watchdog = setTimeout(() => this.reveal(win), QUIET_REVEAL_MS);
+        }
       }, SETTLE_MS);
     };
 
@@ -278,13 +286,17 @@ export class UploadWindow {
         const appendExt = host.id === 'femboy' ? await femboyAppendsExt(wc) : false;
         const got = extractUploadLinks({ host: host.id, url: req.url, status: req.status, body, appendExt });
         found = got.length;
+        receivedLinks += found;
         links.push(...got);
       } catch {
         /* body no longer available: nothing to add */
       } finally {
         busy -= 1;
         // A failed upload in a hidden window: show the site, with its own error.
-        if (found === 0) this.reveal(win);
+        if (found === 0) {
+          hadFailure = true;
+          this.reveal(win);
+        }
         settle();
       }
     };
@@ -295,6 +307,8 @@ export class UploadWindow {
         const request = params.request as { url?: string; method?: string } | undefined;
         if (!request?.url || pending.has(requestId)) return;
         if (!isUploadRequest(host.id, request.url, request.method ?? '')) return;
+        // A retry can start before the previous idle timer fired.
+        if (busy === 0) hadFailure = false;
         pending.set(requestId, { url: request.url, status: 0 });
         this.started(win);
         busy += 1;

@@ -35,10 +35,13 @@ export function sniffImageMime(b: Uint8Array): ImageMime | null {
 
 /** A file name for an exported skin: `<name>.dggr-skin.json`, safe on every OS. */
 export function skinFileName(name: string): string {
-  const base = name
+  const cleaned = name
+    .replace(/\.dggr-skin\.json$/i, '')
     .replace(/[^\p{L}\p{N} _-]+/gu, '')
     .trim()
-    .replace(/\s+/g, ' ')
-    .slice(0, 60);
-  return `${base || 'skin'}.dggr-skin.json`;
+    .replace(/\s+/g, ' ');
+  const base = [...cleaned].slice(0, 60).join('').trimEnd() || 'skin';
+  // Windows reserves device names even when they have an extension.
+  const reserved = /^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])$/i.test(base);
+  return `${reserved ? '_' : ''}${base}.dggr-skin.json`;
 }

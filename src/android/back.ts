@@ -30,7 +30,7 @@ export function installBackHandler(): void {
       return true;
     }
     if (chat.getActiveWindow() !== chat.mainWindow) {
-      chat.windowToFront('main');
+      chat.windowToFront(chat.mainWindow.name);
       return true;
     }
     return false;

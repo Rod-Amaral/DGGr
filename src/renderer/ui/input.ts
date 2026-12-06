@@ -122,6 +122,8 @@ export class ChatInput {
       }
     });
     this.el.addEventListener('input', () => {
+      // Context-menu and IME edits can change a recalled line without a preceding keydown.
+      this.history.reset();
       this.resize();
       this.updateCount();
       ac().promoteIfSelected();
@@ -162,9 +164,9 @@ export class ChatInput {
     this.el.placeholder = text;
   }
 
-  setValue(value: string, caret = value.length): void {
-    // A programmatic edit (such as an upload finishing) can arrive while these still hold the old draft.
-    this.chat.autocomplete.reset();
+  setValue(value: string, caret = value.length, { keepCompletions = false } = {}): void {
+    // A completion keeps the original matches so repeated Tab can cycle through them.
+    if (!keepCompletions) this.chat.autocomplete.reset();
     this.history.reset();
     this.el.value = value;
     this.el.setSelectionRange(caret, caret);

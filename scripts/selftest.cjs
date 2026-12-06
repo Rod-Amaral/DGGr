@@ -617,6 +617,24 @@ module.exports = function selftest(ctx) {
     await R("c.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })); return true");
     const completed = await R('return c.input.el.value');
     check('Tab completes the word', completed === `${ac.first} `, completed);
+    const completionCounts = await R(`
+      const input = c.input.el;
+      const counter = c.layout.charCount;
+      const prefix = 'x'.repeat(400) + ' ';
+      const matches = ['DggrCountFirst', 'DggrCountSecond'];
+      for (const match of matches) c.autocomplete.add(match);
+      c.input.setValue(prefix + 'DggrCount');
+      input.dispatchEvent(new Event('input'));
+      const startedHidden = counter.hidden;
+      const countsMatch = matches.every((match) => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+        return input.value === prefix + match + ' ' && !counter.hidden &&
+          counter.textContent === String(512 - input.value.length);
+      });
+      for (const match of matches) c.autocomplete.remove(match);
+      return startedHidden && countsMatch;
+    `);
+    check('cycling through completions updates the character counter for each suggestion', completionCounts);
     const draft = `first line\n${stem}\nlast line`;
     const multiline = await R(`
       const input = c.input.el;
@@ -656,6 +674,20 @@ module.exports = function selftest(ctx) {
       historyCounter.recalled && historyCounter.restored,
       historyCounter,
     );
+    await R("c.input.setValue(''); return true");
+
+    const pastedRecall = await R(`
+      const input = c.input.el;
+      const press = (key) => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      c.input.history.add('recalled message');
+      c.input.setValue('original draft');
+      press('ArrowUp');
+      input.setRangeText(' with paste', input.value.length, input.value.length, 'end');
+      input.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', data: ' with paste' }));
+      press('ArrowDown');
+      return input.value;
+    `);
+    check('a context-menu paste into recalled history survives Down', pastedRecall === 'recalled message with paste');
     await R("c.input.setValue(''); return true");
 
     // --- menus --------------------------------------------------------------
@@ -902,7 +934,7 @@ module.exports = function selftest(ctx) {
         await pause(120);
         c.openConversation('ScrollbackBuddy');
         await pause(120);
-        c.layout.tabs.querySelector('[data-name=main]').click();
+        c.layout.tabs.querySelector('.win-main').click();
         await pause(120);
         const tabs = reading();
 
@@ -1990,7 +2022,8 @@ module.exports = function selftest(ctx) {
         const realBridge = c.bridge;
         // Saving the target would make the main process send back the real (signed-out) prefs.
         const moderated = [];
-        c.bridge = { ...realBridge, prefs: { ...realBridge.prefs, setExternalChats: () => {} }, externalChats: { ...realBridge.externalChats,
+        let targetWrites = 0;
+        c.bridge = { ...realBridge, prefs: { ...realBridge.prefs, setExternalChats: () => { targetWrites++; } }, externalChats: { ...realBridge.externalChats,
           moderate: async (source, line) => { moderated.push([source, line]); return { ok: true, info: 'Banned troll on Kick.' }; },
           send: async (source, text) => { sent.push([source, text]); return { ok: true, message: { source, id: 'sent-' + sent.length, user: { name: 'Me', color: null }, text, timestamp: Date.now() } }; } } };
         const prefs = await realBridge.prefs.get();
@@ -1999,7 +2032,7 @@ module.exports = function selftest(ctx) {
         c.applyAppPrefs(shownPrefs);
         const button = document.querySelector('#chat-input-wrap .send-target');
         const before = { visible: !button.hidden, target: button.dataset.target };
-        const key = (shift) => document.dispatchEvent(new KeyboardEvent('keydown', { key: shift ? '>' : '.', code: 'Period', ctrlKey: true, shiftKey: shift, bubbles: true }));
+        const key = (shift) => document.dispatchEvent(new KeyboardEvent('keydown', { key: shift ? '>' : '.', code: 'Period', ctrlKey: true, shiftKey: shift, bubbles: true, cancelable: true }));
         key(false);
         const afterNext = c.sendTarget();
         const cleared = c.send('hello kick');
@@ -2040,13 +2073,40 @@ module.exports = function selftest(ctx) {
         c.source.send = () => true;
         c.source.isConnected = () => true;
         c.setUser({ nick: 'AllTester', id: 999907 });
-        let allDgg, kickCopy;
+        let allDgg, kickCopy, whisper;
+        const realInbox = c.api.inbox;
         try {
           c.send('hello everyone');
           await new Promise((r) => setTimeout(r, 100));
           allDgg = c.mainWindow.messages.filter((m) => m.message === 'hello everyone');
           kickCopy = c.addExternalMessage({ source: 'kick', id: 'sent-4', user: { name: 'Me' }, text: 'hello everyone', timestamp: Date.now() });
+          const frames = [];
+          c.source.send = (event, data) => { frames.push({ event, ...data }); return true; };
+          c.api.inbox = async () => [];
+          const writesBefore = targetWrites, externalBefore = sent.length;
+          c.send('/open Main');
+          const tab = c.getActiveWindow();
+          const selectorHidden = () => button.hidden && !button.parentElement.classList.contains('has-send-target');
+          const privateTab = tab !== c.mainWindow && tab.name === 'main' && selectorHidden() && c.sendTarget() === 'dgg';
+          const keysIgnored = key(false) && key(true);
+          button.click();
+          c.sendToNextChat();
+          c.toggleSendToAll();
+          c.send('hello everyone');
+          const localWhisper = tab.messages.some((m) => m.message === 'hello everyone' && !m.allChats);
+          c.windowToFront(c.mainWindow.name);
+          const publicRestored = !button.hidden && button.dataset.target === 'all';
+          c.windowToFront(tab.name);
+          c.applyAppPrefs({ ...shownPrefs, externalChats: { ...shownPrefs.externalChats, sendTarget: 'youtube',
+            youtube: { ...shownPrefs.externalChats.youtube, show: true, send: true } }, externalAccounts: { kick: 'Me', youtube: 'Me' } });
+          const hiddenAfterPrefs = selectorHidden() && c.sendTarget() === 'dgg';
+          c.send('/exit');
+          whisper = { privateTab, keysIgnored, localWhisper, publicRestored, hiddenAfterPrefs,
+            returnedToYouTube: c.getActiveWindow() === c.mainWindow && !button.hidden && button.dataset.target === 'youtube',
+            sameWrites: writesBefore === targetWrites, sameExternal: sent.length === externalBefore, frames };
+          c.applyAppPrefs({ ...shownPrefs, externalChats: { ...shownPrefs.externalChats, sendTarget: 'all' } });
         } finally {
+          c.api.inbox = realInbox;
           c.source.send = realSend;
           c.source.isConnected = realConnected;
           c.setUser(null);
@@ -2063,7 +2123,7 @@ module.exports = function selftest(ctx) {
         const back = c.sendTarget();
         c.bridge = realBridge;
         c.applyAppPrefs(prefs);
-        return { moderation, merged, before, afterNext, cleared, sent, echo: echo && { type: echo.type, own: echo.isown, text: echo.message },
+        return { moderation, merged, whisper, before, afterNext, cleared, sent, echo: echo && { type: echo.type, own: echo.isown, text: echo.message },
           commandRefused, blocked, afterAll, back, hiddenAgain: document.querySelector('#chat-input-wrap .send-target').hidden };`);
       await R('return true');
       check(
@@ -2110,6 +2170,23 @@ module.exports = function selftest(ctx) {
           sendUi.merged.sentToKick.includes('hello everyone') &&
           sendUi.hiddenAgain,
         sendUi,
+      );
+      const whisper = sendUi.whisper;
+      check(
+        'a whisper to Main uses only destiny.gg and restores the public target on return',
+        whisper.privateTab &&
+          whisper.keysIgnored &&
+          whisper.localWhisper &&
+          whisper.sameWrites &&
+          whisper.sameExternal &&
+          whisper.publicRestored &&
+          whisper.hiddenAfterPrefs &&
+          whisper.returnedToYouTube &&
+          whisper.frames.length === 1 &&
+          whisper.frames[0].event === 'PRIVMSG' &&
+          whisper.frames[0].nick === 'main' &&
+          whisper.frames[0].data === 'hello everyone',
+        whisper,
       );
       // A look at the icon while sending to Kick (signed-in state simulated again, nothing sent).
       await R(`const prefs = await c.bridge.prefs.get();
@@ -3300,6 +3377,13 @@ module.exports = function selftest(ctx) {
         showedWithdrawnRelease && !(await popupShown()) && (await seesNotes('Latest published release')),
       );
       await toggleSettings();
+      const earlyStoreRequests = await R(`let requests = 0;
+        const checker = new c.updates.constructor({ bridge: {
+          appInfo: async () => ({ ...(await window.dggDesktop.appInfo()), updatesFromStore: true }),
+          http: async () => { requests++; return { ok: false }; }
+        } });
+        await Promise.all([checker.check(), checker.check({ onReturn: true })]); return requests`);
+      check('updates: early checks in a Microsoft Store copy skip GitHub', earlyStoreRequests === 0);
       // A Microsoft Store copy is updated by the Store: a newer GitHub release clears the notice and banner.
       await serveRelease(R, 'v99.3.0', ['Store copies never see this']);
       await R(`c.bridge = { ...c.bridge, appInfo: async () => ({ ...(await window.dggDesktop.appInfo()), updatesFromStore: true }) };
@@ -3388,7 +3472,7 @@ module.exports = function selftest(ctx) {
         (await R("return c.windows.has('windowonewhisper')")) &&
           !(await R2("return c.windows.has('windowonewhisper')")),
       );
-      await R("c.windowToFront('main'); return true");
+      await R('c.windowToFront(c.mainWindow.name); return true');
 
       // Own settings and skin per window; app prefs are shared. Only the main window's settings are saved.
       const showtime = await R("return c.settings.get('showtime') === true");
@@ -3602,11 +3686,14 @@ function restartPhase(ctx, phase) {
   const settingsOnDisk = () =>
     JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'window-settings.json'), 'utf8'));
   const windowsOnDisk = () => settingsOnDisk().extraWindows;
-  // Where restart-1 puts its second window (inside the primary display, so it isn't moved back on screen).
+  // Keep the small rectangle inside the primary display. Multiples of 16 DIPs land on whole physical
+  // pixels at the usual Windows scales, so exact comparisons measure persistence across the restart.
   const secondBounds = () => {
     const a = screen.getPrimaryDisplay().workArea;
-    return { x: a.x + 60, y: a.y + 40, width: 310, height: 380 };
+    return { x: a.x + 64, y: a.y + 48, width: 304, height: 384 };
   };
+  const sameBounds = (got, want) =>
+    got?.x === want.x && got.y === want.y && got.width === want.width && got.height === want.height;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (fn, timeout = 30000) => {
     const end = Date.now() + timeout;
@@ -3735,7 +3822,11 @@ function restartPhase(ctx, phase) {
       let mySkin;
       try {
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [legacyPath] });
-        dialog.showSaveDialog = async () => ({ canceled: false, filePath: exportedPath });
+        let suggestedName;
+        dialog.showSaveDialog = async (_window, options) => {
+          suggestedName = options.defaultPath;
+          return { canceled: false, filePath: exportedPath };
+        };
         await R(`c.menus.get('skins').show();
           document.querySelector('[data-menu=skins] [title="Add a skin from a file"]').click();`);
         await waitFor(() => R('return !c.skins.isBuiltin(c.skins.active.id)'), 5000);
@@ -3751,6 +3842,16 @@ function restartPhase(ctx, phase) {
             upgraded.id !== legacy.id &&
             upgraded.name === legacy.name &&
             upgraded.text.emotesAsText === null,
+        );
+
+        const exportedReservedName = await R(`
+          c.skins.rename(c.skins.active.id, 'CON');
+          return await c.skins.exportSkin(c.skins.active.id);
+        `);
+        check(
+          'a skin named CON exports with a usable file name',
+          exportedReservedName && suggestedName === '_CON.dggr-skin.json',
+          suggestedName,
         );
 
         await R(`await c.skins.update((s) => { s.background.kind = 'none'; s.background.image = null;
@@ -3829,7 +3930,11 @@ function restartPhase(ctx, phase) {
       await waitFor(() => second.webContents.executeJavaScript('!!window.__dggChat'), 20000);
       const small = secondBounds();
       second.setBounds(small);
-      await waitFor(() => settings().extraWindows[0]?.bounds.width === small.width, 3000);
+      check(
+        'the resized extra window is saved at its small size and position',
+        await waitFor(() => sameBounds(windowsOnDisk()?.[0]?.bounds, small), 3000),
+        { got: windowsOnDisk()?.[0]?.bounds, want: small },
+      );
       // Its own setting and skin: they must not be saved, nor change the main window's.
       await waitFor(() => second.webContents.executeJavaScript('window.__dggChat.skins.isLoaded'), 5000);
       await second.webContents.executeJavaScript(
@@ -3871,12 +3976,7 @@ function restartPhase(ctx, phase) {
     const got = reopened[1]?.getBounds();
     check(
       'both chat windows came back, with the second window retaining its small size and position',
-      reopened.length === 2 &&
-        got &&
-        got.x === want.x &&
-        got.y === want.y &&
-        got.width === want.width &&
-        got.height === want.height,
+      reopened.length === 2 && sameBounds(got, want),
       { windows: reopened.length, got, want },
     );
     check('Always on Top survived the restart', settings().alwaysOnTop && getMainWindow().isAlwaysOnTop());

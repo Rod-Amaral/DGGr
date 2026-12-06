@@ -49,15 +49,11 @@ export class UpdateChecker {
    * A Store copy is updated by the Store, which publishes days after GitHub (certification). A GitHub notice would
    * offer a version the user can't install yet, so such a copy never looks and never shows one.
    */
-  private fromStore = false;
+  private fromStore: boolean | undefined;
 
   constructor(private readonly chat: Chat) {}
 
   start(): void {
-    void this.chat.bridge
-      .appInfo()
-      .then((info) => (this.fromStore = info.updatesFromStore))
-      .catch(() => {});
     setTimeout(() => void this.check(), FIRST_CHECK_MS);
     setInterval(() => void this.check(), CHECK_EVERY_MS);
   }
@@ -94,6 +90,9 @@ export class UpdateChecker {
 
   private async fetchLatest(): Promise<void> {
     try {
+      // Settings and window restores can request a check before the startup timer fires.
+      this.fromStore ??= (await this.chat.bridge.appInfo()).updatesFromStore;
+      if (this.fromStore) return;
       const res = await this.chat.bridge.http({
         url: LATEST_RELEASE_API,
         headers: { Accept: 'application/vnd.github+json' },

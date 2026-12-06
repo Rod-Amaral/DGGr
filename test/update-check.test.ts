@@ -77,7 +77,7 @@ function setup(over: Partial<Fake> = {}) {
     view.dialog = { remove: vi.fn() };
     fake.shown.push(r.tag);
   };
-  return { fake, checker };
+  return { fake, checker, bridge };
 }
 
 const ok = (json: unknown): HttpResponse => ({
@@ -127,7 +127,7 @@ describe('UpdateChecker', () => {
     let finish!: (response: HttpResponse) => void;
     const { fake, checker } = setup({ response: () => new Promise((resolve) => (finish = resolve)) });
     const checks = [checker.check(), checker.check(), checker.check()];
-    expect(fake.requests).toHaveLength(1);
+    await vi.waitFor(() => expect(fake.requests).toHaveLength(1));
     fake.visible = false;
     finish(ok({ tag_name: 'v9.0.0' }));
     await Promise.all(checks);
@@ -360,13 +360,34 @@ describe('UpdateChecker', () => {
     }
   });
 
-  it('a lookup that raced the Store check still shows nothing', async () => {
-    const { fake, checker } = setup({ fromStore: true });
-    await checker.check(); // before start() learned it's a Store copy
+  it('waits for the update source before the first lookup, including overlapping early checks', async () => {
+    const { fake, checker, bridge } = setup({ fromStore: true });
+    const info = await bridge.appInfo();
+    let finish!: (value: typeof info) => void;
+    const appInfo = vi
+      .spyOn(bridge, 'appInfo')
+      .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+
+    const first = checker.check();
+    const restored = checker.check({ onReturn: true });
+    expect(fake.requests).toEqual([]);
+    expect(appInfo).toHaveBeenCalledTimes(1);
+    finish(info);
+    await Promise.all([first, restored]);
+    await checker.check();
+    expect(fake.requests).toEqual([]);
     expect(fake.shown).toEqual([]);
     expect(fake.notified).toEqual([]);
     expect(checker.latest).toBeNull();
+  });
+
+  it('retries the update source after an app-info failure before contacting GitHub', async () => {
+    const { fake, checker, bridge } = setup();
+    vi.spyOn(bridge, 'appInfo').mockRejectedValueOnce(new Error('Unavailable'));
+    await checker.check();
+    expect(fake.requests).toEqual([]);
     await checker.check();
     expect(fake.requests).toHaveLength(1);
+    expect(checker.latest?.tag).toBe('v9.0.0');
   });
 });

@@ -350,6 +350,21 @@ describe('skin helpers', () => {
     expect(skinFileName('<>:"|?*')).toBe('skin.dggr-skin.json');
   });
 
+  it('keeps the suggested export name intact when a platform checks it again', () => {
+    const name = skinFileName('Forest canopy');
+    expect(skinFileName(name)).toBe('Forest canopy.dggr-skin.json');
+    // Supplementary letters are valid in skin names and take two UTF-16 code units.
+    const unicode = 'a' + '𐐀'.repeat(39);
+    expect(skinFileName(unicode)).toBe(unicode + '.dggr-skin.json');
+  });
+
+  it('makes reserved Windows device names usable in the save dialog', () => {
+    for (const name of ['CON', 'nul', 'PrN', 'AUX', 'COM1', 'lpt9', 'COM¹']) {
+      expect(skinFileName(name)).toBe(`_${name}.dggr-skin.json`);
+    }
+    expect(skinFileName('CONTACT')).toBe('CONTACT.dggr-skin.json');
+  });
+
   it('picks unique names and ids', () => {
     expect(uniqueName('Matrix', ['Default', 'Matrix'])).toBe('Matrix 2');
     expect(uniqueName('matrix copy', ['Matrix copy', 'matrix copy 2'])).toBe('matrix copy 3');

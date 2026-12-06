@@ -99,7 +99,8 @@ export interface WhisperConversation {
   lastMessageFromMe: boolean;
 }
 
-const MAIN = 'main';
+// This map also holds whisper tabs keyed by nickname. Reserve a key outside the nickname alphabet.
+const MAIN = '#public';
 /** Away from the app at least this long: coming back shows the latest messages, not where you left off. */
 const LATEST_AFTER_AWAY_MS = 60_000;
 /** A notification tap this recent decides where the chat is scrolled on return. */
@@ -339,7 +340,7 @@ export class Chat implements RenderContext {
     // The user's shortcuts for where to send (Settings › Power user; default Ctrl+. and
     // Ctrl+Shift+.), shown in View › Chat Sources and handled here, by physical key.
     document.addEventListener('keydown', (e) => {
-      if (!this.externalChats.powerUser || e.repeat) return;
+      if (!this.externalChats.powerUser || !this.mainWindow.visible || e.repeat) return;
       const { nextChat, allChats } = this.externalChats.shortcuts;
       if (matchesShortcut(nextChat, e)) {
         e.preventDefault();
@@ -461,7 +462,7 @@ export class Chat implements RenderContext {
 
   /** Where the message box sends right now. Whisper windows always send to destiny.gg. */
   sendTarget(): SendTarget {
-    return effectiveTarget(this.externalChats, this.signedIn);
+    return this.mainWindow.visible ? effectiveTarget(this.externalChats, this.signedIn) : 'dgg';
   }
 
   private setSendTarget(target: SendTarget): void {
@@ -477,11 +478,13 @@ export class Chat implements RenderContext {
     this.sendTargetButton ??= new SendTargetButton(wrap, () =>
       this.setSendTarget(nextTarget(this.sendTarget(), sendableSources(this.externalChats, this.signedIn))),
     );
-    this.sendTargetButton.render(this.sendTarget(), sendableSources(this.externalChats, this.signedIn).length > 1);
+    const visible = this.mainWindow.visible && sendableSources(this.externalChats, this.signedIn).length > 1;
+    this.sendTargetButton.render(this.sendTarget(), visible);
   }
 
   /** Ctrl+. : the next chat to send to. */
   sendToNextChat(): void {
+    if (!this.mainWindow.visible) return;
     const sendable = sendableSources(this.externalChats, this.signedIn);
     if (sendable.length < 2) {
       this.info(
@@ -494,6 +497,7 @@ export class Chat implements RenderContext {
 
   /** Ctrl+Shift+. : "All" on, or back to the chat before it. */
   toggleSendToAll(): void {
+    if (!this.mainWindow.visible) return;
     const sendable = sendableSources(this.externalChats, this.signedIn);
     if (sendable.length < 2) {
       this.info(
@@ -840,7 +844,13 @@ export class Chat implements RenderContext {
       message.tag = message.user ? (this.taggedNicks.get(message.user.username) ?? null) : null;
       message.title = message.user ? (this.taggedNotes.get(message.user.username) ?? '') : '';
     }
-    if (message instanceof UserMessage && message.isown && !message.target && this.isAllEcho(message.message)) {
+    if (
+      win === this.mainWindow &&
+      message instanceof UserMessage &&
+      message.isown &&
+      !message.target &&
+      this.isAllEcho(message.message)
+    ) {
       message.allChats = true;
     }
     if (message.type === 'USER') {
@@ -1128,6 +1138,7 @@ export class Chat implements RenderContext {
     if (win !== this.getActiveWindow() || !win.visible) {
       for (const w of this.windows.values()) if (w !== win) w.hide();
       win.show();
+      this.renderSendTarget();
       this.redrawWindowIndicators();
     }
     if (win === this.mainWindow && this.mutedTimer.ticking) this.mutedTimer.updatePlaceholder();
@@ -1750,7 +1761,7 @@ export class Chat implements RenderContext {
 
     // Power-user chats: a line for Kick or YouTube (or "All") goes there through the main process.
     // Commands, whispers, private windows and poll votes stay destiny.gg-only.
-    const target = win === this.mainWindow ? this.sendTarget() : 'dgg';
+    const target = this.sendTarget();
     if (target !== 'dgg') {
       const vote = this.poll.isStarted() && this.poll.isVoteFormat(textOnly);
       if (slash && !isMe) {

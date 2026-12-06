@@ -141,3 +141,57 @@ it('releases an automatic batch only once when its window setup fails', () => {
   upload.close();
   expect(release).toHaveBeenCalledTimes(1);
 });
+
+it('keeps a partly failed paste open across immediate retries and delivers each successful link once', async () => {
+  vi.useFakeTimers();
+  const onLinks = vi.fn();
+  const release = vi.fn();
+  const upload = new UploadWindow({ onLinks }, { paths: ['first.png', 'one.png', 'two.png', 'three.png'], release });
+  try {
+    upload.open(litterbox);
+    const dbg = upload.window!.webContents.debugger;
+    const url = 'https://litterbox.catbox.moe/resources/internals/api.php';
+    const link = (id: string) => `https://litter.catbox.moe/${id}.png`;
+    vi.mocked(dbg.sendCommand).mockImplementation(async (_method, params) => ({
+      body: link(params.requestId),
+      base64Encoded: false,
+    }));
+    const start = (id: string) =>
+      dbg.emit('message', {}, 'Network.requestWillBeSent', {
+        requestId: id,
+        request: { url, method: 'POST' },
+      });
+    const finish = (id: string, success: boolean) => {
+      dbg.emit('message', {}, 'Network.responseReceived', { requestId: id, response: { status: success ? 200 : 503 } });
+      dbg.emit('message', {}, 'Network.loadingFinished', { requestId: id });
+    };
+
+    start('first');
+    finish('first', true);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(upload.window!.show).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+    expect(onLinks.mock.calls).toEqual([[[link('first')]]]);
+    onLinks.mockClear();
+
+    for (const id of ['one', 'two', 'three']) start(id);
+    finish('one', true);
+    finish('two', false);
+    finish('three', false);
+    await vi.advanceTimersByTimeAsync(0);
+    // Retry before links from the first requests reached the chat.
+    start('two');
+    finish('two', true);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(onLinks.mock.calls).toEqual([[[link('one'), link('two')]]]);
+    expect(release).not.toHaveBeenCalled();
+    start('three');
+    finish('three', true);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(onLinks.mock.calls).toEqual([[[link('one'), link('two')]], [[link('three')]]]);
+    expect(release).toHaveBeenCalledTimes(1);
+  } finally {
+    upload.close();
+    vi.useRealTimers();
+  }
+});

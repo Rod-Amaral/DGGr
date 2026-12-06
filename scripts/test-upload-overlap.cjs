@@ -13,14 +13,22 @@ const PAGE = `<!doctype html><input type="file" multiple>
 <button id="24h">24 hours</button><button id="72h">3 days</button>
 <script>
   const input = document.querySelector('input');
+  function uploadFile(file) {
+    fetch('${API_PATH}?name=' + encodeURIComponent(file.name), { method: 'POST', body: file })
+      .then(response => {
+        if (response.ok) return;
+        const retry = document.createElement('button');
+        retry.id = 'retry';
+        retry.textContent = 'Retry';
+        retry.onclick = () => { retry.remove(); uploadFile(file); };
+        document.body.append(retry);
+      }).catch(() => {});
+  }
   for (const button of document.querySelectorAll('button')) {
     button.addEventListener('click', () => document.querySelector('[name="time"]').value = button.id);
   }
   input.addEventListener('change', () => {
-    for (const file of input.files) {
-      fetch('${API_PATH}?name=' + encodeURIComponent(file.name), { method: 'POST', body: file })
-        .then(response => response.text()).catch(() => {});
-    }
+    for (const file of input.files) uploadFile(file);
   });
 </script>`;
 const logo = fs.readFileSync(
@@ -57,12 +65,12 @@ async function rendererReady(win) {
 const inChat = (win, code) => win.webContents.executeJavaScript(`(() => { const c = window.__dggChat; ${code} })()`);
 const draft = (win) => inChat(win, 'return c.input.el.value');
 
-function fileEvent(name, kind) {
+function fileEvent(name, kind, ...moreNames) {
   const isPaste = kind === 'paste';
   return `{
     const data = new DataTransfer();
     const bytes = Uint8Array.from(atob('${logo.toString('base64')}'), ch => ch.charCodeAt(0));
-    data.items.add(new File([bytes], ${JSON.stringify(name)}, { type: 'image/png' }));
+    for (const name of ${JSON.stringify([name, ...moreNames])}) data.items.add(new File([bytes], name, { type: 'image/png' }));
     const event = ${isPaste ? "new ClipboardEvent('paste', { clipboardData: data" : "new DragEvent('drop', { dataTransfer: data"}, bubbles: true, cancelable: true });
     ${isPaste ? 'c.input.el' : 'document.body'}.dispatchEvent(event);
     if (!event.defaultPrevented) throw new Error('The chat did not handle the file');
@@ -77,8 +85,9 @@ module.exports = async function testUploadOverlap({ app, getMainWindow, openNewW
   const pages = deferred();
   const same = ['same-drop.png', 'same-paste.png'];
   const across = ['main-paste.png', 'extra-drop.png'];
+  const partial = ['good.png', 'retry.png'];
   const closed = 'closed-origin.png';
-  const replies = new Map([...same, ...across, closed].map((name) => [name, deferred()]));
+  const replies = new Map([...same, ...across, ...partial, closed].map((name) => [name, deferred()]));
   const requests = new Map();
   const completedReplies = new Map();
   let failed = false;
@@ -101,6 +110,7 @@ module.exports = async function testUploadOverlap({ app, getMainWindow, openNewW
       if (!bytes.equals(logo)) return new Response('Unexpected file contents', { status: 422 });
       requests.set(name, (requests.get(name) ?? 0) + 1);
       await reply.promise;
+      if (name === partial[1] && requests.get(name) === 1) return new Response('Try again', { status: 503 });
       const body = link(name);
       completedReplies.set(name, body);
       return new Response(body, { headers: { 'Content-Type': 'text/plain' } });
@@ -158,6 +168,28 @@ module.exports = async function testUploadOverlap({ app, getMainWindow, openNewW
       await draft(main),
     );
     check('both rapid batches released their temporary copies', await waitFor(() => copyCount() === 0));
+
+    await inChat(main, `c.input.setValue(''); ${fileEvent(partial[0], 'drop', partial[1])}`);
+    check('both files reached the simulated host', await waitFor(() => partial.every((name) => requests.has(name))));
+    for (const name of partial) replies.get(name).release();
+    check(
+      'the successful file reached the draft',
+      await waitFor(async () => (await draft(main)).trim() === link(partial[0])),
+    );
+    const partialWindow = BrowserWindow.getAllWindows().find((win) => win.webContents.session === session);
+    check(
+      'a partial upload leaves the host’s retry button visible',
+      partialWindow?.isVisible() &&
+        (await partialWindow.webContents.executeJavaScript("!!document.querySelector('#retry')")),
+    );
+    if (partialWindow) await partialWindow.webContents.executeJavaScript("document.querySelector('#retry')?.click()");
+    check(
+      'retry delivers the remaining link once and releases the batch',
+      await waitFor(async () => {
+        const value = (await draft(main)).trim();
+        return value === partial.map(link).join(' ') && copyCount() === 0;
+      }),
+    );
 
     const extra = openNewWindow();
     if (!extra || !(await rendererReady(extra))) throw new Error('Extra chat did not start');

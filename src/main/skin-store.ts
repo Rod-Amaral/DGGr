@@ -92,7 +92,7 @@ export async function exportSkinFile(win: BrowserWindow, fileName: unknown, json
   if (typeof fileName !== 'string' || typeof json !== 'string' || !looksLikeSkin(json)) return false;
   const result = await dialog.showSaveDialog(win, {
     title: 'Export skin',
-    defaultPath: skinFileName(fileName.replace(/\.dggr-skin\.json$/i, '')),
+    defaultPath: skinFileName(fileName),
     filters: [{ name: 'DGGr skin', extensions: ['json'] }],
   });
   if (result.canceled || !result.filePath) return false;

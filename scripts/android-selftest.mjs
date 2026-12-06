@@ -756,23 +756,27 @@ async function main() {
 
   // Tapping a whisper notification when Android had closed the app opens that conversation.
   shell(`am force-stop ${APP}`);
-  shell(
-    `am start -n ${APP}/.MainActivity --es dggr.notification.kind whisper --es dggr.notification.nick ColdWhisperer`,
-  );
+  shell(`am start -n ${APP}/.MainActivity --es dggr.notification.kind whisper --es dggr.notification.nick Main`);
   await connectPage();
   check(
     'a notification tap that starts the app opens the whisper',
-    await waitFor(() => R("return c.getActiveWindow().name === 'coldwhisperer'"), 20000),
+    await waitFor(() => R("return c.getActiveWindow() !== c.mainWindow && c.getActiveWindow().name === 'main'"), 20000),
+  );
+  check(
+    'Back returns to public chat from the whisper named Main',
+    await pressBack(
+      "c.getActiveWindow().name === 'main' && c.getActiveWindow() !== c.mainWindow",
+      'c.getActiveWindow() === c.mainWindow',
+    ),
   );
   // Later, the page is rebuilt (or Android restores DGGr): that old tap must not open the whisper again.
-  await R("c.windowToFront('main'); return true");
   crashRenderer();
   await wait(2000);
   await reattach();
   await wait(3000); // the launch notification would be taken right after the chat starts
   check(
     'a restored app does not reopen the whisper from the notification that started it',
-    await R("return c.getActiveWindow() === c.mainWindow && !c.windows.has('coldwhisperer')"),
+    await R("return c.getActiveWindow() === c.mainWindow && !c.windows.has('main')"),
     await R('return c.getActiveWindow().name'),
   );
 

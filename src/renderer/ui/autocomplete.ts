@@ -142,12 +142,9 @@ export class Autocomplete {
     const pre = orig.substring(0, startCaret);
     let post = orig.substring(startCaret + word.length);
     if (!/^\s/.test(post)) post = ` ${post}`;
-    const input = this.chat.layout.input;
-    input.value = pre + result.data + post;
     const caret = pre.length + result.data.length + (post.startsWith(' ') ? 1 : 0);
-    input.focus();
-    input.setSelectionRange(caret, caret);
-    this.chat.input.resize();
+    this.chat.input.focus();
+    this.chat.input.setValue(pre + result.data + post, caret, { keepCompletions: true });
     this.highlightSelected();
   }
 
