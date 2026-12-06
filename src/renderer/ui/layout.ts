@@ -72,7 +72,7 @@ export class LayoutView {
     this.buttons = {
       emotes: btn('emotes', 'Emotes', 'smile'),
       whispers,
-      upload: btn('upload', 'Upload an image, video or file and paste its link', 'upload'),
+      upload: btn('upload', 'Upload an image, video or file', 'upload'),
       watching: btn('watching', 'Watching focus: only show people watching the same stream as you', 'eye'),
       settings: btn('settings', 'Settings', 'settings'),
       users: btn('users', 'Users', 'users'),

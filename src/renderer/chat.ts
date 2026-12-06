@@ -86,7 +86,15 @@ import { PollView } from './ui/poll';
 import { SendTargetButton } from './ui/send-target';
 import { UserFocus } from './ui/focus';
 import { setupDropUpload } from './ui/drop-upload';
-import { isPasteUploadType, PASTE_UPLOAD_MAX_BYTES, PASTE_UPLOAD_MAX_FILES, uploadHost } from '../shared/uploads';
+import {
+  DEFAULT_UPLOAD_HOST,
+  IMGUR_MANUAL_UPLOAD,
+  isPasteUploadType,
+  PASTE_UPLOAD_MAX_BYTES,
+  PASTE_UPLOAD_MAX_FILES,
+  uploadHost,
+  type UploadHost,
+} from '../shared/uploads';
 
 export interface WhisperConversation {
   id: number | null;
@@ -320,11 +328,18 @@ export class Chat implements RenderContext {
     });
     this.bridge.onNotificationClick(({ kind, nick, ref }) => this.onNotificationClick(kind, nick, ref));
     this.bridge.upload.onLinks((urls) => this.insertUploadLinks(urls));
+    this.bridge.upload.onBrowserOpen?.((opened) =>
+      this.info(
+        opened
+          ? 'Imgur opened in your browser. Upload your file there, then copy the link and paste it into your message.'
+          : 'DGGr could not open your browser. Visit https://imgur.com/upload to upload your file and copy its link.',
+      ),
+    );
     // Desktop: files dropped anywhere on the window upload like a paste (Android has no drag and drop).
     if (!document.documentElement.classList.contains('platform-android')) {
       setupDropUpload(this.layout.root, {
         dropUploadOn: () => this.pasteUploadOn,
-        uploadSiteLabel: () => this.uploadHostLabel,
+        uploadSite: () => this.uploadSite,
         uploadDropped: (files) => this.uploadDropped(files),
       });
     }
@@ -446,7 +461,7 @@ export class Chat implements RenderContext {
     if (!prefs) return;
     this.layout.root.classList.toggle('emotes-as-text', prefs.emotesAsText === true);
     this.pasteUploadOn = prefs.pasteUpload === true;
-    this.uploadHostLabel = uploadHost(prefs.uploadHost).label;
+    this.uploadSite = uploadHost(prefs.uploadHost);
     this.externalChats = prefs.externalChats ?? DEFAULT_EXTERNAL_CHATS;
     this.signedIn = EXTERNAL_SOURCES.filter((s) => prefs.externalAccounts?.[s] !== undefined);
     // The source icon in front of each line only shows while more than one chat is on.
@@ -1024,7 +1039,11 @@ export class Chat implements RenderContext {
 
   /** "Upload pasted images and videos" (app pref, desktop). */
   private pasteUploadOn = false;
-  private uploadHostLabel = '';
+  private uploadSite: UploadHost = uploadHost(DEFAULT_UPLOAD_HOST);
+
+  private get uploadHostLabel(): string {
+    return this.uploadSite.label;
+  }
 
   /**
    * A paste into the message box: with "Upload pasted images and videos" on,
@@ -1051,6 +1070,12 @@ export class Chat implements RenderContext {
 
   /** Pasted or dropped images and videos: to the upload site, whose link comes back through insertUploadLinks. */
   private uploadFiles(files: File[], how: 'pasted' | 'dropped'): void {
+    const host = this.uploadSite;
+    if (host.id === 'imgur') {
+      const action = how === 'pasted' ? 'Pasting' : 'Dropping files';
+      this.info(`${action} to upload works with femboy.beauty and Litterbox. ${IMGUR_MANUAL_UPLOAD}`);
+      return;
+    }
     const total = files.reduce((sum, f) => sum + f.size, 0);
     if (files.length > PASTE_UPLOAD_MAX_FILES || total > PASTE_UPLOAD_MAX_BYTES) {
       this.info(
@@ -1062,7 +1087,7 @@ export class Chat implements RenderContext {
       files.map(async (f) => ({ name: f.name, type: f.type, data: new Uint8Array(await f.arrayBuffer()) })),
     )
       .then((list) => {
-        if (!this.bridge.upload.paste(list)) return;
+        if (!this.pasteUploadOn || this.uploadSite !== host || !this.bridge.upload.paste(list)) return;
         const what =
           files.length === 1 ? (files[0].type.startsWith('video/') ? 'video' : 'image') : `${files.length} files`;
         this.info(

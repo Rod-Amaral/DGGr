@@ -5,12 +5,11 @@
 //
 //   femboy.beauty  POST /api/upload            -> JSON { id, ext, origin } (link: origin/id[ext])
 //   Litterbox      POST /resources/internals/api.php -> plain text https://litter.catbox.moe/<name>
-//   Imgur          POST api.imgur.com/3/...    -> JSON with "link": "https://i.imgur.com/<id>.<ext>"
 
-import type { UploadHostId } from '../shared/uploads';
+import type { InAppUploadHost } from '../shared/uploads';
 
 export interface UploadResponse {
-  host: UploadHostId;
+  host: InAppUploadHost['id'];
   /** URL of the upload request. */
   url: string;
   status: number;
@@ -28,7 +27,7 @@ function parse(raw: string): URL | null {
 }
 
 /** Is this request one of the host's upload calls (whose response holds the link)? */
-export function isUploadRequest(host: UploadHostId, rawUrl: string, method: string): boolean {
+export function isUploadRequest(host: InAppUploadHost['id'], rawUrl: string, method: string): boolean {
   if (method.toUpperCase() !== 'POST') return false;
   const u = parse(rawUrl);
   if (!u || u.protocol !== 'https:') return false;
@@ -36,14 +35,11 @@ export function isUploadRequest(host: UploadHostId, rawUrl: string, method: stri
     case 'femboy':
       return u.pathname === '/api/upload';
     case 'litterbox':
-      return u.hostname === 'litterbox.catbox.moe' && u.pathname === '/resources/internals/api.php';
-    case 'imgur':
-      return u.hostname === 'api.imgur.com' && u.pathname.startsWith('/3/');
+      return u.origin === 'https://litterbox.catbox.moe' && u.pathname === '/resources/internals/api.php';
   }
 }
 
 const LITTERBOX_LINK = /^https:\/\/litter\.catbox\.moe\/[A-Za-z0-9]+(?:\.[A-Za-z0-9]{1,10})?$/;
-const IMGUR_LINK = /https:\/\/i\.imgur\.com\/[A-Za-z0-9]{5,12}\.[A-Za-z0-9]{2,5}/g;
 const FEMBOY_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const FEMBOY_EXT = /^\.[A-Za-z0-9]{1,10}$/;
 
@@ -54,11 +50,6 @@ export function extractUploadLinks(r: UploadResponse): string[] {
   switch (r.host) {
     case 'litterbox':
       return LITTERBOX_LINK.test(body) ? [body] : [];
-    case 'imgur': {
-      // JSON escapes "/" as "\/" sometimes.
-      const found = body.replace(/\\\//g, '/').match(IMGUR_LINK) ?? [];
-      return [...new Set(found)];
-    }
     case 'femboy':
       return femboyLinks(r, body);
   }

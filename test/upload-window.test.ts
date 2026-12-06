@@ -1,11 +1,23 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import { UploadWindow } from '../src/main/upload-window';
+import { setupUploadSession, UploadWindow } from '../src/main/upload-window';
 import { uploadHost } from '../src/shared/uploads';
 
-const { setMenuBarVisibility } = vi.hoisted(() => ({ setMenuBarVisibility: vi.fn() }));
+const { onBeforeSendHeaders, setMenuBarVisibility } = vi.hoisted(() => ({
+  onBeforeSendHeaders: vi.fn(),
+  setMenuBarVisibility: vi.fn(),
+}));
 
 vi.mock('electron', () => ({
+  session: {
+    fromPartition: () => ({
+      setUserAgent: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn(),
+      on: vi.fn(),
+      webRequest: { onBeforeSendHeaders },
+    }),
+  },
   BrowserWindow: class extends EventEmitter {
     webContents = Object.assign(new EventEmitter(), {
       id: 1,
@@ -33,6 +45,24 @@ vi.mock('electron', () => ({
   },
 }));
 
+it('identifies only Litterbox upload POSTs, including when a redirect reuses the upload headers', () => {
+  const ordinary = 'normal browser';
+  const api = 'https://litterbox.catbox.moe/resources/internals/api.php';
+  setupUploadSession(ordinary);
+  const listener = onBeforeSendHeaders.mock.lastCall![0];
+  const headers = { 'user-agent': ordinary, Accept: '*/*' };
+  const apply = (url: string, method: string) => {
+    const callback = vi.fn();
+    listener({ url, method, requestHeaders: headers }, callback);
+    return callback.mock.lastCall![0].requestHeaders;
+  };
+  expect(apply(api, 'POST')).toEqual({ 'user-agent': 'DGGr', Accept: '*/*' });
+  expect(apply('https://femboy.beauty/api/upload', 'POST')).toEqual({ 'user-agent': ordinary, Accept: '*/*' });
+  expect(apply(api, 'GET')['user-agent']).toBe(ordinary);
+  expect(apply('https://litterbox.catbox.moe/', 'POST')['user-agent']).toBe(ordinary);
+  expect(apply('https://litterbox.catbox.moe:8443/resources/internals/api.php', 'POST')['user-agent']).toBe(ordinary);
+});
+
 const litterbox = uploadHost('litterbox');
 
 function setup() {
@@ -41,7 +71,7 @@ function setup() {
   const window = upload.window!;
   const page = window.webContents;
   const select = vi.mocked(page.executeJavaScriptInIsolatedWorld);
-  const load = (url = litterbox.url) => {
+  const load = (url: string = litterbox.url) => {
     vi.mocked(page.getURL).mockReturnValue(url);
     page.emit('did-finish-load');
   };

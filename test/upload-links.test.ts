@@ -39,9 +39,9 @@ describe('isUploadRequest', () => {
     expect(isUploadRequest('femboy', 'https://femboy.beauty/api/delete', 'POST')).toBe(false);
     expect(isUploadRequest('litterbox', 'https://litterbox.catbox.moe/resources/internals/api.php', 'POST')).toBe(true);
     expect(isUploadRequest('litterbox', 'https://catbox.moe/user/api.php', 'POST')).toBe(false);
-    expect(isUploadRequest('imgur', 'https://api.imgur.com/3/image?client_id=x', 'POST')).toBe(true);
-    expect(isUploadRequest('imgur', 'https://imgur.com/3/image', 'POST')).toBe(false);
-    expect(isUploadRequest('imgur', 'http://api.imgur.com/3/image', 'POST')).toBe(false);
+    expect(isUploadRequest('litterbox', 'https://litterbox.catbox.moe:8443/resources/internals/api.php', 'POST')).toBe(
+      false,
+    );
   });
 });
 
@@ -84,16 +84,5 @@ describe('extractUploadLinks', () => {
       'https://femboy.beauty/abc',
     ]);
     expect(extractUploadLinks({ ...r, body: 'not json' })).toEqual([]);
-  });
-
-  it('finds Imgur direct links in the API response', () => {
-    const r = { host: 'imgur' as const, url: 'https://api.imgur.com/3/image', status: 200 };
-    const body = JSON.stringify({ data: { id: 'aB3dE5f', link: 'https://i.imgur.com/aB3dE5f.jpeg' }, success: true });
-    expect(extractUploadLinks({ ...r, body })).toEqual(['https://i.imgur.com/aB3dE5f.jpeg']);
-    // Escaped slashes, and the same link twice.
-    const escaped =
-      '{"data":{"link":"https:\\/\\/i.imgur.com\\/aB3dE5f.png","alt":"https:\\/\\/i.imgur.com\\/aB3dE5f.png"}}';
-    expect(extractUploadLinks({ ...r, body: escaped })).toEqual(['https://i.imgur.com/aB3dE5f.png']);
-    expect(extractUploadLinks({ ...r, body: '{"data":{"error":"Too many requests"}}' })).toEqual([]);
   });
 });

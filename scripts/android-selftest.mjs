@@ -262,6 +262,17 @@ async function launch() {
 async function main() {
   if (!existsSync(ADB)) throw new Error(`adb not found (${ADB}); set ANDROID_HOME`);
   if (!existsSync(APK)) throw new Error('No debug APK: run npm run android:apk first');
+  // OkHttp sends uploads outside the WebView, so DevTools cannot observe the wire headers.
+  execFileSync(
+    process.execPath,
+    [
+      join(ROOT, 'scripts/android-gradle.mjs'),
+      ':app:testDebugUnitTest',
+      '--tests',
+      'dggr.android.app.LitterboxUploadTest',
+    ],
+    { stdio: 'inherit' },
+  );
   await pickDevice();
   console.log(`device ${serial}`);
 
@@ -1059,7 +1070,7 @@ async function main() {
     await R('return c.input.el.value'),
   );
   await R("c.input.setValue(''); b.prefs.setUploadHost('imgur'); return true");
-  await waitFor(() => R("return c.uploadHostLabel === 'Imgur'"), 3000);
+  await waitFor(() => R("return c.uploadHostLabel.startsWith('Imgur')"), 3000);
   await R(PASTE('image'));
   check(
     'paste upload: with Imgur chosen, Android says to pick femboy.beauty or Litterbox',

@@ -1,24 +1,18 @@
-// File hosts for the upload button. The app opens the chosen site in its own
-// window and pastes the link the site returns into the chat input. App-only
-// preference (never synced to destiny.gg).
-
-export type UploadHostId = 'femboy' | 'imgur' | 'litterbox';
-
-export interface UploadHost {
-  id: UploadHostId;
-  /** Shown in Settings and the File menu. */
-  label: string;
-  /** Page the upload window opens. */
-  url: string;
-}
-
-export const UPLOAD_HOSTS: readonly UploadHost[] = [
+// The upload site is an app-only preference. Imgur opens in the system browser.
+export const UPLOAD_HOSTS = [
   { id: 'femboy', label: 'Femboy (femboy.beauty)', url: 'https://femboy.beauty/' },
-  { id: 'imgur', label: 'Imgur', url: 'https://imgur.com/upload' },
+  { id: 'imgur', label: 'Imgur (browser, copy link manually)', url: 'https://imgur.com/upload' },
   { id: 'litterbox', label: 'Litterbox (catbox.moe, temporary)', url: 'https://litterbox.catbox.moe/' },
-];
+] as const;
+
+export type UploadHost = (typeof UPLOAD_HOSTS)[number];
+export type UploadHostId = UploadHost['id'];
+export type InAppUploadHost = Exclude<UploadHost, { id: 'imgur' }>;
 
 export const DEFAULT_UPLOAD_HOST: UploadHostId = 'femboy';
+
+export const IMGUR_MANUAL_UPLOAD =
+  'Use the upload button to open Imgur in your browser, then copy the link and paste it into your message.';
 
 /** How long Litterbox keeps an upload (its own choices; the site's default is 1h). */
 export const LITTERBOX_EXPIRIES = [
@@ -38,6 +32,8 @@ export function litterboxExpiry(id: unknown): LitterboxExpiry {
 }
 
 /** The host with this id, or the default one for anything else. */
+export function uploadHost<T extends UploadHostId>(id: T): Extract<UploadHost, { id: T }>;
+export function uploadHost(id: unknown): UploadHost;
 export function uploadHost(id: unknown): UploadHost {
   return UPLOAD_HOSTS.find((h) => h.id === id) ?? UPLOAD_HOSTS.find((h) => h.id === DEFAULT_UPLOAD_HOST)!;
 }
@@ -46,7 +42,7 @@ export function uploadHost(id: unknown): UploadHost {
 // "Upload pasted images and videos" (app-only preference, desktop)
 // ---------------------------------------------------------------------------
 // With it on, pasting an image or video into the message box sends it to the
-// chosen upload site through a dedicated upload window. The link goes into the
+// chosen in-app upload site through a dedicated upload window. The link goes into the
 // message. Anything else (text, other files) pastes as usual.
 
 /** At most this many files from one paste. */

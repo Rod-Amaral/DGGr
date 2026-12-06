@@ -36,7 +36,7 @@ When a newer release is available, select **Update** in the notification or at t
 
 **On top of that, on every platform:**
 
-- **Uploads:** an upload button next to the emotes and whispers buttons. It uploads an image, video or file to femboy.beauty (default), Imgur or Litterbox, and pastes the link into your message. For Litterbox you choose how long the file is kept.
+- **Uploads:** an upload button next to the emotes and whispers buttons. Choose femboy.beauty (default) or Litterbox to upload a file and insert its link into your draft. With Litterbox you can set when the file expires. Choosing Imgur opens it in your default browser so you can upload there and copy the link into chat.
 - **Notifications:** for mentions and whispers. You can limit them to people you've tagged (`/tag`).
 - **Skins:** change colours, the background (image, texture or digital rain), name colours and effects (yours, tagged people's, anyone's), icons, font and animations. Comes with **Default** and **Matrix**. Make your own, and export/import them between your devices. See [docs/SKINS.md](docs/SKINS.md).
 

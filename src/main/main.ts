@@ -233,11 +233,15 @@ export const hooks = {
     dialog.showMessageBox(win, options),
 };
 
-function openExternalSafe(raw: string): void {
+async function openExternalSafe(raw: string): Promise<boolean> {
   const u = parseUrl(raw);
-  if (!u) return;
-  if (u.protocol === 'https:' || u.protocol === 'http:' || u.protocol === 'mailto:') {
-    Promise.resolve(hooks.openExternal(u.toString())).catch((err) => console.error('openExternal failed:', err));
+  if (!u || !['https:', 'http:', 'mailto:'].includes(u.protocol)) return false;
+  try {
+    await hooks.openExternal(u.toString());
+    return true;
+  } catch (err) {
+    console.error('openExternal failed:', err);
+    return false;
   }
 }
 
@@ -1420,7 +1424,7 @@ function setSkin(id: unknown): void {
 const skinStore = (): SkinStore => new SkinStore(path.join(app.getPath('userData'), 'skins'));
 
 // ---------------------------------------------------------------------------
-// Uploads: the chosen file host in its own window; its link goes into the input
+// Uploads: Imgur opens in the browser. The in-app hosts return links to the originating chat.
 // ---------------------------------------------------------------------------
 
 interface ChatUploads {
@@ -1450,7 +1454,14 @@ function uploadsFor(from: ChatWindow): ChatUploads {
 
 function openUpload(from: ChatWindow | null = activeChatWindow()): void {
   if (!from) return;
-  uploadsFor(from).manual.open(uploadHost(settings.uploadHost), { litterboxExpiry: settings.litterboxExpiry });
+  const host = uploadHost(settings.uploadHost);
+  if (host.id === 'imgur') {
+    void openExternalSafe(host.url).then((opened) => {
+      if (!from.win.isDestroyed()) from.win.webContents.send(IPC.uploadBrowserOpen, opened);
+    });
+    return;
+  }
+  uploadsFor(from).manual.open(host, { litterboxExpiry: settings.litterboxExpiry });
 }
 
 /** Where pasted files wait for the upload window (paste-upload.ts). */
@@ -1460,7 +1471,8 @@ function pastedFilesFolder(): string {
 
 /** Images or videos pasted into a chat window's message box or dropped on it ("Upload pasted and dropped images and videos"). */
 function uploadPasted(from: ChatWindow, value: unknown): void {
-  if (!settings.pasteUpload) return;
+  const host = uploadHost(settings.uploadHost);
+  if (!settings.pasteUpload || host.id === 'imgur') return;
   const files = checkPastedFiles(value);
   if (!files) return;
   let copies;
@@ -1477,7 +1489,7 @@ function uploadPasted(from: ChatWindow, value: unknown): void {
     copies,
   );
   try {
-    batch.open(uploadHost(settings.uploadHost), { litterboxExpiry: settings.litterboxExpiry });
+    batch.open(host, { litterboxExpiry: settings.litterboxExpiry });
   } catch (err) {
     console.error('Could not open the pasted file upload window:', err);
     return;

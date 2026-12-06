@@ -70,6 +70,10 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
     - **Once approved:** update `PRIVACY.md` in the same change. Name the domain, bump _Last updated_, and keep every data flow in the "What DGGr sends" table. Remind the user that the Store's policy URL points at `main` on GitHub, so the new text is live only after it's merged and pushed.
     - `test/privacy-policy.test.ts` fails when a host the app can contact isn't named in `PRIVACY.md`. That failure is the signal to stop and ask. Don't make it pass by editing the policy yourself. The test only covers hosts: you're responsible for checking the other cases above.
 
+15. **Check third-party terms when adding or changing an integration.** Before changing how DGGr accesses another service or uses or distributes someone else's software, read the provider's current official terms and any applicable API policies or software licenses. Check what DGGr will actually do on each affected platform. For example, permission to share a link may differ from permission to automate an upload, extract the link from a response, or embed the content. Check requirements such as client identification, registration, rate limits and attribution when relevant.
+    - Link the relevant terms in the change summary and explain how the implementation meets them.
+    - If the proposed use is restricted, choose a documented alternative or obtain the permission the provider requires. If the terms are unavailable or unclear on a material point, flag that point to the maintainer before implementing the affected behavior.
+
 ## Definition of done
 
 - `npm run check` passes.

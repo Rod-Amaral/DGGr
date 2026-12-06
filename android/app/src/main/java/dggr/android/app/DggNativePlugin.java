@@ -169,6 +169,8 @@ public class DggNativePlugin extends Plugin {
                 sharedWithCookies = sharedPlain.newBuilder().cookieJar(jar).build();
                 // Uploads can be large and slow on mobile data: no overall time limit.
                 sharedUploads = sharedPlain.newBuilder()
+                        // A network interceptor identifies only the matching exchange, even across redirects.
+                        .addNetworkInterceptor(chain -> chain.proceed(identifyLitterboxUpload(chain.request())))
                         .callTimeout(0, TimeUnit.SECONDS)
                         .writeTimeout(120, TimeUnit.SECONDS)
                         .readTimeout(120, TimeUnit.SECONDS)
@@ -500,6 +502,13 @@ public class DggNativePlugin extends Plugin {
     private static final String FEMBOY_UPLOAD = "https://femboy.beauty/api/upload";
     private static final String LITTERBOX_UPLOAD = "https://litterbox.catbox.moe/resources/internals/api.php";
     private static final int MAX_RESPONSE_CHARS = 64 * 1024;
+
+    static Request identifyLitterboxUpload(Request request) {
+        if (!request.method().equals("POST")) return request;
+        String endpoint = request.url().newBuilder().query(null).fragment(null).build().toString();
+        if (!LITTERBOX_UPLOAD.equals(endpoint)) return request;
+        return request.newBuilder().header("User-Agent", "DGGr").build();
+    }
 
     /**
      * Lets the user pick a file with the system picker and uploads it to the

@@ -1290,6 +1290,14 @@ module.exports = function selftest(ctx) {
     if (uw && !uw.isDestroyed()) uw.close();
     await waitFor(() => !getUploadWindow(), 3000);
 
+    // Observe the headers Chromium actually sends on the existing page visits and first pasted upload.
+    const litterboxHeaders = { uploads: new Set(), other: new Set() };
+    uploadSession().webRequest.onSendHeaders({ urls: ['https://litterbox.catbox.moe/*'] }, (details) => {
+      const upload = details.method === 'POST' && new URL(details.url).pathname === '/resources/internals/api.php';
+      const ua = Object.entries(details.requestHeaders).find(([header]) => header.toLowerCase() === 'user-agent')?.[1];
+      (upload ? litterboxHeaders.uploads : litterboxHeaders.other).add(ua);
+    });
+
     // Litterbox expiry: shown in Settings only for Litterbox, and preselected on its page.
     await R("window.dggDesktop.prefs.setLitterboxExpiry('24h'); return true");
     await waitFor(() => settings().litterboxExpiry === '24h', 3000);
@@ -1455,6 +1463,15 @@ module.exports = function selftest(ctx) {
       'the site uploads the pasted image and its link goes into the message',
       pastedLink,
       await R('return c.input.el.value'),
+    );
+    uploadSession().webRequest.onSendHeaders(null);
+    check(
+      'only Litterbox upload POSTs send the DGGr User-Agent',
+      litterboxHeaders.uploads.size === 1 &&
+        litterboxHeaders.uploads.has('DGGr') &&
+        litterboxHeaders.other.size === 1 &&
+        litterboxHeaders.other.has(uploadSession().getUserAgent()),
+      { uploads: [...litterboxHeaders.uploads], other: [...litterboxHeaders.other] },
     );
     await waitFor(() => !getUploadWindow(), 5000);
     await waitFor(() => !fs.existsSync(pasteFolder) || fs.readdirSync(pasteFolder).length === 0, 5000);

@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { BrowserWindow } = require('electron');
+const { BrowserWindow, Menu } = require('electron');
 
 const HOST = 'https://litterbox.catbox.moe';
 const API_PATH = '/resources/internals/api.php';
@@ -77,7 +77,7 @@ function fileEvent(name, kind, ...moreNames) {
   }`;
 }
 
-module.exports = async function testUploadOverlap({ app, getMainWindow, openNewWindow, uploadSession }) {
+module.exports = async function testUploadOverlap({ app, hooks, getMainWindow, openNewWindow, uploadSession }) {
   const main = getMainWindow();
   const session = uploadSession();
   const folder = path.join(app.getPath('userData'), 'pasted-uploads');
@@ -90,6 +90,9 @@ module.exports = async function testUploadOverlap({ app, getMainWindow, openNewW
   const replies = new Map([...same, ...across, ...partial, closed].map((name) => [name, deferred()]));
   const requests = new Map();
   const completedReplies = new Map();
+  const opened = [];
+  hooks.openExternal = (url) => opened.push(url);
+  let uploadWindowsCreated = 0;
   let failed = false;
   const check = (title, ok, detail) => {
     if (!ok) failed = true;
@@ -122,6 +125,7 @@ module.exports = async function testUploadOverlap({ app, getMainWindow, openNewW
   // Supply only completed fixture bodies by the real Chromium request ID.
   const keepFixtureBodies = (_event, wc) => {
     if (wc.session !== session) return;
+    uploadWindowsCreated++;
     const requestNames = new Map();
     const sendCommand = wc.debugger.sendCommand.bind(wc.debugger);
     wc.debugger.on('message', (_event, method, params) => {
@@ -144,8 +148,47 @@ module.exports = async function testUploadOverlap({ app, getMainWindow, openNewW
     if (!(await rendererReady(main))) throw new Error('Main chat did not start');
     await inChat(
       main,
-      "window.dggDesktop.prefs.setUploadHost('litterbox'); window.dggDesktop.prefs.set('pasteUpload', true);",
+      "window.dggDesktop.prefs.setUploadHost('imgur'); window.dggDesktop.prefs.set('pasteUpload', true);",
     );
+    if (!(await waitFor(() => inChat(main, "return c.pasteUploadOn && c.uploadHostLabel.startsWith('Imgur')"))))
+      throw new Error('Imgur preference did not reach the main chat');
+    await inChat(main, "c.input.setValue('keep this draft')");
+    const imgurNotes = () =>
+      inChat(
+        main,
+        "return c.mainWindow.messages.filter(m => m.type === 'INFO' && /imgur/i.test(m.message) && /browser/i.test(m.message)).length",
+      );
+    let noticeCount = await imgurNotes();
+    const hasNewNotice = async () => {
+      const previous = noticeCount;
+      return waitFor(async () => (noticeCount = await imgurNotes()) > previous);
+    };
+    await inChat(main, "document.querySelector('[data-tool=upload]').click()");
+    check(
+      'the Imgur upload button opens the system browser and explains how to use the link',
+      (await hasNewNotice()) && opened.length === 1 && opened[0] === 'https://imgur.com/upload',
+    );
+    const menuUpload = Menu.getApplicationMenu()
+      ?.items.find((item) => item.label === (process.platform === 'darwin' ? 'Account' : 'File'))
+      ?.submenu.items.find((item) => item.label === 'Upload a File…');
+    menuUpload?.click(menuUpload, main);
+    check(
+      'the native upload menu also opens Imgur in the system browser and gives instructions',
+      (await hasNewNotice()) && opened.length === 2 && opened[1] === 'https://imgur.com/upload',
+    );
+    for (const kind of ['paste', 'drop']) {
+      await inChat(main, fileEvent('imgur.png', kind));
+      check(`Imgur explains the browser workflow on ${kind}`, await hasNewNotice());
+    }
+    check(
+      'Imgur leaves the draft intact and creates no upload window or file copy on paste or drop',
+      opened.length === 2 &&
+        uploadWindowsCreated === 0 &&
+        copyCount() === 0 &&
+        (await draft(main)) === 'keep this draft',
+    );
+
+    await inChat(main, "c.input.setValue(''); window.dggDesktop.prefs.setUploadHost('litterbox')");
     if (!(await waitFor(() => inChat(main, "return c.pasteUploadOn && c.uploadHostLabel.startsWith('Litterbox')"))))
       throw new Error('Upload preferences did not reach the main chat');
 

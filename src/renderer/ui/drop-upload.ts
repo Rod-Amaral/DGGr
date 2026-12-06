@@ -4,13 +4,14 @@
 // window, a highlight says where they'll go. Text and links dragged around the
 // page aren't touched.
 
+import { IMGUR_MANUAL_UPLOAD, type UploadHost } from '../../shared/uploads';
 import { h } from './dom';
 
 export interface DropTarget {
   /** Whether dropped images and videos are uploaded (the app pref). */
   dropUploadOn(): boolean;
-  /** The upload site's name, for the highlight. */
-  uploadSiteLabel(): string;
+  /** The upload site selected in Settings. */
+  uploadSite(): UploadHost;
   /** Upload the dropped files (images and videos are picked out there). */
   uploadDropped(files: File[]): void;
 }
@@ -31,13 +32,19 @@ export function setupDropUpload(root: HTMLElement, target: DropTarget): void {
     overlay.hidden = true;
   };
 
+  const unavailableHint = () => {
+    if (target.uploadSite().id === 'imgur') return IMGUR_MANUAL_UPLOAD;
+    if (!target.dropUploadOn())
+      return 'Turn on “Upload pasted and dropped images and videos” in Settings to upload files by dropping them';
+    return null;
+  };
+
   document.addEventListener('dragenter', (e) => {
     if (!hasFiles(e)) return;
     depth += 1;
-    label.textContent = target.dropUploadOn()
-      ? `Drop to upload to ${target.uploadSiteLabel()}`
-      : 'Turn on “Upload pasted and dropped images and videos” in Settings to upload files by dropping them';
-    overlay.classList.toggle('off', !target.dropUploadOn());
+    const hint = unavailableHint();
+    label.textContent = hint ?? `Drop to upload to ${target.uploadSite().label}`;
+    overlay.classList.toggle('off', hint !== null);
     overlay.hidden = false;
   });
   document.addEventListener('dragleave', (e) => {
@@ -49,7 +56,7 @@ export function setupDropUpload(root: HTMLElement, target: DropTarget): void {
     if (!hasFiles(e)) return;
     // Without this the drop would open the file (Chromium's default).
     e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = target.dropUploadOn() ? 'copy' : 'none';
+    if (e.dataTransfer) e.dataTransfer.dropEffect = unavailableHint() ? 'none' : 'copy';
   });
   document.addEventListener('drop', (e) => {
     if (!hasFiles(e)) return;

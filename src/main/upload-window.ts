@@ -4,7 +4,7 @@
 // capture) and hands it to the chat input, then closes the window.
 
 import { BrowserWindow, session, type Session, type WebContents } from 'electron';
-import { litterboxExpiry, type LitterboxExpiry, type UploadHost } from '../shared/uploads';
+import { litterboxExpiry, type InAppUploadHost, type LitterboxExpiry } from '../shared/uploads';
 import type { PastedCopies } from './paste-upload';
 import { extractUploadLinks, isUploadRequest } from './upload-links';
 
@@ -21,6 +21,13 @@ export const uploadContents = new Set<number>();
 export function setupUploadSession(userAgent: string): Session {
   const ses = session.fromPartition(UPLOAD_PARTITION);
   ses.setUserAgent(userAgent);
+  // Upload windows share this session. Recheck the destination on every hop, including redirects.
+  ses.webRequest.onBeforeSendHeaders(({ url, method, requestHeaders }, callback) => {
+    const header = Object.keys(requestHeaders).find((key) => key.toLowerCase() === 'user-agent') ?? 'User-Agent';
+    if (isUploadRequest('litterbox', url, method)) requestHeaders[header] = 'DGGr';
+    else if (requestHeaders[header] === 'DGGr') requestHeaders[header] = userAgent;
+    callback({ requestHeaders });
+  });
   // Hosts copy links to the clipboard; nothing else (camera, location, …) is needed.
   const allowed = new Set(['clipboard-sanitized-write']);
   ses.setPermissionRequestHandler((_wc, permission, callback) => callback(allowed.has(permission)));
@@ -41,9 +48,8 @@ export interface UploadOptions {
 }
 
 /** The page's file input on each host (what its "choose a file" button opens). */
-const FILE_INPUT: Record<UploadHost['id'], string> = {
+const FILE_INPUT: Record<InAppUploadHost['id'], string> = {
   femboy: 'input#file-input[type=file]',
-  imgur: 'input#file-input[type=file]',
   litterbox: 'input[type=file]',
 };
 /** How long to wait for the page to show its file input (sites build it with JS). */
@@ -60,7 +66,7 @@ interface PendingRequest {
 export class UploadWindow {
   private active: {
     win: BrowserWindow;
-    host: UploadHost;
+    host: InAppUploadHost;
     expiry: LitterboxExpiry;
     /** Shows the window if a hidden upload hasn't started in time. */
     watchdog?: NodeJS.Timeout;
@@ -78,7 +84,7 @@ export class UploadWindow {
     return win && !win.isDestroyed() ? win : null;
   }
 
-  open(host: UploadHost, options: UploadOptions = {}): void {
+  open(host: InAppUploadHost, options: UploadOptions = {}): void {
     if (this.batchStarted) return;
     this.batchStarted = this.batch !== undefined;
 
@@ -138,7 +144,7 @@ export class UploadWindow {
     }
   }
 
-  private setupWindow(win: BrowserWindow, host: UploadHost, expiry: LitterboxExpiry, release: () => void): void {
+  private setupWindow(win: BrowserWindow, host: InAppUploadHost, expiry: LitterboxExpiry, release: () => void): void {
     const upload = { win, host, expiry, watchdog: undefined as NodeJS.Timeout | undefined };
     this.active = upload;
     const id = win.webContents.id;
@@ -201,7 +207,7 @@ export class UploadWindow {
    */
   private async handFiles(
     win: BrowserWindow,
-    host: UploadHost,
+    host: InAppUploadHost,
     expiry: LitterboxExpiry,
     files: string[],
   ): Promise<boolean> {
@@ -236,7 +242,7 @@ export class UploadWindow {
   }
 
   /** Watches the page's upload requests and collects the links they return. */
-  private capture(win: BrowserWindow, host: UploadHost): void {
+  private capture(win: BrowserWindow, host: InAppUploadHost): void {
     const wc = win.webContents;
     const dbg = wc.debugger;
     try {

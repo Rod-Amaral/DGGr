@@ -4,6 +4,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Changed
+
+- Imgur uploads open in your default browser on desktop, as they do on Android. Copy the link into your message after uploading.
+- Desktop and Android identify DGGr when uploading to Litterbox.
+
 ### Added
 
 - Android users can sign in through the destiny.gg website inside DGGr. A website session enables settings sync and the whisper inbox.

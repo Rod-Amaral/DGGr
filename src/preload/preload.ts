@@ -109,6 +109,7 @@ const bridge: DesktopBridge = {
   },
   upload: {
     open: () => ipcRenderer.send(IPC.uploadOpen),
+    onBrowserOpen: (listener: (opened: boolean) => void) => subscribe<boolean>(IPC.uploadBrowserOpen, listener),
     // Plain data only; the main process checks every file again.
     paste: (files: PastedFile[]) => {
       ipcRenderer.send(

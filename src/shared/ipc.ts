@@ -49,6 +49,7 @@ export const IPC = {
   prefsSetUploadHost: 'dgg:prefs-set-upload-host',
   prefsSetLitterboxExpiry: 'dgg:prefs-set-litterbox-expiry',
   uploadOpen: 'dgg:upload-open',
+  uploadBrowserOpen: 'dgg:upload-browser-open',
   uploadLinks: 'dgg:upload-links',
   uploadPaste: 'dgg:upload-paste',
   phoneLoginOpen: 'dgg:phone-login-open',
@@ -305,8 +306,10 @@ export interface DesktopBridge {
     moderate(source: ExternalSourceId, line: string): Promise<{ ok: boolean; error?: string; info?: string }>;
   };
   upload: {
-    /** Open the chosen file host in an upload window. */
+    /** Open the chosen file host. Imgur opens in the user's browser. */
     open(): void;
+    /** Desktop: whether the browser opened after an Imgur upload was requested. */
+    onBrowserOpen?(listener: (opened: boolean) => void): () => void;
     /** Links from a finished upload, to put into the chat input. */
     onLinks(listener: (urls: string[]) => void): () => void;
     /**
