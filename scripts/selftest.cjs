@@ -7,6 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { dialog } = require('electron');
+const youtubeBuild = require('./test-youtube-build.cjs');
 const animations = require('../test/fixtures/animated-backgrounds.json');
 const chatGptSkins = require('../test/fixtures/chatgpt-skins.json');
 const { preparePolicyRestart, verifyPolicyRestart } = require('./test-policy-updates.cjs');
@@ -72,7 +73,10 @@ module.exports = function selftest(ctx) {
     return;
   }
   const apiFixtures = require('./test-external-chat-apis.cjs')();
-  if (phase !== 'full') return restartPhase(ctx, phase);
+  const { googleCalls } = apiFixtures;
+  const { youtubeChatCompiled } = ctx;
+  if (typeof youtubeChatCompiled !== 'boolean') throw new Error('Missing compiled YouTube test flag');
+  if (phase !== 'full') return restartPhase(ctx, phase, googleCalls);
 
   let finishFirstUpload;
   const firstUpload = new Promise((resolve) => {
@@ -1889,6 +1893,17 @@ module.exports = function selftest(ctx) {
           settings().externalChats.powerUser === false,
         off,
       );
+      const youtubeDefaults = await R(`const prefs = (await c.bridge.prefs.get()).externalChats.youtube;
+        return { show: prefs.show, send: prefs.send, hasControls: !!${inSettings('.other-chat[data-source=youtube]')},
+          hasCleanup: !!${inSettings('[name=app-remove-youtube-credentials]')} };`);
+      check(
+        'YouTube chat starts disabled and its setup controls match the compiled desktop build',
+        !youtubeDefaults.show &&
+          !youtubeDefaults.send &&
+          youtubeDefaults.hasControls === youtubeChatCompiled &&
+          !youtubeDefaults.hasCleanup,
+        youtubeDefaults,
+      );
       sendExternal({
         source: 'kick',
         channel: 'destiny',
@@ -2144,44 +2159,66 @@ module.exports = function selftest(ctx) {
           emoteLine.noDggEmote,
         emoteLine,
       );
-      await R(
-        `window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, youtube: { ...c.externalChats.youtube, show: true } }); return true`,
-      );
-      await waitFor(() => settings().externalChats.youtube.show === true, 3000);
-      await wait(200);
-      sendExternal({
-        source: 'youtube',
-        id: 'pu-3',
-        user: { name: 'YtViewer' },
-        text: 'hello from YouTube',
-        timestamp: at + 3,
-      });
-      await wait(300);
-      check(
-        'power user: YouTube lines show once YouTube is turned on',
+      if (youtubeChatCompiled) {
         await R(
-          "const y = document.querySelector('.chat-lines .msg-source-youtube'); return !!y && getComputedStyle(y.querySelector('.source-icon-youtube')).display !== 'none'",
-        ),
-      );
-      await shot(wc, '6c-power-user-lines');
-
-      // A local Google API response rejects the fake key. The real reader reports it in Settings and chat.
-      check(
-        'power user: a fake YouTube key is saved',
-        await R("return await window.dggDesktop.externalChats.setKey('youtubeApiKey', 'selftest-not-a-real-key')"),
-      );
-      await R(
-        `window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, youtube: { ...c.externalChats.youtube, show: true, stream: 'dQw4w9WgXcQ', pollSeconds: 30 } }); return true`,
-      );
-      const refused = await waitFor(
-        async () =>
-          (await R('return await window.dggDesktop.externalChats.status()')).some(
-            (st) => st.source === 'youtube' && st.state === 'error' && /API key/.test(st.detail),
+          `window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, youtube: { ...c.externalChats.youtube, show: true } }); return true`,
+        );
+        await waitFor(() => settings().externalChats.youtube.show === true, 3000);
+        await wait(200);
+        sendExternal({
+          source: 'youtube',
+          id: 'pu-3',
+          user: { name: 'YtViewer' },
+          text: 'hello from YouTube',
+          timestamp: at + 3,
+        });
+        await wait(300);
+        check(
+          'power user: YouTube lines show once YouTube is turned on',
+          await R(
+            "const y = document.querySelector('.chat-lines .msg-source-youtube'); return !!y && getComputedStyle(y.querySelector('.source-icon-youtube')).display !== 'none'",
           ),
-        20000,
-      );
-      const refusedUi =
-        await R(`const chatLine = c.mainWindow.messages.some((m) => /^YouTube chat: Google didn’t accept your YouTube API key/.test(m.message));
+        );
+        // Run the real reader against synthetic discovery and chat pages, then a rejected fixture key.
+        check(
+          'power user: a fake YouTube key is saved',
+          await R("return await window.dggDesktop.externalChats.setKey('youtubeApiKey', 'selftest-not-a-real-key')"),
+        );
+        await R(`c.bridge.prefs.setExternalChats({ ...c.externalChats, youtube: { ...c.externalChats.youtube,
+        show: true, stream: '${youtubeBuild.VIDEO}', pollSeconds: 30 } });`);
+        const readLocalChat = await waitFor(
+          () =>
+            R(`return c.mainWindow.messages.some(m =>
+        m.md5 === 'youtube:from-api' && m.message === 'from the local chat API');`),
+          5000,
+        );
+        check(
+          'source build discovers a live chat and displays its API message using a key only in the header',
+          readLocalChat &&
+            ['/youtube/v3/videos', '/youtube/v3/liveChat/messages'].every((path) =>
+              googleCalls.some(
+                (req) =>
+                  req.host === 'www.googleapis.com' &&
+                  req.path === path &&
+                  req.method === 'GET' &&
+                  req.fakeKeyHeader &&
+                  !req.keyInUrl,
+              ),
+            ),
+          googleCalls,
+        );
+        await R(
+          `window.dggDesktop.prefs.setExternalChats({ ...c.externalChats, youtube: { ...c.externalChats.youtube, show: true, stream: 'dQw4w9WgXcQ', pollSeconds: 30 } }); return true`,
+        );
+        const refused = await waitFor(
+          async () =>
+            (await R('return await window.dggDesktop.externalChats.status()')).some(
+              (st) => st.source === 'youtube' && st.state === 'error' && /API key/.test(st.detail),
+            ),
+          20000,
+        );
+        const refusedUi =
+          await R(`const chatLine = c.mainWindow.messages.some((m) => /^YouTube chat: Google didn’t accept your YouTube API key/.test(m.message));
         document.querySelector('[data-tool=settings]').click();
         await new Promise((r) => setTimeout(r, 300));
         const el = document.querySelector('[data-menu=settings] .other-chat[data-source=youtube] .other-chats-connection');
@@ -2189,17 +2226,36 @@ module.exports = function selftest(ctx) {
         const out = { chatLine, state: el?.dataset.state, text: el?.textContent, poll };
         document.querySelector('[data-tool=settings]').click();
         return out;`);
-      check(
-        'power user: YouTube with a rejected key reports it in Settings and the chat, and stops',
-        refused &&
-          apiFixtures.googleRejections > 0 &&
-          refusedUi.chatLine &&
-          refusedUi.state === 'error' &&
-          /API key/.test(refusedUi.text) &&
-          refusedUi.poll === '30',
-        refusedUi,
-      );
-      // The local Kick API fixture rejects the fake app keys. DGGr runs the real reader and local webhook listener.
+        check(
+          'power user: YouTube with a rejected key reports it in Settings and the chat, and stops',
+          refused &&
+            apiFixtures.googleRejections > 0 &&
+            refusedUi.chatLine &&
+            refusedUi.state === 'error' &&
+            /API key/.test(refusedUi.text) &&
+            refusedUi.poll === '30',
+          refusedUi,
+        );
+      } else {
+        await youtubeBuild.checkReleaseIpc(R, check, opened, googleCalls);
+        // Replay the preferences and message an older renderer would have accepted.
+        const stale = await R(`const prefs = await c.bridge.prefs.get();
+          c.applyAppPrefs({ ...prefs, externalChats: { ...prefs.externalChats, powerUser: true, sendTarget: 'youtube',
+            youtube: { ...prefs.externalChats.youtube, show: true, send: true } }, externalAccounts: { youtube: 'Fixture' } });
+          try {
+            const added = c.addExternalMessage({ source:'youtube', id:'stale-only', user:{ name:'Fixture' }, text:'stale-build fixture', timestamp:Date.now() });
+            return { ignored: !added && !c.mainWindow.messages.some(m => m.md5 === 'youtube:stale-only'), target:c.sendTarget() };
+          } finally { c.applyAppPrefs(prefs); }`);
+        check(
+          'stale YouTube preferences and account cannot select the source or display an incoming message',
+          stale.ignored &&
+            stale.target !== 'youtube' &&
+            !chatSources()?.submenu?.items.some((i) => /YouTube/i.test(i.label)),
+          stale,
+        );
+      }
+      await shot(wc, '6c-power-user-lines');
+      // The real Kick reader with a local rejection for the fake app keys.
       // The local webhook listener is up meanwhile and refuses an unsigned delivery.
       check(
         'power user: a fake Kick client secret is saved',
@@ -2372,7 +2428,8 @@ module.exports = function selftest(ctx) {
         const modInfo = String(c.mainWindow.messages.findLast((m) =>
           m.type === 'INFO' && m.message.startsWith('Kick: Banned troll'))?.message ?? '');
         const mainRefuses = await realBridge.externalChats.moderate('kick', '/ban troll');
-        // The same for YouTube: a name with spaces and a length in seconds.
+        const youtubeModeration = {};
+        if (${youtubeChatCompiled}) {
         c.applyAppPrefs({ ...shownPrefs, externalChats: { ...shownPrefs.externalChats, sendTarget: 'youtube',
           youtube: { ...prefs.externalChats.youtube, show: true, send: true } }, externalAccounts: { kick: 'Me', youtube: 'Me' } });
         const ytTarget = c.sendTarget();
@@ -2381,8 +2438,10 @@ module.exports = function selftest(ctx) {
         const ytBlocked = c.send('/help') === false;
         const ytHint = String(c.mainWindow.messages.at(-1)?.message ?? '');
         const ytMainRefuses = await realBridge.externalChats.moderate('youtube', '/ban Some Viewer');
+        Object.assign(youtubeModeration, { ytTarget, ytSent, ytBlocked, ytHint, ytMainRefuses });
+        }
         c.applyAppPrefs({ ...shownPrefs, externalChats: { ...shownPrefs.externalChats, sendTarget: 'kick' } });
-        const moderation = { modSent, moderated, modInfo, blockedHint, mainRefuses, ytTarget, ytSent, ytBlocked, ytHint, ytMainRefuses, backTo: c.sendTarget() };
+        const moderation = { modSent, moderated, modInfo, blockedHint, mainRefuses, ...youtubeModeration, backTo: c.sendTarget() };
         key(true);
         const afterAll = { target: c.sendTarget(), icon: document.querySelector('#chat-input-wrap .send-target img')?.getAttribute('src') };
         // A Kick-only delivery of an “All” send has the same Kick attribution as a direct send.
@@ -2419,12 +2478,13 @@ module.exports = function selftest(ctx) {
           c.windowToFront(c.mainWindow.name);
           const publicRestored = !button.hidden && button.dataset.target === 'all';
           c.windowToFront(tab.name);
-          c.applyAppPrefs({ ...shownPrefs, externalChats: { ...shownPrefs.externalChats, sendTarget: 'youtube',
+          const returnTarget = ${youtubeChatCompiled} ? 'youtube' : 'kick';
+          c.applyAppPrefs({ ...shownPrefs, externalChats: { ...shownPrefs.externalChats, sendTarget: returnTarget,
             youtube: { ...shownPrefs.externalChats.youtube, show: true, send: true } }, externalAccounts: { kick: 'Me', youtube: 'Me' } });
           const hiddenAfterPrefs = selectorHidden() && c.sendTarget() === 'dgg';
           c.send('/exit');
           whisper = { privateTab, keysIgnored, localWhisper, publicRestored, hiddenAfterPrefs,
-            returnedToYouTube: c.getActiveWindow() === c.mainWindow && !button.hidden && button.dataset.target === 'youtube',
+            returnedToTarget: c.getActiveWindow() === c.mainWindow && !button.hidden && button.dataset.target === returnTarget,
             sameWrites: writesBefore === targetWrites, sameExternal: sent.length === externalBefore, frames };
           c.applyAppPrefs({ ...shownPrefs, externalChats: { ...shownPrefs.externalChats, sendTarget: 'all' } });
         } finally {
@@ -2452,15 +2512,20 @@ module.exports = function selftest(ctx) {
         'power user: /ban, /timeout and /unban go to Kick or YouTube while sending there; other commands are refused with the user’s shortcut and the Kick commands',
         sendUi.moderation.modSent &&
           JSON.stringify(sendUi.moderation.moderated) ===
-            JSON.stringify([
-              ['kick', '/ban troll spam'],
-              ['youtube', '/timeout Some Viewer 60'],
-            ]) &&
-          sendUi.moderation.ytTarget === 'youtube' &&
-          sendUi.moderation.ytSent &&
-          sendUi.moderation.ytBlocked &&
-          /\/timeout <user> <seconds>/.test(sendUi.moderation.ytHint) &&
-          sendUi.moderation.ytMainRefuses?.ok === false &&
+            JSON.stringify(
+              youtubeChatCompiled
+                ? [
+                    ['kick', '/ban troll spam'],
+                    ['youtube', '/timeout Some Viewer 60'],
+                  ]
+                : [['kick', '/ban troll spam']],
+            ) &&
+          (!youtubeChatCompiled ||
+            (sendUi.moderation.ytTarget === 'youtube' &&
+              sendUi.moderation.ytSent &&
+              sendUi.moderation.ytBlocked &&
+              /\/timeout <user> <seconds>/.test(sendUi.moderation.ytHint) &&
+              sendUi.moderation.ytMainRefuses?.ok === false)) &&
           sendUi.moderation.backTo === 'kick' &&
           /Kick: Banned troll/.test(sendUi.moderation.modInfo) &&
           /Ctrl\+\./.test(sendUi.moderation.blockedHint) &&
@@ -2503,7 +2568,7 @@ module.exports = function selftest(ctx) {
           whisper.sameExternal &&
           whisper.publicRestored &&
           whisper.hiddenAfterPrefs &&
-          whisper.returnedToYouTube &&
+          whisper.returnedToTarget &&
           whisper.frames.length === 1 &&
           whisper.frames[0].event === 'PRIVMSG' &&
           whisper.frames[0].nick === 'main' &&
@@ -2562,10 +2627,10 @@ module.exports = function selftest(ctx) {
 
       await R(`document.querySelector('[data-tool=settings]').click();
         await new Promise((r) => setTimeout(r, 300));
-        document.querySelector('[data-menu=settings] .other-chat[data-source=youtube]').scrollIntoView();
+        document.querySelector('[data-menu=settings] .other-chat[data-source=${youtubeChatCompiled ? 'youtube' : 'kick'}]').scrollIntoView();
         return true`);
       await wait(200);
-      await shot(wc, '6d-power-user-youtube');
+      if (youtubeChatCompiled) await shot(wc, '6d-power-user-youtube');
 
       // The setup guides: folded at first; their buttons open the pages in the
       // browser, and Kick's redirect URL can be copied.
@@ -2600,19 +2665,21 @@ module.exports = function selftest(ctx) {
       const clip = await require('electron').clipboard.readText();
       check(
         'power user: setup guides start folded, open their pages in the browser, copy the redirect URL, say which Google data type to pick and how to add yourself as a test user, and tell users to keep their keys safe',
-        guides.count === 2 &&
+        guides.count === (youtubeChatCompiled ? 2 : 1) &&
           guides.folded &&
           guides.steps[0] >= 6 &&
-          guides.steps[1] >= 5 &&
-          /API key\. If Google asks .*Public data/.test(guides.youtubeText) &&
-          /Desktop app\. If Google asks .*User data/.test(guides.youtubeText) &&
           guides.redirect === 'http://localhost:47821/callback' &&
           clip === 'http://localhost:47821/callback' &&
           guideLinks.includes('https://kick.com/settings/developer') &&
-          guideLinks.includes('https://console.cloud.google.com/apis/library/youtube.googleapis.com') &&
-          guideLinks.includes('https://console.cloud.google.com/auth/audience') &&
-          /Test users.*Add users/.test(guides.youtubeText) &&
-          guides.keepSafe === 2,
+          (youtubeChatCompiled
+            ? guides.steps[1] >= 5 &&
+              /API key\. If Google asks .*Public data/.test(guides.youtubeText) &&
+              /Desktop app\. If Google asks .*User data/.test(guides.youtubeText) &&
+              guideLinks.includes('https://console.cloud.google.com/apis/library/youtube.googleapis.com') &&
+              guideLinks.includes('https://console.cloud.google.com/auth/audience') &&
+              /Test users.*Add users/.test(guides.youtubeText)
+            : !guides.youtubeText && !guideLinks.some((url) => url.startsWith('https://console.cloud.google.com/'))) &&
+          guides.keepSafe === guides.count,
         { guides: { ...guides, youtubeText: guides.youtubeText.slice(0, 120) }, clip, links: guideLinks.length },
       );
       await R("document.querySelector('[data-tool=settings]').click(); return true");
@@ -4100,7 +4167,7 @@ module.exports = function selftest(ctx) {
 
 const FAKE_KEY = 'z'.repeat(40);
 
-function restartPhase(ctx, phase) {
+function restartPhase(ctx, phase, googleCalls) {
   const { app, background, getMainWindow, getChatWindows, onSecondInstance, openNewWindow, dggSession, settings } = ctx;
   const { Menu, screen } = require('electron');
   const settingsOnDisk = () =>
@@ -4174,6 +4241,7 @@ function restartPhase(ctx, phase) {
     await waitFor(() => wc.executeJavaScript('!!window.__dggChat'));
     await serveRelease(R, 'v0.0.0');
     if (phase === 'restart-3') {
+      if (!ctx.youtubeChatCompiled) await youtubeBuild.checkLegacyRemoval(R, app, check, waitFor, googleCalls, true);
       const applied = await waitFor(
         () =>
           R(`const skin = c.skins.active;
@@ -4211,9 +4279,14 @@ function restartPhase(ctx, phase) {
         "window.dggDesktop.prefs.setExternalChats({ powerUser: true, kick: { show: true, send: false, mode: 'channel', channel: 'destiny', startNgrok: true, ngrokPath: 'C:/DGGrSelftest/ngrok.exe' }, youtube: { show: false, send: false, mode: 'mine', stream: 'dQw4w9WgXcQ', pollSeconds: 20 }, sendTarget: 'all', shortcuts: { nextChat: 'F8', allChats: '' } }); return true",
       );
       check(
-        'saved a power-user key (fake)',
-        await R("return await window.dggDesktop.externalChats.setKey('youtubeApiKey', 'selftest-not-a-real-key')"),
+        'saved a Kick client ID (fake)',
+        await R("return await window.dggDesktop.externalChats.setKey('kickClientId', 'selftest-not-a-real-id')"),
       );
+      if (ctx.youtubeChatCompiled)
+        check(
+          'saved a YouTube API key in the source build (fake)',
+          await R("return await window.dggDesktop.externalChats.setKey('youtubeApiKey', 'selftest-not-a-real-key')"),
+        );
       await waitFor(
         () =>
           settings().externalChats.powerUser === true &&
@@ -4385,6 +4458,17 @@ function restartPhase(ctx, phase) {
         app.exit(1);
         return;
       }
+      if (!ctx.youtubeChatCompiled) {
+        // The next process opens an older install that had YouTube chat enabled.
+        settings().externalChats.youtube = {
+          show: true,
+          send: true,
+          mode: 'stream',
+          stream: youtubeBuild.VIDEO,
+          pollSeconds: 20,
+        };
+        await youtubeBuild.seedLegacy(app, false);
+      }
       app.quit();
       setTimeout(() => {
         console.log('FAIL  [restart-1] app did not quit');
@@ -4445,16 +4529,19 @@ function restartPhase(ctx, phase) {
         prefs.externalChats.kick.channel === 'destiny' &&
         prefs.externalChats.kick.startNgrok === true &&
         prefs.externalChats.kick.ngrokPath === 'C:/DGGrSelftest/ngrok.exe' &&
-        prefs.externalChats.youtube.stream === 'dQw4w9WgXcQ' &&
+        prefs.externalChats.youtube.stream === (ctx.youtubeChatCompiled ? 'dQw4w9WgXcQ' : youtubeBuild.VIDEO) &&
         prefs.externalChats.youtube.pollSeconds === 20 &&
-        prefs.externalChats.youtube.mode === 'mine' &&
+        prefs.externalChats.youtube.mode === (ctx.youtubeChatCompiled ? 'mine' : 'stream') &&
+        prefs.externalChats.youtube.show === !ctx.youtubeChatCompiled &&
         prefs.externalChats.sendTarget === 'all' &&
         prefs.externalChats.shortcuts?.nextChat === 'F8' &&
         prefs.externalChats.shortcuts?.allChats === '' &&
-        prefs.externalKeysSaved?.includes('youtubeApiKey') &&
+        prefs.externalKeysSaved?.includes('kickClientId') &&
+        prefs.externalKeysSaved.includes('youtubeApiKey') &&
         (await R("return document.getElementById('app').classList.contains('chat-multi-source')")),
       { externalChats: prefs.externalChats, keys: prefs.externalKeysSaved },
     );
+    if (!ctx.youtubeChatCompiled) await youtubeBuild.checkLegacyRemoval(R, app, check, waitFor, googleCalls, false);
     // "Start ngrok with DGGr" acts at startup too (here: the fake path, so no real ngrok runs).
     const ngrokAtStart = await R('return await window.dggDesktop.externalChats.ngrokStatus()');
     check(
@@ -4534,6 +4621,14 @@ function restartPhase(ctx, phase) {
         5000,
       ),
     );
+    if (!ctx.youtubeChatCompiled && !failed) {
+      await R('c.bridge.prefs.setExternalChats({ ...c.externalChats, powerUser: false });');
+      check(
+        'the token-only upgrade also works with Power user switched off',
+        await waitFor(() => settingsOnDisk().externalChats.powerUser === false, 3000),
+      );
+      await youtubeBuild.seedLegacy(app, true);
+    }
     app.exit(failed ? 1 : 0);
   })().catch((err) => {
     console.error('SELFTEST CRASHED', err);

@@ -8,9 +8,10 @@ Review the complete document before merging it to `main`. For the first approved
 
 ## Checklist
 
-1. `main` is clean and `npm run check` passes.
-2. `npm run selftest` passes, with all checks reported as `PASS`.
-3. Update `CHANGELOG.md`: move items from _Unreleased_ into a new `## [x.y.z] - YYYY-MM-DD` section, and start that section with a `### Summary`:
+1. Review third-party terms and licenses for this release candidate (AGENTS.md rules 14–15). Check the integrations enabled in each shipping build, external requests and credentials, content display and retention, and notices included in the packages. Revisit outstanding audit findings against current official sources. Record the outcome and source links in your release preparation notes. If you find a violation, warn the maintainer with the affected feature, platform, clause and proposed resolution. Pause the release and wait for direction. Verify the fix, removal or applicable provider permission before tagging, pushing, publishing or submitting. Flag any material uncertainty explicitly.
+2. `main` is clean and `npm run check` passes.
+3. `npm run selftest` passes, with all checks reported as `PASS`.
+4. Update `CHANGELOG.md`: move items from _Unreleased_ into a new `## [x.y.z] - YYYY-MM-DD` section, and start that section with a `### Summary`:
 
    ```md
    ## [3.2.0] - 2026-12-01
@@ -33,15 +34,15 @@ Review the complete document before merging it to `main`. For the first approved
 
    The release notes are this CHANGELOG section (`.github/workflows/release.yml`), so the summary is in them too.
 
-4. Bump the version with `npm version x.y.z --no-git-tag-version`. This updates `package.json` and the lock file. Set the same `versionName` and increment `versionCode` in `android/app/build.gradle` so Android can upgrade the previous public APK in place.
-5. Commit `chore(release): vX.Y.Z` and tag `vX.Y.Z`.
-6. Build the packages:
+5. Bump the version with `npm version x.y.z --no-git-tag-version`. This updates `package.json` and the lock file. Set the same `versionName` and increment `versionCode` in `android/app/build.gradle` so Android can upgrade the previous public APK in place.
+6. Commit `chore(release): vX.Y.Z` and tag `vX.Y.Z`.
+7. Build the packages from a default build. Keep the desktop source option `--enable-youtube-chat` out of release builds:
    - Windows: `npm run dist:win` → `dist/DGGr-X.Y.Z-win-x64.exe` (installer) and `-portable.exe`.
    - Microsoft Store: `npm run dist:store` → `dist/DGGr-X.Y.Z-store-x64.appx`. Submit it in Partner Center (see [Microsoft Store](#microsoft-store)).
    - Linux: `npm run dist:linux:wsl` (from Windows) or `npm run dist:linux` (on Linux) → AppImage, deb, tar.gz.
    - macOS: on a Mac, `npm run dist:mac`. The release workflow builds separate x64 and arm64 packages, including `DGGr-X.Y.Z-mac-<arch>.pkg` for the in-app updater alongside the DMG and ZIP downloads. On a version tag it attaches the desktop packages and the signed `DGGr-X.Y.Z-android.apk` to a draft release.
-7. Smoke-test the Windows installer: install it, launch it, confirm it connects and that you stay logged in after a restart.
-8. Logged-in checks (the user does these; Claude has no account):
+8. Smoke-test the Windows installer: install it, launch it, confirm it connects and that you stay logged in after a restart.
+9. Logged-in checks (the user does these; Claude has no account):
    - Send a message; it must not be faded/struck through.
    - Open a whisper conversation; history loads.
    - Change a setting; it matches on the website after a reload.

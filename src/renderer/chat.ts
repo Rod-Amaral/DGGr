@@ -112,6 +112,7 @@ export interface WhisperConversation {
 
 // This map also holds whisper tabs keyed by nickname. Reserve a key outside the nickname alphabet.
 const MAIN = '#public';
+const EXTERNAL_CHAT_CHOICES = EXTERNAL_SOURCES.map((source) => SOURCE_LABELS[source]).join(' or ');
 /** Away from the app at least this long: coming back shows the latest messages, not where you left off. */
 const LATEST_AFTER_AWAY_MS = 60_000;
 /** A notification tap this recent decides where the chat is scrolled on return. */
@@ -519,7 +520,7 @@ export class Chat implements RenderContext {
     const sendable = sendableSources(this.externalChats, this.signedIn);
     if (sendable.length < 2) {
       this.info(
-        'Only destiny.gg can be sent to. Sign in to Kick or YouTube and turn on “Send messages here” in Settings › Power user.',
+        `Only destiny.gg can be sent to. Sign in to ${EXTERNAL_CHAT_CHOICES} and turn on “Send messages here” in Settings › Power user.`,
       );
       return;
     }
@@ -532,7 +533,7 @@ export class Chat implements RenderContext {
     const sendable = sendableSources(this.externalChats, this.signedIn);
     if (sendable.length < 2) {
       this.info(
-        'Sending to all chats needs Kick or YouTube too: sign in and turn on “Send messages here” in Settings › Power user.',
+        `To send to all chats, sign in to ${EXTERNAL_CHAT_CHOICES} and turn on “Send messages here” in Settings › Power user.`,
       );
       return;
     }
@@ -1852,7 +1853,7 @@ export class Chat implements RenderContext {
       if (slash && !isMe) {
         if (
           (target === 'kick' && isKickModerationCommand(slash)) ||
-          (target === 'youtube' && isYouTubeModerationCommand(slash))
+          (__DGGR_YOUTUBE_CHAT__ && target === 'youtube' && isYouTubeModerationCommand(slash))
         ) {
           void this.moderate(target, raw);
           this.input.history.add(raw);
@@ -1863,7 +1864,7 @@ export class Chat implements RenderContext {
           const how = key
             ? `Press ${shortcutLabel(key)} to switch to destiny.gg.`
             : 'Switch the send target to destiny.gg.';
-          const theirs = target === 'kick' ? KICK_MODERATION_HELP : YOUTUBE_MODERATION_HELP;
+          const theirs = __DGGR_YOUTUBE_CHAT__ && target === 'youtube' ? YOUTUBE_MODERATION_HELP : KICK_MODERATION_HELP;
           this.error(`Commands only work in destiny.gg chat. ${how} ${theirs}`);
           return false;
         }

@@ -10,7 +10,7 @@ Planned work, roughly in priority order. Move items to `CHANGELOG.md` when they 
   - phase 2: notifications with an optional "stay connected" mode, uploads (file picker, "share to DGGr"), long-press message actions, checking a login key before saving it;
   - phase 3: tablet layout, battery options, a signed APK in GitHub Releases, maybe Google Play.
   - not planned: Kick and YouTube chats (power users). Android can't receive Kick's webhooks without a server, and Google's sign-in for a user's own project doesn't fit a phone app well; they stay desktop-only.
-- **Other chats in the same window: Kick and YouTube, for power users** (desktop only; see ARCHITECTURE.md › Other chats). Official APIs only, with the user's own keys; DGGr ships none. Built: reading, sending, "All", the target icon and changeable shortcuts, "My channel" / "My stream", /ban, /timeout and /unban, Kick emotes as images, and the setup guides. Left:
+- **Other chats in the same window** (desktop only; see ARCHITECTURE.md › Other chats). Release builds support Kick. YouTube live chat requires an explicitly enabled desktop source build. Official APIs only, with the user's own keys; DGGr ships none. Built: reading, sending, "All", the target icon and changeable shortcuts, "My channel" / "My stream", /ban, /timeout and /unban, Kick emotes as images, and the setup guides. Left:
   - YouTube streamList instead of polling, once its plain-HTTP framing is documented;
   - YouTube channel/member emotes as images, if the official API ever gives their image links (today it gives only the `:_name:` code);
   - Twitch.

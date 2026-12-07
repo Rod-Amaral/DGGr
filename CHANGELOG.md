@@ -15,6 +15,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Kick messages link to their source channel and expire from displayed chat history within 24 hours. Kick sign-in requests fewer permissions.
 - Desktop users can mute a Kick sender on this device and manage muted senders in Settings. DGGr clears the local Kick sign-in, displayed history and mutes when Kick confirms authorization has been revoked or reduced.
 - Release and policy checks respect GitHub’s retry times across open windows on desktop and Android.
+- YouTube live chat is now available only in explicitly enabled desktop source builds. If you previously connected it, you can remove your saved credentials in Settings.
 
 ### Added
 

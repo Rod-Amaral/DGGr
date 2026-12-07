@@ -8,7 +8,8 @@
 export type ExternalSourceId = 'kick' | 'youtube';
 export type ChatSourceId = 'dgg' | ExternalSourceId;
 
-export const EXTERNAL_SOURCES: readonly ExternalSourceId[] = ['kick', 'youtube'];
+/** Services available in this build. Saved preferences and credential fields still recognize both. */
+export const EXTERNAL_SOURCES: readonly ExternalSourceId[] = __DGGR_YOUTUBE_CHAT__ ? ['kick', 'youtube'] : ['kick'];
 
 export const SOURCE_LABELS: Record<ChatSourceId, string> = {
   dgg: 'destiny.gg',

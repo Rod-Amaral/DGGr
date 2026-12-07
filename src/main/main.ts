@@ -919,6 +919,8 @@ function keyStore(): KeyStore {
 const accountNames = new Map<ExternalSourceId, string>();
 async function loadAccountNames(): Promise<void> {
   for (const source of keyStore().signedIn()) {
+    // Older builds may have stored a YouTube sign-in. Only its presence is needed for local removal.
+    if (!EXTERNAL_SOURCES.includes(source)) continue;
     const revision = keyStore().tokenRevision(source);
     const tokens = await keyStore().getTokens(source);
     if (revision === keyStore().tokenRevision(source)) accountNames.set(source, tokens?.account ?? '');
@@ -926,7 +928,7 @@ async function loadAccountNames(): Promise<void> {
   broadcast(IPC.prefsChanged, appPrefs());
 }
 
-const OAUTH = { kick: KICK_OAUTH, youtube: GOOGLE_OAUTH } as const;
+const OAUTH = { kick: KICK_OAUTH, youtube: __DGGR_YOUTUBE_CHAT__ ? GOOGLE_OAUTH : null } as const;
 const CLIENT_FIELDS = {
   kick: ['kickClientId', 'kickClientSecret'],
   youtube: ['youtubeClientId', 'youtubeClientSecret'],
@@ -948,6 +950,8 @@ function cancelExternalSignIn(): boolean {
 
 /** Sign-in for sending, in the system browser (external-auth.ts). */
 async function externalSignIn(source: ExternalSourceId): Promise<{ ok: boolean; error?: string }> {
+  const provider = OAUTH[source];
+  if (!provider) return { ok: false, error: 'YouTube chat is unavailable in this build.' };
   if (signingIn) {
     return {
       ok: false,
@@ -968,12 +972,12 @@ async function externalSignIn(source: ExternalSourceId): Promise<{ ok: boolean; 
       return {
         ok: false,
         error:
-          source === 'kick'
-            ? 'Save your Kick client ID and secret first.'
-            : 'Save your Google OAuth client ID and secret first (see “How to set up YouTube”).',
+          __DGGR_YOUTUBE_CHAT__ && source === 'youtube'
+            ? 'Save your Google OAuth client ID and secret first (see “How to set up YouTube”).'
+            : 'Save your Kick client ID and secret first.',
       };
     }
-    const result = await signIn(OAUTH[source], clientId, clientSecret, authDeps(), abort.signal);
+    const result = await signIn(provider, clientId, clientSecret, authDeps(), abort.signal);
     if (abort.signal.aborted) return { ok: false, error: SIGN_IN_CANCELLED };
     if (!result.ok) return result;
     if (!(await keyStore().setTokens(source, result.tokens, abort.signal))) {
@@ -1025,13 +1029,15 @@ function sendToken(source: ExternalSourceId): Promise<SendToken> {
 }
 
 async function readSendToken(source: ExternalSourceId, revision: number): Promise<SendToken> {
+  const provider = OAUTH[source];
+  if (!provider) return null;
   const stored = await keyStore().getTokens(source);
   if (!stored) return null;
   const [idField, secretField] = CLIENT_FIELDS[source];
   const clientId = await keyStore().get(idField);
   const clientSecret = await keyStore().get(secretField);
   if (!clientId || !clientSecret || keyStore().tokenRevision(source) !== revision) return null;
-  const token = await freshToken(OAUTH[source], stored, clientId, clientSecret, authDeps(), (t) =>
+  const token = await freshToken(provider, stored, clientId, clientSecret, authDeps(), (t) =>
     keyStore().refreshTokens(source, t, revision),
   );
   if (token === KICK_AUTHORIZATION_LOST) {
@@ -1073,13 +1079,16 @@ async function externalSend(source: ExternalSourceId, raw: string): Promise<Send
     }
     return sendToKick(kickRequest, auth.token, destination, checked.text, auth.account, Date.now());
   }
-  const chatId = youtubeReader.liveChatId;
-  if (!chatId) return { ok: false, error: 'YouTube chat isn’t connected yet, so nothing was sent there.' };
-  return sendToYouTube(kickRequest, auth.token, chatId, checked.text, auth.account, Date.now());
+  if (__DGGR_YOUTUBE_CHAT__ && youtubeReader) {
+    const chatId = youtubeReader.liveChatId;
+    if (!chatId) return { ok: false, error: 'YouTube chat isn’t connected yet, so nothing was sent there.' };
+    return sendToYouTube(kickRequest, auth.token, chatId, checked.text, auth.account, Date.now());
+  }
+  return { ok: false, error: 'YouTube chat is unavailable in this build.' };
 }
 
 /** Ban ids of the permanent YouTube bans made from DGGr (needed to lift them); kept until DGGr quits. */
-const youtubeBans: BanIds = new Map();
+const youtubeBans: BanIds | null = __DGGR_YOUTUBE_CHAT__ ? new Map() : null;
 
 /** A moderation command (/ban, /timeout, /unban) as the signed-in user, in the Kick or YouTube chat being read. */
 async function externalModerate(source: ExternalSourceId, line: string): Promise<ModerationResult> {
@@ -1088,8 +1097,13 @@ async function externalModerate(source: ExternalSourceId, line: string): Promise
   if (!chats.powerUser || !chats[source].show || !chats[source].send) {
     return { ok: false, error: `Sending to ${label} is off.` };
   }
-  const command = source === 'kick' ? parseKickModeration(line) : parseYouTubeModeration(line);
-  if (!command) return { ok: false, error: source === 'kick' ? KICK_MODERATION_HELP : YOUTUBE_MODERATION_HELP };
+  const command =
+    source === 'kick' ? parseKickModeration(line) : __DGGR_YOUTUBE_CHAT__ ? parseYouTubeModeration(line) : null;
+  if (!command)
+    return {
+      ok: false,
+      error: __DGGR_YOUTUBE_CHAT__ && source === 'youtube' ? YOUTUBE_MODERATION_HELP : KICK_MODERATION_HELP,
+    };
   if ('error' in command) return { ok: false, error: command.error };
   const auth = await sendToken(source);
   if (!auth) return { ok: false, error: unavailableSignIn(source, 'moderate there') };
@@ -1098,16 +1112,19 @@ async function externalModerate(source: ExternalSourceId, line: string): Promise
     if (broadcaster === null) return { ok: false, error: 'Kick chat isn’t connected yet, so nothing was done there.' };
     return kickModerate(kickRequest, auth.token, broadcaster, command as KickModeration);
   }
-  const chatId = youtubeReader.liveChatId;
-  if (!chatId) return { ok: false, error: 'YouTube chat isn’t connected yet, so nothing was done there.' };
-  const channelId = youtubeReader.channelIdOf(command.user);
-  if (!channelId) {
-    return {
-      ok: false,
-      error: `DGGr doesn’t know ${command.user}: it can only moderate people who wrote in this YouTube chat since DGGr started reading it. Check the name as YouTube shows it.`,
-    };
+  if (__DGGR_YOUTUBE_CHAT__ && youtubeReader && youtubeBans) {
+    const chatId = youtubeReader.liveChatId;
+    if (!chatId) return { ok: false, error: 'YouTube chat isn’t connected yet, so nothing was done there.' };
+    const channelId = youtubeReader.channelIdOf(command.user);
+    if (!channelId) {
+      return {
+        ok: false,
+        error: `DGGr doesn’t know ${command.user}: it can only moderate people who wrote in this YouTube chat since DGGr started reading it. Check the name as YouTube shows it.`,
+      };
+    }
+    return youtubeModerate(kickRequest, auth.token, chatId, channelId, command as YouTubeModeration, youtubeBans);
   }
-  return youtubeModerate(kickRequest, auth.token, chatId, channelId, command as YouTubeModeration, youtubeBans);
+  return { ok: false, error: 'YouTube chat is unavailable in this build.' };
 }
 
 /** Call before broadcasting new preferences when Kick authorization or credentials are removed. */
@@ -1134,6 +1151,11 @@ function setKickMute(id: unknown, name: unknown): boolean {
 
 function setExternalChats(value: unknown): void {
   const next = parseExternalChats(value);
+  if (!__DGGR_YOUTUBE_CHAT__) {
+    // Preserve choices from an earlier build until the user runs one that supports them again.
+    next.youtube = settings.externalChats.youtube;
+    if (next.sendTarget === 'youtube') next.sendTarget = settings.externalChats.sendTarget;
+  }
   if (JSON.stringify(next) === JSON.stringify(settings.externalChats)) return;
   settings.externalChats = next;
   saveSettingsNow(); // a user preference: on disk right away, so it survives any kind of exit
@@ -1222,12 +1244,14 @@ const timers = {
   clearTimer: (timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 };
 
-const youtubeReader = new YouTubeChatReader({
-  get: (url, apiKey) => externalRequest({ method: 'GET', url, headers: { 'X-Goog-Api-Key': apiKey } }),
-  onMessages: deliverExternalMessages,
-  onStatus: setExternalStatus,
-  ...timers,
-});
+const youtubeReader = __DGGR_YOUTUBE_CHAT__
+  ? new YouTubeChatReader({
+      get: (url, apiKey) => externalRequest({ method: 'GET', url, headers: { 'X-Goog-Api-Key': apiKey } }),
+      onMessages: deliverExternalMessages,
+      onStatus: setExternalStatus,
+      ...timers,
+    })
+  : null;
 /** What the YouTube reader was started with, so unrelated changes don't restart it. */
 let youtubeRunning = '';
 
@@ -1250,7 +1274,7 @@ let kickRunning = '';
 function reconcileExternalChats(keysChanged: ExternalSourceId | null = null): void {
   if (!app.isReady()) return;
   reconcileNgrok();
-  void reconcileYouTube(keysChanged === 'youtube');
+  if (__DGGR_YOUTUBE_CHAT__ && youtubeReader) void reconcileYouTube(youtubeReader, keysChanged === 'youtube');
   void reconcileKick(keysChanged === 'kick');
 }
 
@@ -1336,13 +1360,13 @@ let kickCheck = 0;
 const OWN_STREAM_CHECK_MS = 5 * 60_000;
 let youtubeOwnTimer: ReturnType<typeof setTimeout> | null = null;
 
-function stopYouTube(status: ExternalStatus['state'], detail: string): void {
-  youtubeReader.stop();
+function stopYouTube(reader: YouTubeChatReader, status: ExternalStatus['state'], detail: string): void {
+  reader.stop();
   youtubeRunning = '';
   setExternalStatus({ source: 'youtube', state: status, detail });
 }
 
-async function reconcileYouTube(keysChanged: boolean): Promise<void> {
+async function reconcileYouTube(reader: YouTubeChatReader, keysChanged: boolean): Promise<void> {
   const check = ++youtubeCheck;
   if (youtubeOwnTimer) clearTimeout(youtubeOwnTimer);
   youtubeOwnTimer = null;
@@ -1364,36 +1388,37 @@ async function reconcileYouTube(keysChanged: boolean): Promise<void> {
           : 'Choose a YouTube stream in Settings › Power user.';
   if (!wanted || !key || missing) {
     // Not startable: stop, and always say what's missing (also on the first check at startup).
-    stopYouTube('off', missing);
+    stopYouTube(reader, 'off', missing);
     return;
   }
   let videoId = yt.stream;
   if (mine) {
     // Look again later: catches going live, and the next stream after this one ends.
     const again = () => {
-      youtubeOwnTimer = setTimeout(() => void reconcileYouTube(false), OWN_STREAM_CHECK_MS);
+      youtubeOwnTimer = setTimeout(() => void reconcileYouTube(reader, false), OWN_STREAM_CHECK_MS);
     };
     const auth = await sendToken('youtube');
     if (check !== youtubeCheck) return;
     if (!auth)
       return stopYouTube(
+        reader,
         'error',
         'Your Google sign-in has expired. Sign in with Google again in Settings › Power user.',
       );
     const own = await youtubeOwnBroadcast(kickRequest, auth.token);
     if (check !== youtubeCheck) return;
     again();
-    if ('error' in own) return stopYouTube('error', own.error);
+    if ('error' in own) return stopYouTube(reader, 'error', own.error);
     if ('none' in own) {
-      return stopYouTube('waiting', 'You’re not live on YouTube right now. DGGr checks again every 5 minutes.');
+      return stopYouTube(reader, 'waiting', 'You’re not live on YouTube right now. DGGr checks again every 5 minutes.');
     }
     videoId = own.videoId;
   }
   const signature = `${videoId}|${yt.pollSeconds}`;
-  if (signature === youtubeRunning && !keysChanged && youtubeReader.running) return;
-  youtubeReader.stop();
+  if (signature === youtubeRunning && !keysChanged && reader.running) return;
+  reader.stop();
   youtubeRunning = signature;
-  youtubeReader.start({ videoId, apiKey: key, minIntervalMs: yt.pollSeconds * 1000 });
+  reader.start({ videoId, apiKey: key, minIntervalMs: yt.pollSeconds * 1000 });
 }
 
 function stopKick(status: ExternalStatus['state'], detail: string): void {
@@ -2173,14 +2198,11 @@ function registerIpc(): void {
   ipcMain.handle(IPC.externalStatusGet, (event) => (fromChatUi(event) ? [...externalStatus.values()] : []));
   ipcMain.handle(IPC.ngrokStatusGet, (event) => (fromChatUi(event) ? ngrok.status : null));
   ipcMain.handle(IPC.externalKeySet, async (event, field: unknown, value: unknown) =>
-    fromChatUi(event)
-      ? externalKeysChanged(
-          await keyStore().set(field, value),
-          isExternalKeyField(field) ? keyFieldSource(field) : null,
-        )
+    fromChatUi(event) && isExternalKeyField(field) && EXTERNAL_SOURCES.includes(keyFieldSource(field))
+      ? externalKeysChanged(await keyStore().set(field, value), keyFieldSource(field))
       : false,
   );
-  const sourceArg = (v: unknown): ExternalSourceId | null => (v === 'kick' || v === 'youtube' ? v : null);
+  const sourceArg = (v: unknown) => EXTERNAL_SOURCES.find((source) => source === v);
   ipcMain.handle(IPC.externalSignIn, async (event, source: unknown) => {
     const s = sourceArg(source);
     return fromChatUi(event) && s ? externalSignIn(s) : { ok: false, error: 'Unknown chat.' };
@@ -2204,7 +2226,7 @@ function registerIpc(): void {
     if (!fromChatUi(event) || (source !== 'kick' && source !== 'youtube') || !keyStore().remove(source)) return false;
     if (signingIn === source) cancelExternalSignIn();
     externalAccountRemoved(source);
-    reconcileExternalChats(source);
+    if (EXTERNAL_SOURCES.includes(source)) reconcileExternalChats(source);
     return true;
   });
   ipcMain.handle(IPC.installRelease, (event, tag: unknown) => {
@@ -2621,6 +2643,7 @@ app.whenReady().then(() => {
       settings: () => settings,
       kickWebhookPort: () => kickServer.boundPort,
       deliverExternalMessages,
+      youtubeChatCompiled: __DGGR_YOUTUBE_CHAT__,
       getUploadWindow: () => {
         for (const chat of chatWindows) {
           const uploads = uploadsByChat.get(chat);
@@ -2658,7 +2681,7 @@ app.on('before-quit', () => {
   // Power-user chats. Kick's subscription stays if the quit is faster than its removal;
   // the next start reuses it, and Kick drops subscriptions whose webhook keeps failing.
   if (youtubeOwnTimer) clearTimeout(youtubeOwnTimer);
-  youtubeReader.stop();
+  youtubeReader?.stop();
   kickReader.stop();
   kickServer.stop();
   ngrok.stop();
