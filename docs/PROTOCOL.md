@@ -116,6 +116,7 @@ Message hash (spotlight key, dedup): `md5("" + timestampMs + (userId ?? "") + te
 - **Member list and user cards:** a presence batch applies departures before joins and redraws an open list once. Profile updates move a present member to their current role or tier. A user card takes its latest public message time from scrollback, including combos, and the returned log history.
 - **Sent-message history** differs from the web client. Up stays on the oldest entry when it reaches the end of history. Down past the newest entry restores the draft and its selection. Arrow keys still move the caret between lines inside a multiline draft. Editing a recalled message, including by paste or IME, makes the edited text the current draft.
 - **Autocomplete (deviation):** spaces, line breaks and tabs separate words in a draft. Completing a word keeps adjacent line breaks and tabs in place and updates the character count as you cycle through matches. When DGGr updates the draft, such as when it inserts an upload link, it clears the old suggestions and ends history browsing so they can't overwrite the edit.
+- **X post previews (deviation).** A link to an X post offers a local notice on desktop and Android. Choosing **Load X post** opens X’s official widget in an isolated view. Hovering over the link makes no X request. The official chat client builds its own preview from a post-data response.
 - **`/help` (deviation):** after the command list, the app adds a line saying feature requests and bug reports go to `rod_rod` by whisper (`src/shared/feedback.ts`).
 - **`/host`:** `--title` and `--display-name` accept quoted values in both `--option value` and `--option=value` form.
 - **Mute countdown (deviation):** DGGr uses the original timestamp and duration of a `MUTE` or `DEATH` frame to display the time left. The countdown also accounts for time while the app was suspended.
@@ -147,7 +148,7 @@ All requests go through the main-process proxy (`src/main/http-proxy.ts`, allowl
 | `{cdn}/emotes/emotes.json?_={cacheKey}`                                          | `[{ prefix, creator, minimumSubTier, patreonOnly?, image[{url,width,height,mime}] }]`                                                           |
 | `{cdn}/emotes/emotes.css`, `{cdn}/flairs/flairs.css`, `{cdn}/flairs/flairs.json` | loaded at runtime, never copied into this repo                                                                                                  |
 | `https://api-v2.rustlesearch.dev/anon/search?username=&channel=Destinygg`        | recent messages for the user card                                                                                                               |
-| `https://www.youtube.com/oembed`, `https://api.fxtwitter.com/status/{id}`        | link previews                                                                                                                                   |
+| `https://www.youtube.com/oembed`                                                 | link previews                                                                                                                                   |
 
 ## The emote/flair stylesheet contract
 

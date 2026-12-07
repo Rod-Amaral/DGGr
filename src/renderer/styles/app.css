@@ -2041,9 +2041,33 @@ a {
 .link-preview__title {
   color: var(--text-strong);
 }
-.link-preview__text {
-  margin: 0;
-  white-space: pre-wrap;
+.x-post-consent {
+  width: min(390px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  margin: auto;
+  padding: 18px;
+  overflow: auto;
+  color: var(--text);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+.x-post-consent::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+.x-post-consent h3 {
+  margin: 0 0 8px;
+  color: var(--text-strong);
+}
+.x-post-consent p {
+  margin: 0 0 10px;
+}
+.x-post-consent [role='status']:empty {
+  display: none;
+}
+.x-post-consent .btn-row {
+  margin-top: 12px;
+  flex-wrap: wrap;
 }
 
 /* Login prompt */

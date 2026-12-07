@@ -123,6 +123,8 @@ export interface DggNativePlugin {
     name?: string;
   }>;
 
+  /** Opens the official embed in an isolated WebView after the viewer consents. */
+  openXPost(options: { id: string }): Promise<{ ok: boolean }>;
   /** Opens an http(s) link in the user's browser. */
   openUrl(options: { url: string }): Promise<void>;
   installRelease(options: { tag: string }): Promise<ReleaseInstallResult>;

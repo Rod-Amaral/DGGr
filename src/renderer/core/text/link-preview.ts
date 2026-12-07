@@ -14,7 +14,7 @@ const SHORT_IMAGE_HOSTS = new Set([
 const SHORT_PATH = /^\/\w+$/;
 const KNOWN_IMAGE_HOSTS = new Set([...IMGUR_HOSTS, 'i.imgur.com', ...SHORT_IMAGE_HOSTS, 'pbs.twimg.com']);
 const X_HOSTS = new Set(['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com']);
-const X_POST = /^\/\w{1,15}\/status\/(\d{2,19})/;
+const X_POST = /^\/(?:\w{1,15}|i\/web)\/status\/(\d{1,20})(?:\/|$)/;
 
 export function imagePreviewUrl(href: string, previewAll: boolean): string | null {
   let url: URL;
@@ -23,7 +23,7 @@ export function imagePreviewUrl(href: string, previewAll: boolean): string | nul
   } catch {
     return null;
   }
-  if (url.protocol !== 'https:') return null;
+  if (url.protocol !== 'https:' || X_HOSTS.has(url.hostname)) return null;
   if (IMGUR_HOSTS.has(url.hostname) || url.hostname === 'i.imgur.com') {
     const m = url.pathname.match(IMGUR_ID);
     if (m) return `https://i.imgur.com/${m[1]}m.jpg`;
@@ -36,17 +36,16 @@ export function imagePreviewUrl(href: string, previewAll: boolean): string | nul
 export function xPostId(href: string): string | null {
   try {
     const url = new URL(href);
-    if (!X_HOSTS.has(url.hostname)) return null;
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port || !X_HOSTS.has(url.hostname))
+      return null;
     return url.pathname.match(X_POST)?.[1] ?? null;
   } catch {
     return null;
   }
 }
 
-export interface LinkPreviewTarget {
-  kind: 'youtube' | 'x' | 'image';
-  value: string;
-}
+export type InlinePreviewTarget = { kind: 'youtube' | 'image'; value: string };
+export type LinkPreviewTarget = InlinePreviewTarget | { kind: 'x'; value: string };
 
 /** Decides whether the link is previewable before the Android tap can navigate. */
 export function linkPreviewTarget(href: string, previewAll: boolean, flagged: boolean): LinkPreviewTarget | null {

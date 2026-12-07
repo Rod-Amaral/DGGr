@@ -18,6 +18,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
+import checkXPostConsent from './test-x-post-consent.cjs';
 import animations from '../test/fixtures/animated-backgrounds.json' with { type: 'json' };
 import chatGptSkins from '../test/fixtures/chatgpt-skins.json' with { type: 'json' };
 
@@ -262,17 +263,6 @@ async function launch() {
 async function main() {
   if (!existsSync(ADB)) throw new Error(`adb not found (${ADB}); set ANDROID_HOME`);
   if (!existsSync(APK)) throw new Error('No debug APK: run npm run android:apk first');
-  // OkHttp sends uploads outside the WebView, so DevTools cannot observe the wire headers.
-  execFileSync(
-    process.execPath,
-    [
-      join(ROOT, 'scripts/android-gradle.mjs'),
-      ':app:testDebugUnitTest',
-      '--tests',
-      'dggr.android.app.LitterboxUploadTest',
-    ],
-    { stdio: 'inherit' },
-  );
   await pickDevice();
   console.log(`device ${serial}`);
 
@@ -307,6 +297,8 @@ async function main() {
     "const a = [...document.querySelectorAll('.nsfw-link')].pop(); return a ? getComputedStyle(a).borderBottomColor : null",
   );
   check('NSFW links are underlined in red', nsfw === 'rgb(255, 32, 32)', nsfw);
+
+  await checkXPostConsent({ R, check });
 
   // Use a local preview response and intercept browser opens on the test device.
   await inject(
@@ -1016,10 +1008,7 @@ async function main() {
   );
   await R("c.menus.get('skins').hide(); return true");
 
-  // "Upload pasted images and videos": a pasted image goes to the upload API (a real,
-  // tiny 1-hour Litterbox upload) and its link lands in the message. Imgur can't take
-  // pastes on Android, which says so; text still pastes as usual.
-  // The test image: DGGr's own 48×48 launcher icon (a real picture the upload sites accept).
+  // Exercise pasting with a local stand-in at the upload boundary. No file leaves the device.
   const LOGO = readFileSync(
     join(ROOT, 'android', 'app', 'src', 'main', 'res', 'mipmap-mdpi', 'ic_launcher.png'),
   ).toString('base64');
@@ -1034,6 +1023,24 @@ async function main() {
       "const i = document.querySelector('[data-menu=settings] input[name=app-pasteUpload]'); return !!i && !i.checked && (await b.prefs.get()).pasteUpload === false",
     ),
   );
+  // Intercept the last JS-to-native boundary before any paste. The real Android bridge still
+  // validates the selected host, sanitizes the filename, reads the reply, and displays its guidance.
+  await R(`
+    const cap = window.Capacitor;
+    const original = cap.nativePromise;
+    if (typeof original !== 'function') throw new Error('Android native upload fixture unavailable');
+    window.__pasteCalls = 0;
+    window.__restorePasteFixture = () => { cap.nativePromise = original; delete window.__pasteCalls; };
+    cap.nativePromise = function(plugin, method, options) {
+      if (plugin !== 'DggNative' || (method !== 'uploadFile' && method !== 'uploadBytes'))
+        return original.call(this, plugin, method, options);
+      window.__pasteCalls++;
+      const matches = method === 'uploadBytes' && options.host === 'litterbox' && options.time === '1h' &&
+        options.name === 'clipboard_photo_1_.png' && options.type === 'image/png' && options.data === '${LOGO}';
+      return Promise.resolve({ status: matches ? 200 : 422, body: matches ? 'https://litter.catbox.moe/fixture.png' : '' });
+    };
+    return true;
+  `);
   check('paste upload: off, a pasted image pastes as usual', (await R(PASTE('image'))) === false);
   await R(
     "b.prefs.set('pasteUpload', true); b.prefs.setUploadHost('litterbox'); b.prefs.setLitterboxExpiry('1h'); return true",
@@ -1063,22 +1070,37 @@ async function main() {
     !!typesOn,
     typesOn || (await imeTypes()),
   );
-  check('paste upload: a pasted image is taken for upload', (await R(PASTE('image'))) === true);
+  check('paste upload: a pasted image reaches the local upload fixture', (await R(PASTE('image'))) === true);
   check(
-    'paste upload: an image with spaces and parentheses in its name is uploaded and linked in the message',
-    await waitFor(() => R("return c.input.el.value.startsWith('pasted: https://litter.catbox.moe/')"), 60000),
+    'paste upload: a filename with spaces and parentheses reaches the fixture and its link returns to the message',
+    await waitFor(
+      () =>
+        R(
+          "return window.__pasteCalls === 1 && c.input.el.value.startsWith('pasted: https://litter.catbox.moe/fixture.png')",
+        ),
+      5000,
+    ),
     await R('return c.input.el.value'),
   );
   await R("c.input.setValue(''); b.prefs.setUploadHost('imgur'); return true");
-  await waitFor(() => R("return c.uploadHostLabel.startsWith('Imgur')"), 3000);
+  const imgurReady = await waitFor(
+    () => R("return c.uploadHostLabel.startsWith('Imgur') && (await b.prefs.get()).uploadHost === 'imgur'"),
+    3000,
+  );
+  check('paste upload: Android and the renderer confirm Imgur before its paste check', imgurReady);
+  if (!imgurReady) throw new Error('Imgur selection did not reach both upload handlers');
   await R(PASTE('image'));
   check(
     'paste upload: with Imgur chosen, Android says to pick femboy.beauty or Litterbox',
     await waitFor(
-      () => R("return document.body.textContent.includes('Pasting to upload works with femboy.beauty and Litterbox')"),
+      () =>
+        R(
+          "return window.__pasteCalls === 1 && document.body.textContent.includes('Pasting to upload works with femboy.beauty and Litterbox')",
+        ),
       3000,
     ),
   );
+  await R('window.__restorePasteFixture(); delete window.__restorePasteFixture; return true');
 
   // Settings survive a restart (AGENTS.md rule 12).
   await R(

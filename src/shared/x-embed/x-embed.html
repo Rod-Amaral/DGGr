@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="twitter:dnt" content="on" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' https://platform.twitter.com https://platform.x.com; frame-src https://*.twitter.com https://*.x.com; connect-src https://*.twitter.com https://*.x.com https://*.twimg.com; img-src data: https://*.twitter.com https://*.x.com https://*.twimg.com; media-src https://*.twimg.com; style-src 'unsafe-inline' https://*.twitter.com https://*.twimg.com https://*.x.com; font-src https://*.twimg.com; base-uri 'none'; form-action 'none'; object-src 'none'"
+    />
+    <title>X post</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          1rem/1.45 system-ui,
+          sans-serif;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 550px;
+        padding: 0.75rem;
+      }
+      #status {
+        margin: 0 0 0.5rem;
+      }
+    </style>
+    <script defer src="x-embed.js"></script>
+  </head>
+  <body>
+    <p id="status" role="status">Loading X post…</p>
+    <div id="post"></div>
+    <a id="open" hidden target="_blank" rel="noopener noreferrer">Open on X</a>
+  </body>
+</html>

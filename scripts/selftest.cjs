@@ -43,6 +43,23 @@ module.exports = function selftest(ctx) {
   const outDir = process.env.DGG_SELFTEST_OUT || path.join(app.getPath('temp'), 'dgg-selftest');
   fs.mkdirSync(outDir, { recursive: true });
   const phase = process.env.DGG_SELFTEST_PHASE || 'full';
+  if (phase === 'x-embed' || phase === 'x-embed-live') {
+    let failures = 0;
+    require('./test-x-embed.cjs')(
+      ctx,
+      (name, ok) => {
+        if (!ok) failures++;
+        console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`);
+      },
+      phase === 'x-embed-live',
+    )
+      .then(() => app.exit(failures ? 1 : 0))
+      .catch((error) => {
+        console.error(error);
+        app.exit(2);
+      });
+    return;
+  }
   if (phase === 'upload-overlap') {
     require('./test-upload-overlap.cjs')(ctx)
       .then((passed) => app.exit(passed ? 0 : 1))
@@ -53,6 +70,17 @@ module.exports = function selftest(ctx) {
     return;
   }
   if (phase !== 'full') return restartPhase(ctx, phase);
+
+  let finishFirstUpload;
+  const firstUpload = new Promise((resolve) => {
+    finishFirstUpload = resolve;
+  });
+  require('./fixture-upload-session.cjs')(app, uploadSession(), {
+    upload: async () => {
+      await firstUpload;
+      return 'https://litter.catbox.moe/fixture.png';
+    },
+  });
 
   const opened = [];
   hooks.openExternal = async (url) => {
@@ -115,6 +143,7 @@ module.exports = function selftest(ctx) {
 
     await waitFor(() => wc.executeJavaScript('!!window.__dggChat'), 20000);
     await serveRelease(R, 'v0.0.0');
+    await require('./test-x-embed.cjs')(ctx, check);
     check('renderer booted from app://', wc.getURL().startsWith('app://chat/'), wc.getURL());
     const fonts = await R(`const before = c.str('fontscale');
     const size = (v) => { c.set('fontscale', v, false); return parseFloat(getComputedStyle(document.body).fontSize); };
@@ -1190,6 +1219,8 @@ module.exports = function selftest(ctx) {
     await waitFor(() => opened.length > 0, 3000);
     check('links open in the browser', opened[0] === 'https://example.com/from-chat', opened);
 
+    await require('./test-x-post-consent.cjs')({ R, check });
+
     // Desktop previews still appear on hover and one click opens the link.
     opened.length = 0;
     await sim(
@@ -1289,14 +1320,6 @@ module.exports = function selftest(ctx) {
     );
     if (uw && !uw.isDestroyed()) uw.close();
     await waitFor(() => !getUploadWindow(), 3000);
-
-    // Observe the headers Chromium actually sends on the existing page visits and first pasted upload.
-    const litterboxHeaders = { uploads: new Set(), other: new Set() };
-    uploadSession().webRequest.onSendHeaders({ urls: ['https://litterbox.catbox.moe/*'] }, (details) => {
-      const upload = details.method === 'POST' && new URL(details.url).pathname === '/resources/internals/api.php';
-      const ua = Object.entries(details.requestHeaders).find(([header]) => header.toLowerCase() === 'user-agent')?.[1];
-      (upload ? litterboxHeaders.uploads : litterboxHeaders.other).add(ua);
-    });
 
     // Litterbox expiry: shown in Settings only for Litterbox, and preselected on its page.
     await R("window.dggDesktop.prefs.setLitterboxExpiry('24h'); return true");
@@ -1409,9 +1432,9 @@ module.exports = function selftest(ctx) {
     await R("c.input.setValue(''); return true");
 
     // "Upload pasted images and videos": off by default; on, a pasted image goes to the
-    // upload site through its window (a real, tiny 1-hour Litterbox upload) and the link
+    // local upload fixture through its window and the resulting link
     // lands in the message. Text still pastes as usual.
-    // The test image: DGGr's own 48×48 launcher icon (a real picture the upload sites accept).
+    // Use DGGr's own launcher icon as the local fixture file.
     const LOGO = fs
       .readFileSync(
         path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'res', 'mipmap-mdpi', 'ic_launcher.png'),
@@ -1455,23 +1478,15 @@ module.exports = function selftest(ctx) {
       onPaste === true && !!getUploadWindow() && copied === 1,
       { onPaste, copied },
     );
+    finishFirstUpload();
     const pastedLink = await waitFor(
       () => R("return c.input.el.value.startsWith('pasted: https://litter.catbox.moe/')"),
       60000,
     );
     check(
-      'the site uploads the pasted image and its link goes into the message',
+      'the local upload fixture returns a pasted image link to the message',
       pastedLink,
       await R('return c.input.el.value'),
-    );
-    uploadSession().webRequest.onSendHeaders(null);
-    check(
-      'only Litterbox upload POSTs send the DGGr User-Agent',
-      litterboxHeaders.uploads.size === 1 &&
-        litterboxHeaders.uploads.has('DGGr') &&
-        litterboxHeaders.other.size === 1 &&
-        litterboxHeaders.other.has(uploadSession().getUserAgent()),
-      { uploads: [...litterboxHeaders.uploads], other: [...litterboxHeaders.other] },
     );
     await waitFor(() => !getUploadWindow(), 5000);
     await waitFor(() => !fs.existsSync(pasteFolder) || fs.readdirSync(pasteFolder).length === 0, 5000);

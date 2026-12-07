@@ -39,7 +39,7 @@ Security properties carried over from desktop:
 
 Desktop-only behaviour is switched off by the `platform-android` class or `touchFirst()` (coarse pointer). For example, fields aren't auto-focused, so the keyboard only opens when you tap a field.
 
-**Link previews:** tap a supported chat link to preview it, then tap the same link again to open it in the browser. Tap elsewhere to dismiss the preview. Other links open on the first tap. **Preview images from any site** in Settings enables previews for HTTPS image links outside the supported hosts.
+**Link previews:** tap a YouTube or supported image link to preview it, then tap it again to open it in the browser. For an X post, choose **Load X post** in the privacy notice to open its official widget, or **Open on X** to use your browser. Tap elsewhere to dismiss the preview. Other links open on the first tap. **Preview images from any site** in Settings enables previews for HTTPS image links outside the supported hosts.
 
 **Background:** by default DGGr has no background connection. When the app is left, `DggNativePlugin.handleOnPause` closes the websocket, and `wsConnect` is refused until the app is opened again, so there are no reconnect loops and no logins in the background. On return, the web side reconnects once. The upload file picker doesn't count as leaving.
 

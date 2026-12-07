@@ -241,10 +241,4 @@ export class Api {
       thumbnail_url: String(data.thumbnail_url ?? ''),
     };
   }
-
-  async xPost(id: string): Promise<Record<string, unknown>> {
-    const data = await this.getJson(`https://api.fxtwitter.com/status/${encodeURIComponent(id)}`, false);
-    if (!isObject(data) || !isObject(data.tweet)) throw new ApiError(`Post not found: ${id}`, 404);
-    return data.tweet;
-  }
 }

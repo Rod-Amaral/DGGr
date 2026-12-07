@@ -59,6 +59,7 @@ await Promise.all([
 cpSync(join(root, 'src/renderer/index.html'), join(out, 'renderer/index.html'));
 cpSync(join(root, 'src/renderer/styles'), join(out, 'renderer/styles'), { recursive: true });
 cpSync(join(root, 'src/main/pages'), join(out, 'pages'), { recursive: true });
+cpSync(join(root, 'src/shared/x-embed'), join(out, 'pages'), { recursive: true });
 // build/icon.png is the single source of the app icon (window, tray, notifications).
 cpSync(join(root, 'build/icon.png'), join(out, 'icon.png'));
 mkdirSync(join(out, 'renderer/assets'), { recursive: true });

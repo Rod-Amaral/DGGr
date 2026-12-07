@@ -98,7 +98,7 @@ public class DggNativePlugin extends Plugin {
     /** Same list as ALLOWED_HOSTS in src/main/http-proxy.ts. */
     private static final Set<String> ALLOWED_HOSTS = new HashSet<>(Arrays.asList(
             "www.destiny.gg", "destiny.gg", "cdn.destiny.gg", "r2cdn.destiny.gg",
-            "api-v2.rustlesearch.dev", "youtube.com", "www.youtube.com", "api.fxtwitter.com",
+            "api-v2.rustlesearch.dev", "youtube.com", "www.youtube.com",
             // New-release check (src/renderer/core/releases.ts).
             "api.github.com"));
     // Dedicated native update path only. These hosts never enter the renderer HTTP proxy.
@@ -117,6 +117,7 @@ public class DggNativePlugin extends Plugin {
     private OkHttpClient uploads;
     private String userAgent = "";
     private DggWebsiteLogin websiteLogin;
+    private DggXPost xPost;
 
     /** The user's "Stay connected in the background" choice (off by default). */
     private volatile boolean stayConnected = false;
@@ -1200,6 +1201,24 @@ public class DggNativePlugin extends Plugin {
     // -------------------------------------------------------------------- misc
 
     @PluginMethod
+    public void openXPost(PluginCall call) {
+        String id = call.getString("id", "");
+        Activity activity = getActivity();
+        if (activity == null || !XEmbedResource.validId(id)) {
+            call.resolve(new JSObject().put("ok", false));
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            boolean opened = false;
+            if (xPost == null && !activity.isFinishing() && !activity.isDestroyed()) {
+                xPost = new DggXPost(activity, id, () -> xPost = null);
+                opened = xPost.show();
+            }
+            call.resolve(new JSObject().put("ok", opened));
+        });
+    }
+
+    @PluginMethod
     public void openUrl(PluginCall call) {
         Uri u = Uri.parse(call.getString("url", ""));
         String scheme = u.getScheme();
@@ -1518,6 +1537,7 @@ public class DggNativePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        if (xPost != null) xPost.close();
         if (websiteLogin != null) websiteLogin.cancel();
         // A rebuild (MainActivity's recreate) keeps the background state and,
         // with "Stay connected", the service: the new page connects again.
