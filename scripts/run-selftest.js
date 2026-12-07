@@ -16,16 +16,24 @@ const out = process.argv[2] || path.join(os.tmpdir(), 'dgg-selftest');
 
 function launch(profile, phase, args = []) {
   return new Promise((resolve) => {
-    const child = spawn(electron, [path.join(__dirname, '..'), ...args], {
-      stdio: 'inherit',
-      env: {
-        ...process.env,
-        DGG_SELFTEST: '1',
-        DGG_SELFTEST_PROFILE: profile,
-        DGG_SELFTEST_OUT: out,
-        DGG_SELFTEST_PHASE: phase,
+    const child = spawn(
+      electron,
+      [
+        path.join(__dirname, '..'),
+        '--host-resolver-rules=MAP catbox.moe ~NOTFOUND, MAP *.catbox.moe ~NOTFOUND',
+        ...args,
+      ],
+      {
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          DGG_SELFTEST: '1',
+          DGG_SELFTEST_PROFILE: profile,
+          DGG_SELFTEST_OUT: out,
+          DGG_SELFTEST_PHASE: phase,
+        },
       },
-    });
+    );
     child.on('exit', (code) => resolve(code ?? 1));
   });
 }

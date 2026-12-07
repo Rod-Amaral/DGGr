@@ -150,7 +150,8 @@ export function bindInteractions(chat: Chat): void {
     if (
       active instanceof HTMLInputElement ||
       active instanceof HTMLTextAreaElement ||
-      active instanceof HTMLSelectElement
+      active instanceof HTMLSelectElement ||
+      (active instanceof HTMLElement && !!active.closest('button, a[href], .chat-menu'))
     )
       return;
     chat.input.focus();

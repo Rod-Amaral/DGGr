@@ -434,6 +434,8 @@ export interface ExternalChatMessage {
   text: string;
   /** Milliseconds since the epoch. */
   timestamp: number;
+  /** Kick only: the broadcaster channel for this line. */
+  channel?: string;
   /** Kick only: which words in `text` are Kick emotes, and their ids (the image is files.kick.com/emotes/<id>/fullsize). */
   emotes?: KickEmote[];
 }
@@ -480,6 +482,7 @@ export function normalizeExternalMessage(value: unknown, now = Date.now()): Exte
     text,
     timestamp: Math.min(ts, now + 60_000),
   };
+  if (m.source === 'kick' && isKickChannel(m.channel)) message.channel = m.channel.toLowerCase();
   if (m.source === 'kick' && Array.isArray(m.emotes)) {
     // Only names that are a single word of the line and ids that are digits, so the
     // image URL can't be anything but Kick's emote CDN.

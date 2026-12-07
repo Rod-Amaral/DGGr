@@ -54,6 +54,17 @@ module.exports = function selftest(ctx) {
   }
   if (phase !== 'full') return restartPhase(ctx, phase);
 
+  let finishFirstUpload;
+  const firstUpload = new Promise((resolve) => {
+    finishFirstUpload = resolve;
+  });
+  require('./fixture-upload-session.cjs')(app, uploadSession(), {
+    upload: async () => {
+      await firstUpload;
+      return 'https://litter.catbox.moe/fixture.png';
+    },
+  });
+
   const opened = [];
   hooks.openExternal = async (url) => {
     opened.push(url);
@@ -173,6 +184,8 @@ module.exports = function selftest(ctx) {
       await R("return c.config.cdn.startsWith('https://') && c.config.cacheKey.length > 3"),
       await R('return c.config'),
     );
+
+    await require('./test-message-report.cjs')(R, check, opened);
 
     // --- emotes & flairs ----------------------------------------------------
     await waitFor(() => R('return c.emotes.all.length > 100 && c.flairs.list.length > 10'), 20000);
@@ -1290,14 +1303,6 @@ module.exports = function selftest(ctx) {
     if (uw && !uw.isDestroyed()) uw.close();
     await waitFor(() => !getUploadWindow(), 3000);
 
-    // Observe the headers Chromium actually sends on the existing page visits and first pasted upload.
-    const litterboxHeaders = { uploads: new Set(), other: new Set() };
-    uploadSession().webRequest.onSendHeaders({ urls: ['https://litterbox.catbox.moe/*'] }, (details) => {
-      const upload = details.method === 'POST' && new URL(details.url).pathname === '/resources/internals/api.php';
-      const ua = Object.entries(details.requestHeaders).find(([header]) => header.toLowerCase() === 'user-agent')?.[1];
-      (upload ? litterboxHeaders.uploads : litterboxHeaders.other).add(ua);
-    });
-
     // Litterbox expiry: shown in Settings only for Litterbox, and preselected on its page.
     await R("window.dggDesktop.prefs.setLitterboxExpiry('24h'); return true");
     await waitFor(() => settings().litterboxExpiry === '24h', 3000);
@@ -1409,9 +1414,9 @@ module.exports = function selftest(ctx) {
     await R("c.input.setValue(''); return true");
 
     // "Upload pasted images and videos": off by default; on, a pasted image goes to the
-    // upload site through its window (a real, tiny 1-hour Litterbox upload) and the link
+    // local upload fixture through its window and the resulting link
     // lands in the message. Text still pastes as usual.
-    // The test image: DGGr's own 48×48 launcher icon (a real picture the upload sites accept).
+    // Use DGGr's own launcher icon as the local fixture file.
     const LOGO = fs
       .readFileSync(
         path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'res', 'mipmap-mdpi', 'ic_launcher.png'),
@@ -1455,23 +1460,15 @@ module.exports = function selftest(ctx) {
       onPaste === true && !!getUploadWindow() && copied === 1,
       { onPaste, copied },
     );
+    finishFirstUpload();
     const pastedLink = await waitFor(
       () => R("return c.input.el.value.startsWith('pasted: https://litter.catbox.moe/')"),
       60000,
     );
     check(
-      'the site uploads the pasted image and its link goes into the message',
+      'the local upload fixture returns a pasted image link to the message',
       pastedLink,
       await R('return c.input.el.value'),
-    );
-    uploadSession().webRequest.onSendHeaders(null);
-    check(
-      'only Litterbox upload POSTs send the DGGr User-Agent',
-      litterboxHeaders.uploads.size === 1 &&
-        litterboxHeaders.uploads.has('DGGr') &&
-        litterboxHeaders.other.size === 1 &&
-        litterboxHeaders.other.has(uploadSession().getUserAgent()),
-      { uploads: [...litterboxHeaders.uploads], other: [...litterboxHeaders.other] },
     );
     await waitFor(() => !getUploadWindow(), 5000);
     await waitFor(() => !fs.existsSync(pasteFolder) || fs.readdirSync(pasteFolder).length === 0, 5000);
@@ -1958,6 +1955,7 @@ module.exports = function selftest(ctx) {
       const kickLine = {
         source: 'kick',
         id: 'pu-1',
+        channel: 'report-fixture',
         user: { name: 'KickViewer', color: '#53fc18' },
         text: 'hello from Kick https://example.com <b>not bold</b>',
         timestamp: at + 1,
@@ -1988,6 +1986,30 @@ module.exports = function selftest(ctx) {
           shown.kickIcon &&
           shown.multi,
         shown,
+      );
+      const beforeKickReport = opened.length;
+      const usedReport = await R(`const link = document.querySelector('.msg-source-kick a.kick-report-link');
+        if (c.authenticated || link?.textContent !== 'Report on Kick' || link.href !== 'https://kick.com/report-fixture' ||
+            !link.relList.contains('noreferrer') || link.closest('.text')) return false;
+        link.click(); return true;`);
+      check(
+        'a guest can open the originating Kick channel to report a message there',
+        usedReport &&
+          (await waitFor(() => opened.length > beforeKickReport, 3000)) &&
+          opened.slice(beforeKickReport).join() === 'https://kick.com/report-fixture',
+      );
+      check(
+        'missing or malformed Kick origins never link to the sender or the current channel',
+        await R(`
+        const msg = ${JSON.stringify(kickLine)};
+        for (const [i, channel] of [undefined, '../another', 'https://elsewhere.test/redirect'].entries()) {
+          const id = 'kick-report-invalid-' + i;
+          c.addExternalMessage({ ...msg, id, channel });
+          const line = c.mainWindow.messages.find(m => m.md5 === 'kick:' + id);
+          if (line?.el?.querySelector('.kick-report-link')) return false;
+          if (line) c.mainWindow.removeMessage(line);
+        }
+        return true;`),
       );
       check(
         'power user: destiny.gg lines get the destiny.gg icon while two chats are on',

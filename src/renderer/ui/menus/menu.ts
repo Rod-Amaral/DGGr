@@ -2,6 +2,7 @@ import type { Chat } from '../../chat';
 import { EmoteMenu } from './emote-menu';
 import { EmoteTooltip } from './emote-tooltip';
 import { EventActionMenu, MessageActionMenu } from './actions';
+import { MessageReportMenu } from './message-report';
 import { SettingsMenu } from './settings-menu';
 import { SkinMenu } from './skin-menu';
 import { UserInfoMenu } from './user-info';
@@ -20,6 +21,7 @@ interface MenuMap {
   whispers: WhisperMenu;
   'user-info': UserInfoMenu;
   'message-actions': MessageActionMenu;
+  'message-report': MessageReportMenu;
   'event-actions': EventActionMenu;
 }
 
@@ -36,6 +38,7 @@ export class MenuManager {
     this.menus.set('whispers', new WhisperMenu(chat, b.whispers));
     this.menus.set('user-info', new UserInfoMenu(chat));
     this.menus.set('message-actions', new MessageActionMenu(chat));
+    this.menus.set('message-report', new MessageReportMenu(chat));
     this.menus.set('event-actions', new EventActionMenu(chat));
 
     b.settings.addEventListener('click', () => this.toggle('settings'));

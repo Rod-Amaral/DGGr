@@ -191,6 +191,7 @@ describe('Kick chat reader', () => {
       {
         source: 'kick',
         id: 'm1',
+        channel: 'destiny',
         user: { name: 'KickFan', color: '#75fd46' },
         text: 'hi KEKW there',
         timestamp: Date.parse('2026-12-04T21:59:58Z'),
@@ -198,6 +199,24 @@ describe('Kick chat reader', () => {
       },
     ]);
     expect(h.statuses.at(-1)).toMatchObject({ state: 'live' });
+  });
+
+  it('uses only the signed broadcaster channel for the report destination', () => {
+    const payload = chatPayload('report-origin', 'https://kick.com/unrelated');
+    const sender = { ...payload.sender, channel_slug: 'sender_page' };
+    const from = (channel_slug: unknown) =>
+      kickMessage({ ...payload, sender, broadcaster: { ...payload.broadcaster, channel_slug } }).message;
+    expect(from('Some_Channel')?.channel).toBe('some_channel');
+    for (const invalid of [
+      undefined,
+      '../sender_page',
+      'viewer?report=1',
+      'https://kick.com/sender_page',
+      '//elsewhere.test',
+    ]) {
+      expect(from(invalid)).toBeTruthy();
+      expect(from(invalid)?.channel).toBeUndefined();
+    }
   });
 
   it('refuses deliveries Kick didn’t sign', async () => {

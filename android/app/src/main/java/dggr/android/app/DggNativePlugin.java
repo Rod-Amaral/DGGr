@@ -1200,6 +1200,26 @@ public class DggNativePlugin extends Plugin {
     // -------------------------------------------------------------------- misc
 
     @PluginMethod
+    public void composeDestinyReport(PluginCall call) {
+        String body = call.getString("body", "");
+        boolean opened = false;
+        if (!body.trim().isEmpty() && body.length() <= 12000 && body.indexOf(0) < 0) {
+            String crlf = body.replace("\r\n", "\n").replace('\r', '\n').replace("\n", "\r\n");
+            Uri draft = Uri.parse("mailto:contact@destiny.gg?subject=" + Uri.encode("Public destiny.gg chat message report")
+                    + "&body=" + Uri.encode(crlf));
+            try {
+                getActivity().startActivity(new Intent(Intent.ACTION_SENDTO, draft));
+                opened = true;
+            } catch (RuntimeException unavailable) {
+                // The user can copy the draft when there is no email app.
+            }
+        }
+        JSObject result = new JSObject();
+        result.put("ok", opened);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void openUrl(PluginCall call) {
         Uri u = Uri.parse(call.getString("url", ""));
         String scheme = u.getScheme();
