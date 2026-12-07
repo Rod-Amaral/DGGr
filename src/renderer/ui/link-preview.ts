@@ -1,5 +1,5 @@
 import type { Chat } from '../chat';
-import { linkPreviewTarget, type LinkPreviewTarget } from '../core/text/link-preview';
+import { linkPreviewTarget, type InlinePreviewTarget, type LinkPreviewTarget } from '../core/text/link-preview';
 import { h, safeHref } from './dom';
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -21,6 +21,26 @@ export class LinkPreview {
     this.tip = h('div', { class: 'link-preview-tip', hidden: true });
     chat.layout.root.append(this.tip);
     const output = chat.layout.outputFrame;
+    // The official client fetches posts on hover. DGGr first shows a local per-post consent dialog.
+    output.addEventListener('click', (event) => {
+      const a =
+        event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a.externallink[href]') : null;
+      if (
+        !a ||
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return;
+      const target = this.target(a);
+      if (target?.kind !== 'x') return;
+      event.preventDefault();
+      this.leave();
+      this.offerXPost(a, target.value);
+    });
     if (document.documentElement.classList.contains('platform-android')) {
       // The official client uses hover. On Android, a tap previews and a second tap opens the link.
       // Ignore synthetic mouseovers from taps so only the click changes the preview.
@@ -34,7 +54,7 @@ export class LinkPreview {
         const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a.externallink');
         if (!a || a === this.current) return;
         const target = this.target(a);
-        if (target) void this.enter(a, target);
+        if (target && target.kind !== 'x') void this.enter(a, target);
       });
       output.addEventListener('mouseout', (e) => {
         const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a.externallink');
@@ -65,12 +85,69 @@ export class LinkPreview {
       return;
     }
     const target = this.target(a);
-    if (!target) return;
+    if (!target || target.kind === 'x') return;
     e.preventDefault();
     void this.enter(a, target, true);
   }
 
-  private build(target: LinkPreviewTarget): Promise<HTMLElement | null> {
+  private offerXPost(link: HTMLAnchorElement, id: string): void {
+    const status = h('p', { role: 'status' });
+    const load = h('button', { type: 'button', class: 'btn btn-primary', name: 'load-x-post' }, 'Load X post');
+    const cancel = h('button', { type: 'button', class: 'btn', name: 'cancel-x-post', autofocus: true }, 'Cancel');
+    const browser = h('button', { type: 'button', class: 'btn', name: 'open-x-post' }, 'Open on X');
+    const privacy = h(
+      'button',
+      { type: 'button', class: 'link-btn', name: 'x-privacy' },
+      'X privacy and opt-out instructions',
+    );
+    const dialog = h(
+      'dialog',
+      { class: 'x-post-consent', 'aria-labelledby': 'x-post-title', 'aria-describedby': 'x-post-data' },
+      h('h3', { id: 'x-post-title' }, 'Preview this X post?'),
+      h(
+        'p',
+        { id: 'x-post-data' },
+        'Loading the post connects to X. X can receive the post ID, your IP address, browser and operating system details, information about the page displaying the post, and applicable cookies.',
+      ),
+      h(
+        'p',
+        null,
+        'X may use this information for personalization and interest-based advertising. To opt out, turn off those options in your X settings.',
+      ),
+      privacy,
+      status,
+      h('div', { class: 'btn-row' }, cancel, browser, load),
+    );
+    dialog.addEventListener('keydown', (event) => event.stopPropagation());
+    dialog.addEventListener(
+      'close',
+      () => {
+        dialog.remove();
+        if (link.isConnected) link.focus({ preventScroll: true });
+      },
+      { once: true },
+    );
+    cancel.addEventListener('click', () => dialog.close());
+    privacy.addEventListener('click', () =>
+      this.chat.bridge.openExternal('https://help.x.com/en/personalization-data-settings'),
+    );
+    browser.addEventListener('click', () => {
+      dialog.close();
+      this.chat.bridge.openExternal(`https://x.com/i/status/${id}`);
+    });
+    load.addEventListener('click', async () => {
+      load.disabled = true;
+      if (await this.chat.bridge.openXPost(id).catch(() => false)) dialog.close();
+      else {
+        status.textContent = 'The preview could not open. Try again or choose Open on X.';
+        load.disabled = false;
+      }
+    });
+    this.chat.layout.root.append(dialog);
+    dialog.showModal();
+  }
+
+  private build(target: InlinePreviewTarget): Promise<HTMLElement | null> {
     const key = `${target.kind}:${target.value}`;
     const cached = this.cache.get(key);
     if (cached) return cached;
@@ -84,7 +161,7 @@ export class LinkPreview {
     return pending;
   }
 
-  private async make({ kind, value }: LinkPreviewTarget): Promise<HTMLElement> {
+  private async make({ kind, value }: InlinePreviewTarget): Promise<HTMLElement> {
     if (kind === 'youtube') {
       const r = await this.chat.api.youtubeOEmbed(value);
       const img = r.thumbnail_url ? await loadImage(r.thumbnail_url).catch(() => null) : null;
@@ -96,25 +173,10 @@ export class LinkPreview {
         h('span', null, r.author_name),
       );
     }
-    if (kind === 'x') {
-      const post = await this.chat.api.xPost(value);
-      const author = (post.author ?? {}) as { name?: string; screen_name?: string };
-      const media = ((post.media as { all?: { type?: string; url?: string; thumbnail_url?: string }[] } | undefined)
-        ?.all ?? [])[0];
-      const mediaUrl = media?.type === 'photo' ? media.url : media?.thumbnail_url;
-      return h(
-        'div',
-        { class: 'link-preview' },
-        h('strong', { class: 'link-preview__title' }, String(author.name ?? '')),
-        h('span', null, `@${String(author.screen_name ?? '')}`),
-        post.text ? h('p', { class: 'link-preview__text' }, String(post.text)) : null,
-        mediaUrl && /^https:/.test(mediaUrl) ? await loadImage(mediaUrl).catch(() => null) : null,
-      );
-    }
     return h('div', { class: 'link-preview' }, await loadImage(value));
   }
 
-  private async enter(a: HTMLAnchorElement, target: LinkPreviewTarget, tapped = false): Promise<void> {
+  private async enter(a: HTMLAnchorElement, target: InlinePreviewTarget, tapped = false): Promise<void> {
     this.current = a;
     if (tapped) this.show(a, h('span', null, 'Loading preview…'));
     const content = await this.build(target);

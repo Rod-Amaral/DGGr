@@ -42,6 +42,7 @@ import {
   startAtLoginLabel,
 } from './background';
 import { showWindowWhenReady } from './window-startup';
+import { guardXEmbed, openXPost } from './x-embed';
 import { DEFAULT_SETTINGS, parseWindowSettings, type WindowSettings } from './window-settings';
 import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
 import { chatCookieHeader, KEY_COOKIE, savedLogin, SESSION_COOKIES } from './auth-cookies';
@@ -444,6 +445,7 @@ function handleWindowOpen(raw: string): void {
 app.on('web-contents-created', (_event, contents) => {
   const contentsId = contents.id;
   contents.on('will-attach-webview', (event) => event.preventDefault());
+  if (guardXEmbed(contents, openExternalSafe)) return;
 
   contents.setWindowOpenHandler(({ url }) => {
     const u = parseUrl(url);
@@ -2028,6 +2030,10 @@ function registerIpc(): void {
   });
   ipcMain.on(IPC.openExternal, (event, url: unknown) => {
     if (fromChatUi(event) && typeof url === 'string') openExternalSafe(url);
+  });
+  ipcMain.handle(IPC.openXPost, (event, id: unknown) => {
+    const chat = senderChatWindow(event);
+    return chat && event.senderFrame === event.sender.mainFrame ? openXPost(chat.win, id) : false;
   });
   ipcMain.on(IPC.openDggPage, (event, url: unknown) => {
     if (fromChatUi(event) && typeof url === 'string') handleWindowOpen(url);

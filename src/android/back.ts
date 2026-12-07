@@ -12,6 +12,11 @@ declare global {
 export function installBackHandler(): void {
   window.__dggBack = () => {
     const chat = window.__dggChat;
+    const xPostNotice = document.querySelector<HTMLDialogElement>('dialog.x-post-consent[open]');
+    if (xPostNotice) {
+      xPostNotice.close();
+      return true;
+    }
     if (closeLoginDialog()) return true;
     if (!chat) return false;
     if (chat.updates.dialogOpen) {

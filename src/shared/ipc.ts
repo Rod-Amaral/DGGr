@@ -32,6 +32,7 @@ export const IPC = {
   authChanged: 'dgg:auth-changed',
   openExternal: 'dgg:open-external',
   composeDestinyReport: 'dgg:compose-destiny-report',
+  openXPost: 'dgg:open-x-post',
   openDggPage: 'dgg:open-dgg-page',
   attention: 'dgg:attention',
   focusWindow: 'dgg:focus-window',
@@ -251,6 +252,8 @@ export interface DesktopBridge {
   };
   openExternal(url: string): void;
   composeDestinyReport(body: string): Promise<boolean>;
+  /** Open the isolated official embed for the public post chosen by the user. */
+  openXPost(id: string): Promise<boolean>;
   /** Desktop: put plain text on the clipboard (works without the window having focus). */
   copyText?(text: string): Promise<boolean>;
   openDggPage(url: string): void;

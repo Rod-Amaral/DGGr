@@ -37,6 +37,10 @@ If some files in an upload succeed and others fail, DGGr inserts the successful 
 
 Reopening the same Litterbox window applies a newly saved expiry preference. Opening it again with the same preference keeps any expiry selected on the page.
 
+### X post previews
+
+The chat renderer recognizes X post links locally. Choosing **Load X post** in the per-post notice opens a separate preview for the numeric ID. Desktop and Android both load the same bundled `x-embed.html` and `x-embed.js` in a view with no chat IPC or native bridge. X’s widget renders the post. The preview offers the original post on X if the widget cannot display it.
+
 ## Background mode and notifications
 
 `src/main/background.ts` owns the tray, native notifications and start-at-login:

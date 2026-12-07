@@ -43,6 +43,23 @@ module.exports = function selftest(ctx) {
   const outDir = process.env.DGG_SELFTEST_OUT || path.join(app.getPath('temp'), 'dgg-selftest');
   fs.mkdirSync(outDir, { recursive: true });
   const phase = process.env.DGG_SELFTEST_PHASE || 'full';
+  if (phase === 'x-embed' || phase === 'x-embed-live') {
+    let failures = 0;
+    require('./test-x-embed.cjs')(
+      ctx,
+      (name, ok) => {
+        if (!ok) failures++;
+        console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`);
+      },
+      phase === 'x-embed-live',
+    )
+      .then(() => app.exit(failures ? 1 : 0))
+      .catch((error) => {
+        console.error(error);
+        app.exit(2);
+      });
+    return;
+  }
   if (phase === 'upload-overlap') {
     require('./test-upload-overlap.cjs')(ctx)
       .then((passed) => app.exit(passed ? 0 : 1))
@@ -126,6 +143,7 @@ module.exports = function selftest(ctx) {
 
     await waitFor(() => wc.executeJavaScript('!!window.__dggChat'), 20000);
     await serveRelease(R, 'v0.0.0');
+    await require('./test-x-embed.cjs')(ctx, check);
     check('renderer booted from app://', wc.getURL().startsWith('app://chat/'), wc.getURL());
     const fonts = await R(`const before = c.str('fontscale');
     const size = (v) => { c.set('fontscale', v, false); return parseFloat(getComputedStyle(document.body).fontSize); };
@@ -1202,6 +1220,8 @@ module.exports = function selftest(ctx) {
     );
     await waitFor(() => opened.length > 0, 3000);
     check('links open in the browser', opened[0] === 'https://example.com/from-chat', opened);
+
+    await require('./test-x-post-consent.cjs')({ R, check });
 
     // Desktop previews still appear on hover and one click opens the link.
     opened.length = 0;

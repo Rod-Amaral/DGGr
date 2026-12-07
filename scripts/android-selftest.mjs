@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import testMessageReport from './test-message-report.cjs';
+import checkXPostConsent from './test-x-post-consent.cjs';
 import animations from '../test/fixtures/animated-backgrounds.json' with { type: 'json' };
 import chatGptSkins from '../test/fixtures/chatgpt-skins.json' with { type: 'json' };
 
@@ -299,6 +300,8 @@ async function main() {
     "const a = [...document.querySelectorAll('.nsfw-link')].pop(); return a ? getComputedStyle(a).borderBottomColor : null",
   );
   check('NSFW links are underlined in red', nsfw === 'rgb(255, 32, 32)', nsfw);
+
+  await checkXPostConsent({ R, check });
 
   // Use a local preview response and intercept browser opens on the test device.
   await inject(

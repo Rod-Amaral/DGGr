@@ -6,6 +6,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- You can load an official X post preview on desktop and Android. DGGr shows a privacy notice before contacting X for each post.
 - Imgur uploads open in your default browser on desktop, as they do on Android. Copy the link into your message after uploading.
 - Desktop and Android identify DGGr when uploading to Litterbox.
 - Automated tests use local upload fixtures for Catbox and Litterbox.

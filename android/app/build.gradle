@@ -23,6 +23,8 @@ def canSignRelease = releaseStoreFile && releasePassword && new File(releaseStor
 android {
     namespace = "dggr.android.app"
     compileSdk = rootProject.ext.compileSdkVersion
+    // Only the two official X embed wrapper assets are shared with desktop.
+    sourceSets.main.assets.srcDir("../../src/shared/x-embed")
     defaultConfig {
         applicationId "dggr.android.app"
         minSdkVersion rootProject.ext.minSdkVersion

@@ -56,6 +56,7 @@ const bridge: DesktopBridge = {
   },
   openExternal: (url: string) => ipcRenderer.send(IPC.openExternal, String(url)),
   composeDestinyReport: async (body: string) => (await ipcRenderer.invoke(IPC.composeDestinyReport, body)) === true,
+  openXPost: (id: string) => ipcRenderer.invoke(IPC.openXPost, id),
   copyText: async (text: string) => (await ipcRenderer.invoke(IPC.copyText, String(text))) === true,
   openDggPage: (url: string) => ipcRenderer.send(IPC.openDggPage, String(url)),
   attention: () => ipcRenderer.send(IPC.attention),

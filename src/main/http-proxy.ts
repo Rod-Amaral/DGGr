@@ -14,7 +14,6 @@ const ALLOWED_HOSTS = new Map<string, 'http' | 'installer' | 'main'>([
   ['api-v2.rustlesearch.dev', 'http'],
   ['youtube.com', 'http'],
   ['www.youtube.com', 'http'],
-  ['api.fxtwitter.com', 'http'],
   // New-release check: GitHub's public "latest release" of the DGGr repository (core/releases.ts).
   ['api.github.com', 'http'],
   // Only the native release installer retrieves binaries from GitHub and its asset CDN.

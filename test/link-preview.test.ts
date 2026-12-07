@@ -24,6 +24,25 @@ describe('link preview eligibility', () => {
     });
   });
 
+  it('recognizes complete numeric post IDs on X and Twitter without accepting ID prefixes', () => {
+    for (const [url, id] of [
+      ['https://x.com/i/status/1', '1'],
+      ['https://mobile.twitter.com/name/status/12345678901234567890/photo/1?ref=example', '12345678901234567890'],
+      ['https://x.com/i/web/status/24', '24'],
+    ])
+      expect(linkPreviewTarget(url!, true, false)).toEqual({ kind: 'x', value: id });
+    for (const url of [
+      'https://x.com/name/status/123456789012345678901',
+      'https://twitter.com/name/status/12wrong',
+      'https://x.com/name/status/12.jpg',
+      'https://x.com:123/name/status/12',
+      'ftp://x.com/name/status/12',
+      'https://someone@x.com/name/status/12',
+      'https://example.com/name/status/12',
+    ])
+      expect(linkPreviewTarget(url, true, false)).toBeNull();
+  });
+
   it('requires the image setting for unknown hosts and an HTTPS image URL', () => {
     const image = 'https://example.com/image.png?size=small';
     expect(linkPreviewTarget(image, false, false)).toBeNull();
