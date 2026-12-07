@@ -7,7 +7,7 @@ import static org.junit.Assert.*;
 public class DggWebsiteSessionTest {
     @Test public void acceptsOnlyHttpsNavigationOnTheWebsiteAndSignInProviders() {
         assertEquals("www.destiny.gg", DggWebsiteSession.loginHost(DggWebsiteSession.LOGIN_URL));
-        assertEquals("accounts.google.com", DggWebsiteSession.loginHost("https://accounts.google.com/signin"));
+        assertNull(DggWebsiteSession.loginHost("https://accounts.google.com/signin"));
         assertEquals("passport.twitch.tv", DggWebsiteSession.loginHost("https://passport.twitch.tv/authorize"));
         for (String url : new String[] {
                 "http://www.destiny.gg/profile", "https://www.destiny.gg:444/profile",
@@ -18,6 +18,16 @@ public class DggWebsiteSessionTest {
         }) {
             assertNull(url, DggWebsiteSession.loginHost(url));
         }
+    }
+
+    @Test public void googleSignInAlwaysStartsANewBrowserLogin() {
+        assertTrue(DggWebsiteSession.googleLogin(DggWebsiteSession.GOOGLE_HANDOFF));
+        assertTrue(DggWebsiteSession.googleLogin("https://accounts.google.com/o/oauth2/auth?state=fixture"));
+        assertTrue(DggWebsiteSession.googleLogin("https://ACCOUNTS.GOOGLE.COM./signin"));
+        assertFalse(DggWebsiteSession.googleLogin("https://accounts.google.com.invalid/signin"));
+        assertFalse(DggWebsiteSession.googleLogin("https://accounts.google.com@other.example/"));
+        assertFalse(DggWebsiteSession.googleLogin("https://discord.com/?url=accounts.google.com"));
+        assertFalse(DggWebsiteSession.googleLogin("dggr-login://google/other"));
     }
 
     @Test public void onlyTheDestinyProfilePageCanEndTheWebsiteFlow() {

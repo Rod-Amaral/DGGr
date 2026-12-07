@@ -14,7 +14,8 @@ set -euo pipefail
 
 NODE_VER="${NODE_VER:-v22.22.0}"
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${WORK:-$HOME/dggb-linux-build}"
+WORK_ROOT="${WORK:-$HOME/dggb-linux-build}"
+OUTPUT="${OUTPUT:-$SRC/dist}"
 
 if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 22 ]; then
   NODE_DIR="$HOME/.local/node-$NODE_VER-linux-x64"
@@ -28,11 +29,26 @@ fi
 LIBS="${ELECTRON_LIBS:-$HOME/.local/electron-libs/root/usr/lib/x86_64-linux-gnu}"
 [ -d "$LIBS" ] && export LD_LIBRARY_PATH="$LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-echo "== copying $SRC -> $WORK"
-rm -rf "$WORK" && mkdir -p "$WORK"
+# Copy the working files, including uncommitted edits and new files, without pulling
+# node_modules, signing keys or build output into the staging tree. On Windows worktrees
+# the .git pointer contains a Windows path that native WSL Git cannot resolve.
 cd "$SRC"
-cp -r package.json package-lock.json tsconfig.json vitest.config.mjs .prettierrc.json .prettierignore src build scripts test "$WORK/"
+source_git=(git)
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  source_git=(git.exe)
+fi
+mkdir -p "$WORK_ROOT"
+WORK="$(mktemp -d "$WORK_ROOT/build.XXXXXXXX")"
+trap 'rm -rf -- "$WORK"' EXIT
+echo "== copying $SRC -> $WORK"
+"${source_git[@]}" ls-files --cached --others --exclude-standard -z |
+  while IFS= read -r -d '' item; do
+    if [[ -e "$item" || -L "$item" ]]; then printf '%s\0' "$item"; fi
+  done | tar -cf - --null -T - | tar -xf - -C "$WORK"
 cd "$WORK"
+# The image metadata checks use git ls-files. Keep their index entirely inside the snapshot.
+git init --quiet
+git add --force --all
 
 echo "== installing"
 npm ci --no-fund --no-audit --ignore-scripts >/dev/null
@@ -50,6 +66,6 @@ fi
 
 echo "== packaging"
 npx electron-builder --linux --x64 --publish never
-mkdir -p "$SRC/dist"
-cp dist/*.AppImage dist/*.deb dist/*.tar.gz "$SRC/dist/"
-ls -la "$SRC"/dist/*linux*
+mkdir -p "$OUTPUT"
+cp dist/*.AppImage dist/*.deb dist/*.tar.gz "$OUTPUT/"
+ls -la "$OUTPUT"

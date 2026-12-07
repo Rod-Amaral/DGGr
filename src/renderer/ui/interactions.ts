@@ -12,6 +12,15 @@ export function bindInteractions(chat: Chat): void {
   output.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
 
+    const mute = target.closest<HTMLButtonElement>('button[data-kick-mute]');
+    if (mute) {
+      const sender = mute.closest('.msg-source-kick')?.querySelector('.external-user')?.textContent;
+      if (sender)
+        void chat.bridge.externalChats?.setKickMute(Number(mute.dataset.kickMute), sender).then((ok) => {
+          if (!ok) chat.error('Could not save this Kick mute.');
+        });
+      return;
+    }
     const actions = target.closest<HTMLElement>('.message-actions-trigger');
     if (actions) {
       const msg = actions.closest<HTMLElement>('.msg-chat');

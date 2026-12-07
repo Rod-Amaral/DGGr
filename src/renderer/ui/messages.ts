@@ -3,8 +3,9 @@
 
 import md5 from 'md5';
 import {
-  isKickChannel,
   kickEmoteUrl,
+  kickMessageExpiry,
+  isKickChannel,
   SOURCE_LABELS,
   type ChatSourceId,
   type ExternalChatMessage,
@@ -273,7 +274,6 @@ export class ChatMessage {
       showEntireUrl: ctx.setting('showentireurl') === true,
       censorBadWords: ctx.setting('censorbadwords') === true,
       dggOrigin: ctx.config.dggOrigin,
-      amazonTags: ctx.config.amazonTags,
     });
     const nodes = renderTokens(result.tokens, ctx);
     const special = this.user && (this.user.isSubscriber() || this.user.isPrivileged());
@@ -501,8 +501,10 @@ function kickEmoteImage(name: string, id: string): HTMLElement {
 export class ExternalMessage extends ChatMessage {
   /** The one line for a message sent to every chat, when destiny.gg didn't get it. */
   allChats = false;
+  readonly kickExpiry: number | null;
   constructor(readonly external: ExternalChatMessage) {
     super(external.text, external.timestamp, 'EXTERNAL');
+    this.kickExpiry = external.source === 'kick' ? kickMessageExpiry(external.timestamp, Date.now()) : null;
     // The service's own id: the same line arriving twice is dropped (containsMessage).
     this.md5 = `${external.source}:${external.id}`;
   }
@@ -526,8 +528,6 @@ export class ExternalMessage extends ChatMessage {
       showEntireUrl: ctx.setting('showentireurl') === true,
       censorBadWords: ctx.setting('censorbadwords') === true,
       dggOrigin: ctx.config.dggOrigin,
-      // destiny.gg's affiliate tags are for destiny.gg chat; links from other chats stay as they were.
-      amazonTags: null,
     });
     for (const token of result.tokens) {
       const id = token.t === 'emote' ? kickEmotes.get(token.prefix) : undefined;
@@ -535,12 +535,21 @@ export class ExternalMessage extends ChatMessage {
     }
     const channel = this.external.channel;
     const channelUrl = source === 'kick' && isKickChannel(channel) ? safeHref(`https://kick.com/${channel}`) : null;
+    const attribution = channelUrl
+      ? h(
+          'a',
+          { class: 'kick-channel-link', href: channelUrl, target: '_blank', rel: 'noopener noreferrer' },
+          sourceIcon('kick'),
+          `Kick/${channel}`,
+        )
+      : sourceIcon(this.allChats ? 'all' : source);
     return h(
       'div',
       { class: this.wrapClasses([`msg-source-${source}`]), dataset: { source } },
       this.buildTime(ctx),
       ' ',
-      sourceIcon(this.allChats ? 'all' : source),
+      attribution,
+      channelUrl ? ' ' : '',
       name,
       h('span', { class: 'ctrl' }, ': '),
       ' ',
@@ -557,6 +566,19 @@ export class ExternalMessage extends ChatMessage {
                 'Open this channel in your browser. Select the message or the chatter in Kick chat, then choose Report.',
             },
             'Report on Kick',
+          )
+        : null,
+      source === 'kick' && user.id !== undefined
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'kick-mute',
+              dataset: { kickMute: String(user.id) },
+              'aria-label': `Mute ${user.name} in DGGr`,
+              title: 'Hide this sender’s Kick messages in DGGr',
+            },
+            'Mute',
           )
         : null,
     );

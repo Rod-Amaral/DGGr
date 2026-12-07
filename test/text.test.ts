@@ -8,7 +8,6 @@ const ctx = (over: Partial<FormatContext> = {}): FormatContext => ({
   showEntireUrl: false,
   censorBadWords: false,
   dggOrigin: 'https://www.destiny.gg',
-  amazonTags: null,
   ...over,
 });
 
@@ -64,9 +63,13 @@ describe('message formatting', () => {
     expect(full.label).toBe(url);
   });
 
-  it('injects Amazon associate tags into the link target', () => {
-    const r = formatText('https://www.amazon.com/dp/B000', ctx({ amazonTags: { 'www.amazon.com': 'tag-20' } }));
-    expect((r.tokens[0] as Extract<Token, { t: 'link' }>).href).toBe('https://www.amazon.com/dp/B000?tag=tag-20');
+  it.each([
+    'https://www.amazon.com/dp/B000',
+    'https://www.amazon.ca/dp/B000?tag=original-20&ref=chat#reviews',
+    'https://www.amazon.co.uk/dp/B000?ref=a%20b&tag=first&tag=second',
+    'https://www.amazon.de/s?k=https://x.com/user/status/12345?test=1',
+  ])('preserves the Amazon link target as posted: %s', (url) => {
+    expect(formatText(url, ctx()).tokens[0]).toMatchObject({ t: 'link', href: url });
   });
 
   it('turns #platform/id into Bigscreen links', () => {

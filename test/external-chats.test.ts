@@ -22,8 +22,11 @@ import {
   sendTargets,
   kickEmoteUrl,
   normalizeExternalMessage,
+  kickMessageExpiry,
+  KICK_CHAT_RETENTION_MS,
   parseExternalChats,
   parseKickChannel,
+  parseKickMutes,
   parseYouTubeStream,
   shownSources,
 } from '../src/shared/external-chats';
@@ -198,6 +201,47 @@ describe('messages from other chats', () => {
       text: 'hi',
       timestamp: now - 5,
     });
+  });
+
+  it('persists validated, distinct Kick IDs with labels and accepts old settings with no mutes', () => {
+    const raw = [
+      { id: 15, name: 'First' },
+      { id: '15', name: 'Wrong' },
+      { id: -1, name: 'Invalid' },
+      { id: 1.75, name: 'Invalid' },
+      { id: Number.MAX_SAFE_INTEGER + 1, name: 'Invalid' },
+      { id: 23, name: ' ' },
+      { id: 15, name: 'Final' },
+      { id: 16, name: 'Final' },
+    ];
+    const expected = [
+      { id: 15, name: 'Final' },
+      { id: 16, name: 'Final' },
+    ];
+    expect(parseKickMutes(raw)).toEqual(expected);
+    expect(parseWindowSettings(JSON.stringify({ kickMutes: raw })).kickMutes).toEqual(expected);
+    expect(parseWindowSettings('{}').kickMutes).toEqual([]);
+  });
+
+  it('carries only a valid numeric Kick sender ID into the local chat', () => {
+    const line = { source: 'kick', id: 'm', text: 'hello', user: { name: 'Viewer', id: 17 } };
+    expect(normalizeExternalMessage(line)?.user.id).toBe(17);
+    expect(normalizeExternalMessage({ ...line, source: 'youtube' })?.user.id).toBeUndefined();
+    for (const id of [-1, 0, 1.5, '17', Number.MAX_SAFE_INTEGER + 1])
+      expect(normalizeExternalMessage({ ...line, user: { ...line.user, id } })?.user.id).toBeUndefined();
+  });
+
+  it('only carries validated broadcaster slugs on Kick lines', () => {
+    const line = { source: 'kick', id: '1', user: { name: 'Viewer' }, text: 'message' };
+    expect(normalizeExternalMessage({ ...line, channel: 'Channel_5' })?.channel).toBe('channel_5');
+    for (const channel of ['../elsewhere', 'elsewhere.com', 'https://example.org/', '', null])
+      expect(normalizeExternalMessage({ ...line, channel })?.channel).toBeUndefined();
+    expect(normalizeExternalMessage({ ...line, source: 'youtube', channel: 'channel' })?.channel).toBeUndefined();
+  });
+
+  it('never extends Kick retention for future timestamps', () => {
+    expect(kickMessageExpiry(now + 60_000, now)).toBe(now + KICK_CHAT_RETENTION_MS);
+    expect(kickMessageExpiry(now - 12_345, now)).toBe(now - 12_345 + KICK_CHAT_RETENTION_MS);
   });
 
   it('keep Kick emotes only when they are words of the line with numeric ids', () => {
@@ -421,6 +465,31 @@ describe('the user’s own keys', () => {
     release();
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(await new KeyStore(file, cipher()).getTokens('kick')).toEqual(renewed);
+  });
+
+  it('clears only the rejected grant and protects a replacement while its encryption is in flight', async () => {
+    const file = tempFile();
+    const previous = new KeyStore(file, cipher());
+    const old = { access: 'old', refresh: 'refresh', expires: 1, account: 'old name' };
+    expect(await previous.set('kickClientId', 'example-key')).toBe(true);
+    expect(await previous.setTokens('kick', old)).toBe(true);
+    const { fake, pending, release } = holdNextEncryption();
+    const store = new KeyStore(file, fake);
+    const rejectedRevision = store.tokenRevision('kick');
+    const replacement = { ...old, access: 'replacement', account: 'new name' };
+    const saving = store.setTokens('kick', replacement);
+    await pending;
+    // A new read started during encryption must not mistake the old stored blob for the replacement.
+    expect(await store.getTokens('kick')).toBeNull();
+    expect(store.removeTokens('kick', rejectedRevision)).toBe(false);
+    release();
+    expect(await saving).toBe(true);
+    expect(store.removeTokens('kick', rejectedRevision)).toBe(false);
+    expect(await new KeyStore(file, cipher()).getTokens('kick')).toEqual(replacement);
+    expect(store.removeTokens('kick', store.tokenRevision('kick'))).toBe(true);
+    const reopened = new KeyStore(file, cipher());
+    expect(reopened.signedIn()).toEqual([]);
+    expect(reopened.savedFields()).toEqual(['kickClientId']);
   });
 
   it('discards refreshes from a session that was signed out or replaced', async () => {

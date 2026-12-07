@@ -6,6 +6,7 @@ import {
   freshToken,
   GOOGLE_OAUTH,
   KICK_OAUTH,
+  KICK_AUTHORIZATION_LOST,
   listenForRedirect,
   pkcePair,
   readRedirect,
@@ -45,7 +46,7 @@ describe('browser sign-in', () => {
       response_type: 'code',
       client_id: 'cid',
       redirect_uri: 'http://localhost:47821/callback',
-      scope: 'user:read channel:read chat:write events:subscribe moderation:ban',
+      scope: 'user:read channel:read chat:write moderation:ban',
       state: 'st',
       code_challenge: 'ch',
       code_challenge_method: 'S256',
@@ -103,6 +104,24 @@ describe('browser sign-in', () => {
     expect(requests[1]).toMatchObject({ method: 'GET', url: 'https://api.kick.com/public/v1/users', token: 'acc' });
   });
 
+  it('rejects a partial Kick grant at sign-in before requesting the account name', async () => {
+    const provider = { ...KICK_OAUTH, port: 0, redirectUri: (port: number) => `http://127.0.0.1:${port}/callback` };
+    const requests: string[] = [];
+    const result = await signIn(provider, 'cid', 'secret', {
+      now: () => 0,
+      openExternal: (url) => {
+        const params = new URL(url).searchParams;
+        void visit(`${params.get('redirect_uri')}?state=${params.get('state')}&code=fixture`);
+      },
+      request: async (req) => {
+        requests.push(req.url);
+        return { status: 200, body: { access_token: 'fixture', scope: 'user:read' } };
+      },
+    });
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining('permissions') });
+    expect(requests).toEqual(['https://id.kick.com/oauth/token']);
+  });
+
   it('stops waiting and frees the port when the sign-in is cancelled', async () => {
     const abort = new AbortController();
     let redirect = '';
@@ -134,6 +153,45 @@ describe('browser sign-in', () => {
     };
     const result = await signIn(provider, 'cid', 'bad', deps);
     expect(result).toMatchObject({ ok: false, error: expect.stringContaining('invalid_client') });
+  });
+
+  it('distinguishes confirmed Kick user-grant loss from temporary or ambiguous refresh failures', async () => {
+    const stored = { access: 'old', refresh: 'refresh', expires: 0, account: 'fixture' };
+    const fullScope = [...KICK_OAUTH.scopes].reverse().join(' ') + ' extra:scope';
+    const cases: Array<[number, unknown, string | symbol | null]> = [
+      [400, { error: 'invalid_grant' }, KICK_AUTHORIZATION_LOST],
+      [401, { error: 'invalid_grant' }, KICK_AUTHORIZATION_LOST],
+      [401, {}, null],
+      [401, { error: 'invalid_client' }, null],
+      [403, { error: 'invalid_grant' }, null],
+      [429, { error: 'invalid_grant' }, null],
+      [503, { error: 'invalid_grant' }, null],
+      [0, {}, null],
+      [200, { access_token: 'new', scope: 'user:read channel:read' }, KICK_AUTHORIZATION_LOST],
+      [200, { access_token: 'new', scope: '' }, KICK_AUTHORIZATION_LOST],
+      [200, { scope: 'user:read' }, null],
+      [200, { access_token: 'new', scope: ['user:read'] }, null],
+      [200, { access_token: 'new', scope: null }, null],
+      [200, { access_token: 'new', scope: fullScope }, 'new'],
+      [200, { access_token: 'new' }, 'new'],
+    ];
+    for (const [status, body, expected] of cases) {
+      let saves = 0;
+      const deps = { now: () => 0, openExternal: () => {}, request: async () => ({ status, body }) };
+      expect(
+        await freshToken(KICK_OAUTH, stored, 'id', 'secret', deps, async () => {
+          saves++;
+          return true;
+        }),
+      ).toBe(expected);
+      expect(saves).toBe(expected === 'new' ? 1 : 0);
+    }
+    const deps = {
+      now: () => 0,
+      openExternal: () => {},
+      request: async () => ({ status: 400, body: { error: 'invalid_grant' } }),
+    };
+    expect(await freshToken(GOOGLE_OAUTH, stored, 'id', 'secret', deps, async () => true)).toBeNull();
   });
 
   it('uses a token until a minute before it expires, then refreshes and keeps the refresh token', async () => {
@@ -175,7 +233,7 @@ describe('sending', () => {
         return { status: 200, body: { data: { is_sent: true, message_id: 'k-1' } } };
       },
       'user-token',
-      42,
+      { id: 42, channel: 'fixture' },
       'hello',
       'Me',
       5_000,
@@ -190,13 +248,20 @@ describe('sending', () => {
     ]);
     expect(result).toEqual({
       ok: true,
-      message: { source: 'kick', id: 'k-1', user: { name: 'Me', color: null }, text: 'hello', timestamp: 5_000 },
+      message: {
+        source: 'kick',
+        channel: 'fixture',
+        id: 'k-1',
+        user: { name: 'Me', color: null },
+        text: 'hello',
+        timestamp: 5_000,
+      },
     });
   });
 
   it('explains Kick refusals', async () => {
     const send = (status: number, body: unknown = {}) =>
-      sendToKick(async () => ({ status, body }), 't', 1, 'x', 'Me', 0);
+      sendToKick(async () => ({ status, body }), 't', { id: 1, channel: 'fixture' }, 'x', 'Me', 0);
     expect(await send(401)).toMatchObject({ ok: false, error: expect.stringContaining('Sign in to Kick again') });
     expect(await send(429)).toMatchObject({ ok: false, error: expect.stringContaining('too fast') });
     expect(await send(403, { message: 'Followers only' })).toMatchObject({

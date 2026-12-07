@@ -430,14 +430,21 @@ export interface ExternalChatMessage {
   source: ExternalSourceId;
   /** The service's message id (used to drop duplicates). */
   id: string;
-  user: { name: string; color: string | null };
+  user: { name: string; color: string | null; id?: number };
   text: string;
   /** Milliseconds since the epoch. */
   timestamp: number;
-  /** Kick only: the broadcaster channel for this line. */
-  channel?: string;
   /** Kick only: which words in `text` are Kick emotes, and their ids (the image is files.kick.com/emotes/<id>/fullsize). */
   emotes?: KickEmote[];
+  /** The originating Kick broadcaster’s channel slug, independent of the sender. */
+  channel?: string;
+}
+
+/** Bound displayed Kick content even when chat is idle or its timestamp is in the future. */
+export const KICK_CHAT_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+export function kickMessageExpiry(timestamp: number, receivedAt: number): number {
+  return Math.min(timestamp, receivedAt) + KICK_CHAT_RETENTION_MS;
 }
 
 export interface KickEmote {
@@ -464,6 +471,33 @@ function cleanText(value: unknown, max: number): string {
     : '';
 }
 
+/** Only a deliberate, device-local mute persists this identifier and display name. */
+export interface KickMute {
+  id: number;
+  name: string;
+}
+
+export function isKickUserId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+export function parseKickMute(value: unknown): KickMute | null {
+  const { id, name } = record(value);
+  const label = cleanText(name, MAX_NAME);
+  return isKickUserId(id) && label ? { id, name: label } : null;
+}
+
+export function parseKickMutes(value: unknown): KickMute[] {
+  const mutes = new Map<number, KickMute>();
+  if (Array.isArray(value)) {
+    for (const raw of value) {
+      const mute = parseKickMute(raw);
+      if (mute) mutes.set(mute.id, mute);
+    }
+  }
+  return [...mutes.values()];
+}
+
 /** Checks a message from another chat; null if it isn't usable. */
 export function normalizeExternalMessage(value: unknown, now = Date.now()): ExternalChatMessage | null {
   const m = record(value);
@@ -482,6 +516,7 @@ export function normalizeExternalMessage(value: unknown, now = Date.now()): Exte
     text,
     timestamp: Math.min(ts, now + 60_000),
   };
+  if (m.source === 'kick' && isKickUserId(user.id)) message.user.id = user.id;
   if (m.source === 'kick' && isKickChannel(m.channel)) message.channel = m.channel.toLowerCase();
   if (m.source === 'kick' && Array.isArray(m.emotes)) {
     // Only names that are a single word of the line and ids that are digits, so the

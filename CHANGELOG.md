@@ -10,12 +10,17 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Imgur uploads open in your default browser on desktop, as they do on Android. Copy the link into your message after uploading.
 - Desktop and Android identify DGGr when uploading to Litterbox.
 - Automated tests use local upload fixtures for Catbox and Litterbox.
+- Google sign-in for destiny.gg opens in your default browser on desktop and Android.
+- Amazon links open as posted, including any existing affiliate tag.
+- Kick messages link to their source channel and expire from displayed chat history within 24 hours. Kick sign-in requests fewer permissions.
+- Desktop users can mute a Kick sender on this device and manage muted senders in Settings. DGGr clears the local Kick sign-in, displayed history and mutes when Kick confirms authorization has been revoked or reduced.
 
 ### Added
 
 - Guests can report a public destiny.gg message by preparing an email to destiny.gg, or open a Kick message’s channel to report it on Kick.
 - Android users can sign in through the destiny.gg website inside DGGr. A website session enables settings sync and the whisper inbox.
 - The privacy policy describes what the Android sign-in window stores and when DGGr clears it.
+- The privacy policy explains the Android QR scanner’s diagnostic data. Software license notices are available offline in Settings.
 
 ### Fixed
 

@@ -22,6 +22,7 @@ import {
   youtubeHoursPerDay,
   type ExternalChatPrefs,
   type ExternalKeyField,
+  type KickMute,
   type ExternalSourceId,
   type SendShortcuts,
 } from '../../../shared/external-chats';
@@ -55,7 +56,7 @@ const KICK_GUIDE: GuidePart[][] = [
     { b: 'Write to Chat feed' },
     ' and ',
     { b: 'Subscribe to events' },
-    '. To use /ban, /timeout and /unban in Kick chat, also tick the permission to ban users. “Read user information” is always on. Leave the rest off.',
+    ' for the app’s chat webhook. DGGr uses an app token for events. To use /ban, /timeout and /unban in Kick chat, also tick the permission to ban users. “Read user information” is always on. Leave the rest off.',
   ],
   [
     'Create the app. Copy its ',
@@ -195,6 +196,15 @@ export class OtherChatsSection {
   private saved = new Set<ExternalKeyField>();
   private readonly powerUser = h('input', { type: 'checkbox', name: 'app-powerUser' });
   private readonly details = h('div', { class: 'other-chats', hidden: true });
+  private readonly muteRows = h('div');
+  private readonly muteStatus = h('p', { class: 'muted small', role: 'status', hidden: true });
+  private readonly muteList = h(
+    'div',
+    { class: 'kick-mutes', hidden: true },
+    h('h5', null, 'Muted Kick senders on this device'),
+    this.muteRows,
+    this.muteStatus,
+  );
   private readonly showKick = h('input', { type: 'checkbox', name: 'app-kick-show' });
   private readonly showYouTube = h('input', { type: 'checkbox', name: 'app-youtube-show' });
   private readonly kickChannel = this.textInput('app-kick-channel', 'Channel name or kick.com link');
@@ -363,10 +373,32 @@ export class OtherChatsSection {
         h('span', null, 'Power user features: Kick and YouTube chat'),
       ),
       this.details,
+      this.muteList,
     );
   }
 
+  private showKickMutes(mutes: KickMute[]): void {
+    this.muteList.hidden = mutes.length === 0;
+    this.muteStatus.hidden = true;
+    const rows = mutes.map(({ id, name }) => {
+      const button = h(
+        'button',
+        { type: 'button', class: 'btn', dataset: { kickUnmute: String(id) }, 'aria-label': `Unmute ${name} in DGGr` },
+        'Unmute',
+      );
+      button.addEventListener('click', async () => {
+        if (!(await this.bridge.externalChats?.setKickMute(id, null))) {
+          this.muteStatus.textContent = 'Could not save this change.';
+          this.muteStatus.hidden = false;
+        }
+      });
+      return h('div', { class: 'setting' }, h('span', null, name), button);
+    });
+    this.muteRows.replaceChildren(...rows);
+  }
+
   apply(prefs: AppPrefs): void {
+    this.showKickMutes(prefs.kickMutes ?? []);
     this.prefs = prefs.externalChats ?? DEFAULT_EXTERNAL_CHATS;
     this.saved = new Set(prefs.externalKeysSaved ?? []);
     this.powerUser.checked = this.prefs.powerUser;

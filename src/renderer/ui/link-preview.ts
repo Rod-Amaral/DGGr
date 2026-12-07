@@ -16,10 +16,14 @@ export class LinkPreview {
   private tip: HTMLElement;
   private cache = new Map<string, Promise<HTMLElement | null>>();
   private current: HTMLAnchorElement | null = null;
+  private request = 0;
 
   constructor(private readonly chat: Chat) {
     this.tip = h('div', { class: 'link-preview-tip', hidden: true });
     chat.layout.root.append(this.tip);
+    chat.mainWindow.on('remove', () => {
+      if (this.current && !this.current.isConnected) this.leave();
+    });
     const output = chat.layout.outputFrame;
     // The official client fetches posts on hover. DGGr first shows a local per-post consent dialog.
     output.addEventListener('click', (event) => {
@@ -54,7 +58,7 @@ export class LinkPreview {
         const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a.externallink');
         if (!a || a === this.current) return;
         const target = this.target(a);
-        if (target && target.kind !== 'x') void this.enter(a, target);
+        if (target && target.kind !== 'x') this.enter(a, target);
       });
       output.addEventListener('mouseout', (e) => {
         const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a.externallink');
@@ -87,7 +91,7 @@ export class LinkPreview {
     const target = this.target(a);
     if (!target || target.kind === 'x') return;
     e.preventDefault();
-    void this.enter(a, target, true);
+    this.enter(a, target, true);
   }
 
   private offerXPost(link: HTMLAnchorElement, id: string): void {
@@ -118,10 +122,16 @@ export class LinkPreview {
       status,
       h('div', { class: 'btn-row' }, cancel, browser, load),
     );
+    const stopWatching = link.closest('.msg-source-kick')
+      ? this.chat.mainWindow.on('remove', () => {
+          if (!link.isConnected) dialog.close();
+        })
+      : undefined;
     dialog.addEventListener('keydown', (event) => event.stopPropagation());
     dialog.addEventListener(
       'close',
       () => {
+        stopWatching?.();
         dialog.remove();
         if (link.isConnected) link.focus({ preventScroll: true });
       },
@@ -176,11 +186,18 @@ export class LinkPreview {
     return h('div', { class: 'link-preview' }, await loadImage(value));
   }
 
-  private async enter(a: HTMLAnchorElement, target: InlinePreviewTarget, tapped = false): Promise<void> {
+  private enter(a: HTMLAnchorElement, target: InlinePreviewTarget, tapped = false): void {
     this.current = a;
     if (tapped) this.show(a, h('span', null, 'Loading preview…'));
-    const content = await this.build(target);
-    if (this.current !== a || !a.isConnected) return;
+    // A cached URL or a pending preview must not keep an expired Kick line or its DOM alive.
+    const preview = a.closest('.msg-source-kick') ? this.make(target).catch(() => null) : this.build(target);
+    void this.showPreview(++this.request, preview, tapped);
+  }
+
+  private async showPreview(request: number, preview: Promise<HTMLElement | null>, tapped: boolean): Promise<void> {
+    const content = await preview;
+    const a = this.current;
+    if (request !== this.request || !a?.isConnected) return;
     if (content) this.show(a, content.cloneNode(true));
     else if (tapped) this.show(a, h('span', null, 'Preview unavailable'));
   }
@@ -215,5 +232,6 @@ export class LinkPreview {
   private leave(): void {
     this.current = null;
     this.tip.hidden = true;
+    this.tip.replaceChildren();
   }
 }

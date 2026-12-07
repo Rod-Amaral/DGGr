@@ -22,7 +22,7 @@ final class DggWebsiteSession {
     private static final HttpUrl ACCOUNT_URL = HttpUrl.get(ORIGIN + "/api/chat/me");
     // Login-page navigation only. The chat HTTP proxy keeps its separate allowlist.
     private static final String[] PROVIDERS = {
-            "accounts.google.com", "twitch.tv", "kick.com", "reddit.com", "x.com", "twitter.com", "discord.com"
+            "twitch.tv", "kick.com", "reddit.com", "x.com", "twitter.com", "discord.com"
     };
     // RFC 6265 cookie octets. Reject values that cannot safely occur in a Cookie header.
     private static final Pattern COOKIE_VALUE = Pattern.compile(
@@ -34,6 +34,21 @@ final class DggWebsiteSession {
     private DggWebsiteSession(String sid, String rememberMe) {
         this.sid = sid;
         this.rememberMe = rememberMe;
+    }
+
+    static final String GOOGLE_HANDOFF = "dggr-login://google/";
+
+    static boolean googleLogin(String url) {
+        if (GOOGLE_HANDOFF.equals(url)) return true;
+        try {
+            URI uri = URI.create(url);
+            if (!("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme())) || uri.getHost() == null) return false;
+            String host = uri.getHost().toLowerCase(Locale.ROOT);
+            if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+            return host.equals("accounts.google.com") || host.endsWith(".accounts.google.com");
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     static String loginHost(String url) {

@@ -69,6 +69,7 @@ module.exports = function selftest(ctx) {
       });
     return;
   }
+  const apiFixtures = require('./test-external-chat-apis.cjs')();
   if (phase !== 'full') return restartPhase(ctx, phase);
 
   let finishFirstUpload;
@@ -1213,6 +1214,25 @@ module.exports = function selftest(ctx) {
       scrollback,
     );
 
+    // The website supplies a tag for this host. The installed client must use the sender's complete URL.
+    const postedAmazon = 'https://www.amazon.com/dp/B000?ref=a%20b&tag=author-20#reviews';
+    const amazonFrame = `MSG ${JSON.stringify({ ...user('AmazonPoster'), timestamp: Date.now(), data: postedAmazon })}`;
+    await R(`
+      const originalTags = c.config.amazonTags;
+      try {
+        c.config.amazonTags = { 'www.amazon.com': 'upstream-fixture-20' };
+        c.source.dispatchRaw(${JSON.stringify(amazonFrame)});
+      } finally {
+        c.config.amazonTags = originalTags;
+      }
+    `);
+    opened.length = 0;
+    await R("document.querySelector('[data-username=amazonposter] a.externallink').click();");
+    check(
+      'Amazon links open with the sender’s query, tag and fragment intact',
+      await waitFor(() => opened.includes(postedAmazon), 3000),
+    );
+
     // Links open in the system browser
     opened.length = 0;
     await R(
@@ -1330,6 +1350,10 @@ module.exports = function selftest(ctx) {
     await waitFor(
       () => R("return document.querySelector('[data-menu=settings] select[name=app-litterboxExpiry]').value === '24h'"),
       3000,
+    );
+    check(
+      'Settings opens the bundled DGGr and Chromium license texts',
+      await require('./test-software-notices.cjs')(R, waitFor, 'Chromium / Node.js'),
     );
     const expiryUi = await R(
       "const s = document.querySelector('[data-menu=settings] select[name=app-litterboxExpiry]'); return { value: s.value, shown: !s.closest('label').hidden, options: [...s.options].map((o) => o.value).join(',') }",
@@ -1845,7 +1869,13 @@ module.exports = function selftest(ctx) {
           settings().externalChats.powerUser === false,
         off,
       );
-      sendExternal({ source: 'kick', id: 'pu-0', user: { name: 'KickViewer' }, text: 'should not show' });
+      sendExternal({
+        source: 'kick',
+        channel: 'destiny',
+        id: 'pu-0',
+        user: { name: 'KickViewer' },
+        text: 'should not show',
+      });
       await wait(300);
       check(
         'power user: a Kick line is dropped while the feature is off',
@@ -1935,6 +1965,7 @@ module.exports = function selftest(ctx) {
             await R(`return ${inSettings('.other-chat[data-source=kick] .other-chats-connection')}.textContent`),
           ),
       );
+      await require('./test-kick-history.cjs')({ R, wc, check, waitFor, win });
       await R(`const i = ${inSettings('input[name=app-kick-channel]')}; i.value = 'https://kick.com/Destiny';
         i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); return true`);
       await waitFor(() => settings().externalChats.kick.channel === 'destiny', 3000);
@@ -1974,6 +2005,7 @@ module.exports = function selftest(ctx) {
         return true`);
       const kickLine = {
         source: 'kick',
+        channel: 'destiny',
         id: 'pu-1',
         channel: 'report-fixture',
         user: { name: 'KickViewer', color: '#53fc18' },
@@ -1984,11 +2016,18 @@ module.exports = function selftest(ctx) {
       sendExternal(kickLine); // the same message twice: shown once
       sendExternal({ source: 'youtube', id: 'pu-2', user: { name: 'YtViewer' }, text: 'hidden', timestamp: at + 2 });
       await wait(400);
+      const openedBeforeChannel = opened.length;
       const shown = await R(`const vis = (el) => !!el && getComputedStyle(el).display !== 'none';
         const ext = [...document.querySelectorAll('.chat-lines .msg-external')];
         const k = ext[0];
+        const channel = k?.querySelector('a.kick-channel-link');
+        const app = document.getElementById('app');
+        app.classList.remove('chat-multi-source');
+        const alwaysVisible = !!channel && channel.getClientRects().length > 0;
+        app.classList.add('chat-multi-source');
+        channel?.click();
         const d = [...document.querySelectorAll('.chat-lines .msg-user')].pop();
-        return { count: ext.length, source: k?.dataset.source, name: k?.querySelector('.user')?.textContent,
+        return { alwaysVisible, href:channel?.href, label:channel?.textContent, count: ext.length, source: k?.dataset.source, name: k?.querySelector('.user')?.textContent,
           color: k?.querySelector('.user')?.style.color, html: !!k?.querySelector('.text b'),
           text: k?.querySelector('.text')?.textContent, link: !!k?.querySelector('.text a.externallink'),
           kickIcon: vis(k?.querySelector('.source-icon-kick')), dggIcon: vis(d?.querySelector('.source-icon-dgg')),
@@ -2004,6 +2043,10 @@ module.exports = function selftest(ctx) {
           shown.text.includes('<b>not bold</b>') &&
           shown.link &&
           shown.kickIcon &&
+          shown.alwaysVisible &&
+          shown.href === 'https://kick.com/destiny' &&
+          shown.label.includes('Kick/destiny') &&
+          (await waitFor(() => opened.slice(openedBeforeChannel).includes('https://kick.com/destiny'), 3000)) &&
           shown.multi,
         shown,
       );
@@ -2048,6 +2091,7 @@ module.exports = function selftest(ctx) {
       // in text; a marked word with a bad id, or a word that's only text, stays text.
       sendExternal({
         source: 'kick',
+        channel: 'destiny',
         id: 'pu-emotes',
         user: { name: 'KickViewer', color: '#53fc18' },
         text: 'nice KEKW KEKW Evil KEKWNOT',
@@ -2101,8 +2145,7 @@ module.exports = function selftest(ctx) {
       );
       await shot(wc, '6c-power-user-lines');
 
-      // The real YouTube reader with a fake key: Google refuses it, and DGGr says so
-      // in Settings and in the chat instead of retrying (nothing else is sent).
+      // A local Google API response rejects the fake key. The real reader reports it in Settings and chat.
       check(
         'power user: a fake YouTube key is saved',
         await R("return await window.dggDesktop.externalChats.setKey('youtubeApiKey', 'selftest-not-a-real-key')"),
@@ -2129,13 +2172,14 @@ module.exports = function selftest(ctx) {
       check(
         'power user: YouTube with a rejected key reports it in Settings and the chat, and stops',
         refused &&
+          apiFixtures.googleRejections > 0 &&
           refusedUi.chatLine &&
           refusedUi.state === 'error' &&
           /API key/.test(refusedUi.text) &&
           refusedUi.poll === '30',
         refusedUi,
       );
-      // The real Kick reader with fake app keys: Kick refuses them and DGGr says so.
+      // The local Kick API fixture rejects the fake app keys. DGGr runs the real reader and local webhook listener.
       // The local webhook listener is up meanwhile and refuses an unsigned delivery.
       check(
         'power user: a fake Kick client secret is saved',
@@ -2181,6 +2225,7 @@ module.exports = function selftest(ctx) {
       check(
         'power user: Kick with refused keys reports it in the chat; the listener refuses unsigned deliveries',
         kickRefused &&
+          apiFixtures.kickRejections > 0 &&
           unsigned === 401 &&
           (await R(
             'return c.mainWindow.messages.some((m) => /^Kick chat: Kick didn’t accept your client ID or secret/.test(m.message))',
@@ -2226,6 +2271,7 @@ module.exports = function selftest(ctx) {
           authParams.get('redirect_uri') === 'http://localhost:47821/callback' &&
           authParams.get('code_challenge_method') === 'S256' &&
           (authParams.get('scope') ?? '').includes('chat:write') &&
+          !(authParams.get('scope') ?? '').split(' ').includes('events:subscribe') &&
           cancelled === 200 &&
           /cancelled/.test(signInUi.status) &&
           /Not signed in/.test(signInUi.account) &&
@@ -2271,6 +2317,7 @@ module.exports = function selftest(ctx) {
           /still waiting for your browser/i.test(overlappingSignIns[1]?.error) &&
           overlappingSignIns[2] === true,
       );
+      await require('./test-kick-authorization.cjs')({ R, opened, check, waitFor, apiFixtures });
       await R("document.querySelector('[data-tool=settings]').click(); return true");
 
       // Sending, with a signed-in state simulated in the page and a stub that records what
@@ -2282,7 +2329,7 @@ module.exports = function selftest(ctx) {
         let targetWrites = 0;
         c.bridge = { ...realBridge, prefs: { ...realBridge.prefs, setExternalChats: () => { targetWrites++; } }, externalChats: { ...realBridge.externalChats,
           moderate: async (source, line) => { moderated.push([source, line]); return { ok: true, info: 'Banned troll on Kick.' }; },
-          send: async (source, text) => { sent.push([source, text]); return { ok: true, message: { source, id: 'sent-' + sent.length, user: { name: 'Me', color: null }, text, timestamp: Date.now() } }; } } };
+          send: async (source, text) => { sent.push([source, text]); return { ok: true, message: { source, channel: 'destiny', id: 'sent-' + sent.length, user: { name: 'Me', color: null }, text, timestamp: Date.now() } }; } } };
         const prefs = await realBridge.prefs.get();
         const shownPrefs = { ...prefs, externalChats: { ...prefs.externalChats, powerUser: true,
           kick: { ...prefs.externalChats.kick, show: true, send: true }, sendTarget: 'dgg' }, externalAccounts: { kick: 'Me' } };
@@ -2318,14 +2365,12 @@ module.exports = function selftest(ctx) {
         const moderation = { modSent, moderated, modInfo, blockedHint, mainRefuses, ytTarget, ytSent, ytBlocked, ytHint, ytMainRefuses, backTo: c.sendTarget() };
         key(true);
         const afterAll = { target: c.sendTarget(), icon: document.querySelector('#chat-input-wrap .send-target img')?.getAttribute('src') };
-        // "All" while not logged in to destiny.gg: Kick's line is the one line, with DGGr's icon,
-        // and the copy read back from Kick is hidden.
+        // A Kick-only delivery of an “All” send has the same Kick attribution as a direct send.
         c.send('hello all');
         await new Promise((r) => setTimeout(r, 100));
         const allFirst = c.mainWindow.messages.find((m) => m.md5 === 'kick:sent-3');
-        const readBack = c.addExternalMessage({ source: 'kick', id: 'sent-3', user: { name: 'Me' }, text: 'hello all', timestamp: Date.now() });
-        // "All" with destiny.gg (logged in simulated; its send is stubbed): destiny.gg's line is the
-        // one line, and Kick's copy doesn't show.
+        const readBack = c.addExternalMessage({ source: 'kick', channel: 'destiny', id: 'sent-3', user: { name: 'Me' }, text: 'hello all', timestamp: Date.now() });
+        // With destiny.gg also signed in, both deliveries have their own entries.
         const realSend = c.source.send, realConnected = c.source.isConnected;
         c.source.send = () => true;
         c.source.isConnected = () => true;
@@ -2336,7 +2381,7 @@ module.exports = function selftest(ctx) {
           c.send('hello everyone');
           await new Promise((r) => setTimeout(r, 100));
           allDgg = c.mainWindow.messages.filter((m) => m.message === 'hello everyone');
-          kickCopy = c.addExternalMessage({ source: 'kick', id: 'sent-4', user: { name: 'Me' }, text: 'hello everyone', timestamp: Date.now() });
+          kickCopy = c.addExternalMessage({ source: 'kick', channel: 'destiny', id: 'sent-4', user: { name: 'Me' }, text: 'hello everyone', timestamp: Date.now() });
           const frames = [];
           c.source.send = (event, data) => { frames.push({ event, ...data }); return true; };
           c.api.inbox = async () => [];
@@ -2369,11 +2414,11 @@ module.exports = function selftest(ctx) {
           c.setUser(null);
         }
         const merged = {
-          firstAll: !!allFirst?.allChats && !!allFirst.el.querySelector('img.source-icon-all'),
+          firstAll: allFirst?.el.querySelector('a.kick-channel-link')?.href === 'https://kick.com/destiny',
           readBackHidden: readBack === false,
-          dggLines: allDgg.length,
-          dggAll: allDgg.every((m) => m.allChats && m.el.querySelector('img.source-icon-all')),
-          kickCopyHidden: kickCopy === false,
+          dggLines: allDgg.filter(m => m.type === 'USER' && m.allChats && m.el.querySelector('img.source-icon-all')).length,
+          kickLines: allDgg.filter(m => m.md5 === 'kick:sent-4' && m.el.querySelector('a.kick-channel-link')?.href === 'https://kick.com/destiny').length,
+          kickCopyHidden: kickCopy === false && ![...c.mergedExternal].some(id => id.startsWith('kick:')),
           sentToKick: sent.map((x) => x[1]),
         };
         key(true);
@@ -2405,7 +2450,7 @@ module.exports = function selftest(ctx) {
         sendUi.moderation,
       );
       check(
-        'power user: the target icon, Ctrl+. and Ctrl+Shift+. pick where messages go; Kick gets plain lines, commands stay on destiny.gg; “All” shows one line with DGGr’s icon',
+        'power user: the target icon, Ctrl+. and Ctrl+Shift+. pick where messages go; Kick gets plain lines, commands stay on destiny.gg; “All” keeps the Kick post separately attributed',
         sendUi.before.visible &&
           sendUi.before.target === 'dgg' &&
           sendUi.afterNext === 'kick' &&
@@ -2422,7 +2467,7 @@ module.exports = function selftest(ctx) {
           sendUi.merged.firstAll &&
           sendUi.merged.readBackHidden &&
           sendUi.merged.dggLines === 1 &&
-          sendUi.merged.dggAll &&
+          sendUi.merged.kickLines === 1 &&
           sendUi.merged.kickCopyHidden &&
           sendUi.merged.sentToKick.includes('hello everyone') &&
           sendUi.hiddenAgain,
@@ -2608,7 +2653,7 @@ module.exports = function selftest(ctx) {
     check(
       'OAuth provider page stays inside the login window',
       /twitch\.tv/.test(lw.webContents.getURL()) && loginFlow.get(lw.webContents.id) === true,
-      lw.webContents.getURL().slice(0, 60),
+      new URL(lw.webContents.getURL()).hostname,
     );
     await waitFor(() => prompts.length > 0, 5000);
     check(
@@ -2619,10 +2664,82 @@ module.exports = function selftest(ctx) {
     await shot(lw.webContents, '6-login');
     lw.close();
 
-    // Google, Kick and X block embedded sign-in too: the same offer, named for them.
+    // The DGG form, a provider redirect, a popup and a subframe must all restart Google sign-in
+    // at a fresh DGG URL. The OS browser is stubbed; no test signs in or receives a browser session.
+    const googlePage = 'https://accounts.google.com/o/oauth2/v2/auth?state=dggr-fixture';
+    const savedBeforeGoogle = await R('return await window.dggDesktop.auth.savedLogin()');
+    let embeddedGoogleRequests = 0;
+    const googleSession = dggSession();
+    googleSession.webRequest.onSendHeaders({ urls: ['https://accounts.google.com/*'] }, () => embeddedGoogleRequests++);
+    const redirectServer = require('node:http').createServer((_request, response) => {
+      response.writeHead(302, { Location: googlePage }).end();
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        redirectServer.once('error', reject);
+        redirectServer.listen(0, '127.0.0.1', resolve);
+      });
+      const exerciseGoogle = async (label, action) => {
+        await waitFor(() => !getLoginWindow(), 5000);
+        openLoginWindow();
+        const win = getLoginWindow();
+        const start = opened.length;
+        if (label === 'provider selection') {
+          await waitFor(
+            () =>
+              win.webContents.executeJavaScript("!!document.querySelector('button[name=authProvider][value=google]')"),
+            20000,
+          );
+        } else {
+          await win.webContents.loadURL('data:text/html,<body>Guest sign-in test</body>');
+        }
+        if (label === 'redirect') {
+          void win.webContents.loadURL(`http://127.0.0.1:${redirectServer.address().port}/`).catch(() => {});
+        } else {
+          await win.webContents.executeJavaScript(`setTimeout(() => { ${action} }, 0); true`);
+        }
+        const handedOff = await waitFor(() => !!getCookieWindow() && !getLoginWindow() && opened.length > start, 7000);
+        const importer = getCookieWindow();
+        const choices =
+          importer &&
+          (await waitFor(
+            () =>
+              importer.webContents.executeJavaScript(
+                "document.getElementById('google-methods')?.hidden === false && !document.getElementById('key-fields').hidden && (document.getElementById('use-cookies').click(), !document.getElementById('cookie-fields').hidden)",
+              ),
+            5000,
+          ));
+        check(
+          `Google ${label} opens a fresh browser sign-in and local import`,
+          handedOff &&
+            choices &&
+            opened.length === start + 1 &&
+            opened[start] === 'https://www.destiny.gg/login?follow=%2Fprofile' &&
+            embeddedGoogleRequests === 0 &&
+            (await R('return await window.dggDesktop.auth.savedLogin()')) === savedBeforeGoogle,
+        );
+        if (importer && !importer.isDestroyed()) importer.close();
+        if (!win.isDestroyed()) win.close();
+      };
+      await exerciseGoogle(
+        'provider selection',
+        "document.querySelector('button[name=authProvider][value=google]').click()",
+      );
+      await exerciseGoogle('redirect');
+      await exerciseGoogle('navigation', `location.assign(${JSON.stringify(googlePage)})`);
+      await exerciseGoogle('popup', `window.open(${JSON.stringify(googlePage)})`);
+      await exerciseGoogle(
+        'subframe',
+        `const frame = document.createElement('iframe'); frame.src = ${JSON.stringify(googlePage)}; document.body.append(frame)`,
+      );
+    } finally {
+      redirectServer.close();
+      googleSession.webRequest.onSendHeaders(null);
+    }
+
+    // Kick and X still offer their embedded sign-in prompt.
     // Only their sign-in page is opened; nothing is typed or submitted.
     for (const [value, name, host] of [
-      ['google', 'Google', /accounts\.google\.com/],
       ['kick', 'Kick', /kick\.com/],
       ['twitter', 'X', /(^|\.|\/)(x|twitter)\.com/],
     ]) {
@@ -2643,7 +2760,7 @@ module.exports = function selftest(ctx) {
         prompts.length === before + 1 &&
           new RegExp(`${name} usually refuses`).test(prompts[before]) &&
           host.test(pw.webContents.getURL()),
-        { prompts: prompts.slice(before), url: pw.webContents.getURL().slice(0, 60) },
+        { prompts: prompts.slice(before), host: new URL(pw.webContents.getURL()).hostname },
       );
       pw.close();
     }
@@ -4058,6 +4175,7 @@ function restartPhase(ctx, phase) {
           settings().notifyWhispers === false,
         5000,
       );
+      await require('./test-kick-mutes.cjs').prepare({ R, check, waitFor, settingsOnDisk });
       const onDisk = settingsOnDisk();
       check(
         'changed preferences are written to disk at once',
@@ -4250,6 +4368,9 @@ function restartPhase(ctx, phase) {
       await reopened[1].webContents.executeJavaScript(`(() => { const c = window.__dggChat;
         return c.isExtraWindow && c.settings.get('showtime') === true && c.skins.active.id === ${JSON.stringify(settings().skin)}; })()`),
     );
+    const otherR = (code) =>
+      reopened[1].webContents.executeJavaScript(`(async () => { const c = window.__dggChat; ${code} })()`);
+    await require('./test-kick-mutes.cjs').verify({ R, otherR, check, waitFor, deliver: ctx.deliverExternalMessages });
     reopened[1]?.close();
     await waitFor(() => getChatWindows().length === 1, 3000);
     check('closing it removes it from the saved set at once', windowsOnDisk()?.length === 0);

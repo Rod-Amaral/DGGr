@@ -322,6 +322,7 @@ export class Chat implements RenderContext {
     this.bridge.prefs.onChanged((p) => this.applyAppPrefs(p));
     // Power-user chats (Kick, YouTube): their lines come from the main process.
     this.bridge.externalChats?.onMessage((m) => this.addExternalMessage(m));
+    this.bridge.externalChats?.onKickHistory((action) => this.pruneKickHistory(action === 'clear'));
     this.bridge.externalChats?.onStatus((st) => this.onExternalStatus(st));
     this.bridge.auth.onChanged(() => {
       this.settingsSync.pause();
@@ -463,7 +464,14 @@ export class Chat implements RenderContext {
     this.layout.root.classList.toggle('emotes-as-text', prefs.emotesAsText === true);
     this.pasteUploadOn = prefs.pasteUpload === true;
     this.uploadSite = uploadHost(prefs.uploadHost);
-    this.externalChats = prefs.externalChats ?? DEFAULT_EXTERNAL_CHATS;
+    const nextChats = prefs.externalChats ?? DEFAULT_EXTERNAL_CHATS;
+    const mutes = prefs.kickMutes ?? [];
+    const addedMute = mutes.some((mute) => !this.kickMutedIds.has(mute.id));
+    this.kickMutedIds = new Set(mutes.map((mute) => mute.id));
+    const stoppedKick =
+      this.externalChats.powerUser && this.externalChats.kick.show && !(nextChats.powerUser && nextChats.kick.show);
+    if (stoppedKick || addedMute) this.pruneKickHistory(stoppedKick);
+    this.externalChats = nextChats;
     this.signedIn = EXTERNAL_SOURCES.filter((s) => prefs.externalAccounts?.[s] !== undefined);
     // The source icon in front of each line only shows while more than one chat is on.
     this.layout.root.classList.toggle('chat-multi-source', shownSources(this.externalChats).length > 1);
@@ -530,9 +538,8 @@ export class Chat implements RenderContext {
     }
   }
 
-  // "All" shows one line per message, not one per chat (with DGGr's icon):
-  // - destiny.gg's own line is that line, found by its text for a short while;
-  // - Kick's and YouTube's copies are hidden by id, both the instant one and the one read back.
+  // "All" marks the destiny.gg echo for a short time and merges YouTube copies by id.
+  // Kick posts keep their own attributed entry, even when sent alongside a destiny.gg post.
   private allSends: { text: string; until: number }[] = [];
   private mergedExternal = new Set<string>();
 
@@ -549,11 +556,12 @@ export class Chat implements RenderContext {
 
   /**
    * Sends a line to Kick and/or YouTube; shows it at once, or says what went wrong.
-   * `all`: part of "All" ('dgg': destiny.gg shows the one line; 'first': the first chat that takes it does).
+   * For YouTube, 'dgg' merges its copy with destiny.gg and 'first' allows a local echo. Kick always has its own row.
    */
   private async sendExternal(sources: ExternalSourceId[], text: string, all?: 'dgg' | 'first'): Promise<void> {
     const api = this.bridge.externalChats;
     if (!api) return;
+    const kickGeneration = this.kickHistoryGeneration;
     let shown = false;
     await Promise.all(
       sources.map(async (source) => {
@@ -561,8 +569,9 @@ export class Chat implements RenderContext {
         if (result.ok) {
           const message = 'message' in result ? result.message : null;
           if (!message) return;
-          if (!all) {
-            this.addExternalMessage(message, true);
+          if (!all || source === 'kick') {
+            if (source !== 'kick' || kickGeneration === this.kickHistoryGeneration)
+              this.addExternalMessage(message, true);
             return;
           }
           if (all === 'first' && !shown && shownSources(this.externalChats).includes(message.source)) {
@@ -615,12 +624,47 @@ export class Chat implements RenderContext {
   addExternalMessage(raw: unknown, own = false): boolean {
     const message: ExternalChatMessage | null = normalizeExternalMessage(raw);
     if (!message || !shownSources(this.externalChats).includes(message.source)) return false;
-    // Already shown as the one line of a message sent to all chats.
+    // A YouTube copy may already be represented by an “All” echo.
     if (this.mergedExternal.has(`${message.source}:${message.id}`)) return false;
+    if (message.source === 'kick' && (!message.channel || this.kickMutedIds.has(message.user.id ?? 0))) return false;
     const line = new ExternalMessage(message);
+    if (line.kickExpiry !== null) {
+      if (this.mainWindow.containsMessage(line)) return false;
+      if (line.kickExpiry <= Date.now()) return false;
+      this.scheduleKickExpiry(line.kickExpiry);
+    }
     line.isown = own;
     this.addMessage(line, this.mainWindow);
     return true;
+  }
+
+  private kickMutedIds = new Set<number>();
+  private kickHistoryGeneration = 0;
+  private kickTimer: ReturnType<typeof setTimeout> | null = null;
+  private nextKickExpiry = Infinity;
+
+  private scheduleKickExpiry(deadline: number): void {
+    if (deadline >= this.nextKickExpiry) return;
+    if (this.kickTimer !== null) clearTimeout(this.kickTimer);
+    this.nextKickExpiry = deadline;
+    this.kickTimer = setTimeout(() => this.pruneKickHistory(false), Math.max(0, deadline - Date.now()));
+  }
+
+  private pruneKickHistory(clear: boolean): void {
+    if (clear) this.kickHistoryGeneration++;
+    if (this.kickTimer !== null) clearTimeout(this.kickTimer);
+    this.kickTimer = null;
+    this.nextKickExpiry = Infinity;
+    const now = Date.now();
+    const removed = new Set<ChatMessage>();
+    let next = Infinity;
+    for (const line of this.mainWindow.messages) {
+      if (!(line instanceof ExternalMessage) || line.kickExpiry === null) continue;
+      if (clear || line.kickExpiry <= now || this.kickMutedIds.has(line.external.user.id ?? 0)) removed.add(line);
+      else next = Math.min(next, line.kickExpiry);
+    }
+    this.mainWindow.removeMessages(removed);
+    this.scheduleKickExpiry(next);
   }
 
   /** The skin in use changed its emotes. */

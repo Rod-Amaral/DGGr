@@ -431,6 +431,26 @@ a {
   vertical-align: middle;
   object-fit: contain;
 }
+/* Keep the action out of the reading line until its row is hovered or the button has keyboard focus. */
+.kick-mute {
+  margin-inline-start: 0.45em;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85em;
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .msg-source-kick:not(:hover):not(:focus-within) .kick-mute {
+    opacity: 0;
+  }
+}
+.kick-channel-link {
+  color: inherit;
+  text-decoration: underline;
+}
 .source-icon {
   display: none;
 }

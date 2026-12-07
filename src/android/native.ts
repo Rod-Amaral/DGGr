@@ -9,6 +9,7 @@ import type { LitterboxExpiry } from '../shared/uploads';
 
 export interface WebsiteLoginResult {
   ok: boolean;
+  browserLogin?: boolean;
   cancelled?: boolean;
   error?: string;
 }

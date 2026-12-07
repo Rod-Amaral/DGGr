@@ -1,0 +1,78 @@
+// Attach the notices generated from each variant's packaged runtime dependencies to that variant's assets.
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import java.nio.charset.StandardCharsets
+import java.util.zip.ZipInputStream
+
+abstract class GenerateSoftwareNotices extends DefaultTask {
+    @OutputDirectory abstract DirectoryProperty getOutputDirectory()
+}
+
+def scanNotices
+scanNotices = { InputStream stream, String artifact, Set componentTexts, Map googleTexts ->
+    Map entries = [:]
+    new ZipInputStream(stream).withCloseable { zip ->
+        for (def entry = zip.nextEntry; entry != null; entry = zip.nextEntry) {
+            def name = entry.name
+            if (entry.directory) continue
+            if (name == 'classes.jar' || (name ==~ /libs\/[^\/]+\.jar/)) {
+                scanNotices(new ByteArrayInputStream(zip.readAllBytes()), artifact, componentTexts, googleTexts)
+            } else if (name == 'third_party_licenses.json' || name == 'third_party_licenses.txt') {
+                entries[name] = zip.readAllBytes()
+            } else if (name.tokenize('/').last() ==~ /(?i)(license|licence|notice|copyright|copying)([.-].*)?/) {
+                componentTexts.add(new String(zip.readAllBytes(), StandardCharsets.UTF_8))
+            }
+        }
+    }
+    if (!entries.isEmpty()) {
+        byte[] text = entries['third_party_licenses.txt']
+        byte[] index = entries['third_party_licenses.json']
+        if (text == null || index == null) throw new GradleException("Incomplete upstream license table in ${artifact}")
+        new JsonSlurper().parse(index).each { label, range ->
+            int start = range.start, length = range.length
+            if (start < 0 || length <= 0 || start > text.length - length) {
+                throw new GradleException("Invalid upstream license table in ${artifact}: ${label}")
+            }
+            def license = new String(text, start, length, StandardCharsets.UTF_8)
+            googleTexts.computeIfAbsent(label) { new LinkedHashSet() }.add(license)
+        }
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def runtime = configurations.named(variant.name + 'RuntimeClasspath')
+    def artifacts = runtime.get().incoming.artifactView {
+        componentFilter { it instanceof ModuleComponentIdentifier }
+    }.artifacts.resolvedArtifacts
+    def noticesDir = rootProject.file('../build/notices')
+    def generator = tasks.register("generate${variant.name.capitalize()}SoftwareNotices", GenerateSoftwareNotices) {
+        outputDirectory.set(layout.buildDirectory.dir("generated/software-notices/${variant.name}"))
+        inputs.dir(noticesDir)
+        inputs.files(artifacts.map { it.collect { a -> a.file } }).withPathSensitivity(PathSensitivity.NAME_ONLY)
+        inputs.property('components', artifacts.map { it.collect { a -> a.id.componentIdentifier.displayName }.sort() })
+        doLast {
+            def declarations = new JsonSlurper().parse(new File(noticesDir, 'android-runtime.json'))
+            def entries = []
+            def googleTexts = new TreeMap()
+            artifacts.get().sort { it.id.componentIdentifier.displayName }.each { artifact ->
+                String id = artifact.id.componentIdentifier.displayName
+                def license = declarations.find { name, coordinates -> coordinates.contains(id) }?.key
+                if (!license) throw new GradleException("Review the upstream license for ${id} in build/notices/android-runtime.json")
+                def texts = new LinkedHashSet()
+                if (license == 'Apache-2.0') texts.add('Apache License 2.0. The complete terms are under Apache License 2.0 in this list.')
+                else texts.add(license)
+                artifact.file.withInputStream { input -> scanNotices(input, id, texts, googleTexts) }
+                if (id.startsWith('org.apache.cordova:framework:')) texts.add(new File(noticesDir, 'cordova-android-NOTICE.txt').getText('UTF-8'))
+                entries.add([id, texts.join('\n\n')])
+            }
+            entries.add(['Apache License 2.0', new File(noticesDir, 'Apache-2.0.txt').getText('UTF-8')])
+            entries.add(['Public Suffix List / Mozilla Public License 2.0', new File(noticesDir, 'MPL-2.0.txt').getText('UTF-8')])
+            googleTexts.each { label, texts -> entries.add(['Google library notices / ' + label, texts.join('\n\n')]) }
+            def file = new File(outputDirectory.get().asFile, 'public/android-notices.js')
+            file.parentFile.mkdirs()
+            file.setText('document.currentScript.dispatchEvent(new CustomEvent("notices",{detail:' + JsonOutput.toJson(entries) + '}));\n', 'UTF-8')
+        }
+    }
+    variant.sources.assets.addGeneratedSourceDirectory(generator) { it.outputDirectory }
+}

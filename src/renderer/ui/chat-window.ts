@@ -131,15 +131,23 @@ export class ChatWindow extends Emitter<{ show: undefined; hide: undefined; remo
     if (!last) return;
     last.remove();
     this.messages.pop();
+    this.kept = this.kept.filter((message) => message !== last);
     this.lastmessage = this.messages[this.messages.length - 1] ?? null;
     this.emit('remove', [last]);
   }
 
   removeMessage(message: ChatMessage): void {
-    message.remove();
-    this.messages = this.messages.filter((m) => m !== message);
-    this.lastmessage = this.messages[this.messages.length - 1] ?? null;
-    this.emit('remove', [message]);
+    this.removeMessages(new Set([message]));
+  }
+
+  /** Expiration and disconnection also release any reference held for notification navigation. */
+  removeMessages(removed: ReadonlySet<ChatMessage>): void {
+    if (!removed.size) return;
+    this.messages = this.messages.filter((message) => !removed.has(message));
+    this.kept = this.kept.filter((message) => !removed.has(message));
+    this.lastmessage = this.messages.at(-1) ?? null;
+    for (const message of removed) message.remove();
+    this.emit('remove', [...removed]);
   }
 
   update(forcePin = false): void {

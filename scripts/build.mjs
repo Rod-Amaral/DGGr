@@ -1,5 +1,6 @@
 // Bundles the main process, preloads and renderer into dist-app/.
 import { build } from 'esbuild';
+import { writeSoftwareNotices } from './software-notices.mjs';
 import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,7 @@ mkdirSync(out, { recursive: true });
 
 const common = {
   bundle: true,
+  metafile: true,
   sourcemap: dev ? 'inline' : false,
   minify: false,
   legalComments: 'none',
@@ -20,7 +22,7 @@ const common = {
   define: { 'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production') },
 };
 
-await Promise.all([
+const bundles = await Promise.all([
   build({
     ...common,
     entryPoints: {
@@ -65,4 +67,5 @@ cpSync(join(root, 'build/icon.png'), join(out, 'icon.png'));
 mkdirSync(join(out, 'renderer/assets'), { recursive: true });
 cpSync(join(root, 'build/icon.png'), join(out, 'renderer/assets/icon.png'));
 
+writeSoftwareNotices(root, join(out, 'renderer'), 'desktop', bundles);
 console.log('built dist-app/');

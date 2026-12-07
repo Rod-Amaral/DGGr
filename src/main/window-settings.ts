@@ -1,11 +1,12 @@
 import { isReleaseTag } from '../renderer/core/releases';
-import { DEFAULT_EXTERNAL_CHATS, parseExternalChats } from '../shared/external-chats';
+import { DEFAULT_EXTERNAL_CHATS, parseExternalChats, parseKickMutes, type KickMute } from '../shared/external-chats';
 import type { AppPrefs } from '../shared/ipc';
 import { SKIN_ID_RE } from '../shared/skin-files';
 import { DEFAULT_LITTERBOX_EXPIRY, DEFAULT_UPLOAD_HOST, litterboxExpiry, uploadHost } from '../shared/uploads';
 import { parseExtraWindows, type WindowState } from './window-set';
 
 export interface WindowSettings extends Omit<AppPrefs, 'canStartAtLogin' | 'externalKeysSaved' | 'externalAccounts'> {
+  kickMutes: KickMute[];
   /** The first chat window's position and size. */
   bounds: { x?: number; y?: number; width: number; height: number };
   maximized: boolean;
@@ -39,6 +40,7 @@ export const DEFAULT_SETTINGS: WindowSettings = {
   pasteUpload: false,
   releaseNotified: '',
   externalChats: DEFAULT_EXTERNAL_CHATS,
+  kickMutes: [],
 };
 
 function record(value: unknown): Record<string, unknown> {
@@ -89,5 +91,6 @@ export function parseWindowSettings(json = '{}'): WindowSettings {
   settings.litterboxExpiry = litterboxExpiry(saved.litterboxExpiry);
   settings.extraWindows = parseExtraWindows(saved.extraWindows);
   settings.externalChats = parseExternalChats(saved.externalChats);
+  settings.kickMutes = parseKickMutes(saved.kickMutes);
   return settings;
 }

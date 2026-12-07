@@ -120,7 +120,11 @@ export function kickMessage(payload: unknown): { broadcasterId: number | null; m
       source: 'kick',
       id: p.message_id,
       channel: broadcaster.channel_slug,
-      user: { name: sender.username, color: typeof color === 'string' ? color : null },
+      user: {
+        id: sender.is_anonymous === true ? undefined : sender.user_id,
+        name: sender.username,
+        color: typeof color === 'string' ? color : null,
+      },
       text: typeof p.content === 'string' ? kickText(p.content) : '',
       emotes: typeof p.content === 'string' ? kickEmotes(p.content) : [],
       timestamp: Number.isFinite(created) ? created : undefined,
@@ -167,6 +171,12 @@ export class KickChatReader {
   /** The channel being read, once looked up (sending goes to the same one). */
   get broadcaster(): number | null {
     return this.options ? this.broadcasterId : null;
+  }
+
+  /** Snapshot these together so a channel change cannot relabel a pending sent message. */
+  get destination(): { id: number; channel: string } | null {
+    if (!this.options || this.broadcasterId === null) return null;
+    return { id: this.broadcasterId, channel: this.options.channel };
   }
 
   start(options: KickStart): void {
@@ -221,6 +231,7 @@ export class KickChatReader {
       this.hintTimer = null;
       this.status('live', `Receiving the chat of ${this.options.channel} on Kick.`);
     }
+    message.channel ??= this.options.channel;
     this.deps.onMessages([message]);
     return 200;
   }

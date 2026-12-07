@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import WebSocket from 'ws';
 import testMessageReport from './test-message-report.cjs';
 import checkXPostConsent from './test-x-post-consent.cjs';
+import checkSoftwareNotices from './test-software-notices.cjs';
 import animations from '../test/fixtures/animated-backgrounds.json' with { type: 'json' };
 import chatGptSkins from '../test/fixtures/chatgpt-skins.json' with { type: 'json' };
 
@@ -129,8 +130,7 @@ async function connectPage() {
 }
 
 /** Runs an async function body in the page; `c` is the chat, `b` the bridge. Times out after 15 s. */
-function evaluate(body, timeout = 15000) {
-  const socket = ws;
+function evaluate(body, timeout = 15000, socket = ws) {
   if (socket?.readyState !== WebSocket.OPEN) return Promise.reject(new Error('page did not answer'));
   const id = ++msgId;
   const expression = `(async () => { const c = window.__dggChat; const b = window.dggDesktop; ${body} })()`;
@@ -212,17 +212,17 @@ async function R(body) {
 }
 
 /** Send one Android Back only while the intended layer owns the foreground. */
-async function pressBack(before, after) {
+async function pressBack(before, after, timeout = 6000) {
   const ready = await waitFor(
     async () =>
       resumed() &&
-      (await evaluate(`return document.hasFocus() && typeof window.__dggBack === 'function' && (${before});`, 2000)),
-    5000,
+      (await evaluate(`return document.hasFocus() && typeof window.__dggBack === 'function' && (${before});`, 5000)),
+    timeout,
   );
   if (!ready) return false;
   shell('input keyevent KEYCODE_BACK');
   // A second key can close another layer or leave DGGr if the first key already worked.
-  return waitFor(async () => resumed() && (await evaluate(`return ${after};`, 2000)), 6000);
+  return waitFor(async () => resumed() && (await evaluate(`return ${after};`, 5000)), timeout);
 }
 
 const user = (nick, extra = {}) =>
@@ -359,6 +359,14 @@ async function main() {
     previewTaps,
   );
 
+  const postedAmazon = 'https://www.amazon.co.uk/dp/B000?ref=a%20b&tag=author-21#reviews';
+  await inject(`MSG ${user('AmazonPoster', { data: postedAmazon })}`);
+  check(
+    'Amazon chat links preserve the posted address',
+    (await R("return c.layout.outputFrame.querySelector('[data-username=amazonposter] a.externallink')?.href;")) ===
+      postedAmazon,
+  );
+
   // A simulated login (local only), so mentions are highlighted like for a real user.
   await R(
     "c.setUser({ nick: 'AndroidTester', roles: ['USER'], features: [], createdDate: '2020-01-01T00:00:00Z' }); c.applySettings(false); return true",
@@ -377,9 +385,11 @@ async function main() {
   const noDialog =
     "!c.updates.dialogOpen && c.layout.loginScreen.hidden && !document.querySelector('.android-login-sheet')";
   await R("c.menus.get('emotes').show(); return true");
+  // Rendering the full emote grid on a software-rendered emulator can briefly delay WebView and Back events.
+  const emoteUiTimeout = 30000;
   const emotesReady = await waitFor(
-    () => evaluate(`return ${emoteSheet} && !!document.querySelector('[data-menu=emotes] .emote-item .emote');`, 2000),
-    5000,
+    () => evaluate(`return ${emoteSheet} && !!document.querySelector('[data-menu=emotes] .emote-item .emote');`, 5000),
+    emoteUiTimeout,
   );
   if (!emotesReady) throw new Error('The emote sheet did not open with an emote to preview');
   const previewOpen = await R(`
@@ -389,12 +399,17 @@ async function main() {
   `);
   const previewClosed =
     previewOpen &&
-    (await pressBack(`${emotePreview} && ${emoteSheet} && ${noDialog}`, `!${emotePreview} && ${emoteSheet}`));
+    (await pressBack(
+      `${emotePreview} && ${emoteSheet} && ${noDialog}`,
+      `!${emotePreview} && ${emoteSheet}`,
+      emoteUiTimeout,
+    ));
   check('back closes the emote preview and keeps its sheet open', previewClosed, { previewOpen });
   if (!previewClosed) throw new Error('Back did not leave the emote sheet open with its preview closed');
   const sheetClosed = await pressBack(
     `!${emotePreview} && ${emoteSheet} && ${noDialog}`,
     `!${emotePreview} && !${emoteSheet}`,
+    emoteUiTimeout,
   );
   check('back closes the emote sheet and keeps the app open', sheetClosed);
   if (!sheetClosed) throw new Error('Back did not leave the chat in the foreground with its emote sheet closed');
@@ -470,6 +485,66 @@ async function main() {
         'cancelling website sign-in returns to the login sheet without changing the saved login',
         sheetReady && (await R('return await b.auth.savedLogin()')) === savedBefore,
       );
+      // Select the public site's Google button with the OS browser stubbed on the chat side.
+      // No keys, cookies, OAuth parameters or provider page contents enter the test.
+      await R(`
+        window.__googleTest = { open: b.openExternal, urls: [] };
+        b.openExternal = url => window.__googleTest.urls.push(url);
+        document.querySelector('.android-login-sheet button[type=submit]').click();
+        return true;
+      `);
+      let websiteSocket;
+      try {
+        let target;
+        const found = await waitFor(async () => {
+          target = (await webViewPages()).find(({ url }) =>
+            /^https:\/\/(?:www\.)?destiny\.gg\/login(?:[/?#]|$)/.test(url),
+          );
+          return !!target;
+        }, 12000);
+        let selected = false;
+        if (found) {
+          websiteSocket = new WebSocket(target.webSocketDebuggerUrl, { handshakeTimeout: 5000 });
+          await new Promise((resolve, reject) => {
+            websiteSocket.once('open', resolve);
+            websiteSocket.once('error', reject);
+          });
+          selected = await waitFor(
+            () =>
+              evaluate(
+                `
+            const button = document.querySelector('button[name=authProvider][value=google]');
+            if (!button) return false;
+            setTimeout(() => button.click(), 0);
+            return true;
+          `,
+                3000,
+                websiteSocket,
+              ),
+            12000,
+          );
+        }
+        const continued =
+          selected &&
+          (await waitFor(
+            () =>
+              R(`
+          const sheet = document.querySelector('.android-login-sheet');
+          return window.__googleTest.urls.length === 1 &&
+            window.__googleTest.urls[0] === 'https://www.destiny.gg/login?follow=%2Fprofile' &&
+            !sheet?.querySelector('input[aria-label="Login key"]')?.closest('[hidden]') &&
+            !!sheet?.querySelector('.android-scan') && /Finish Google sign-in/.test(sheet?.textContent || '');
+        `),
+            15000,
+          ));
+        check(
+          'Google opens a fresh browser sign-in and returns to local login choices',
+          continued && !(await websiteLoginOpen()) && (await R('return await b.auth.savedLogin()')) === savedBefore,
+        );
+      } finally {
+        websiteSocket?.close();
+        await R('b.openExternal = window.__googleTest.open; delete window.__googleTest; return true');
+      }
     }
   }
   check(
@@ -895,6 +970,10 @@ async function main() {
   const beforeSettings = await R(`const count = window.__releaseTest.requests;
     c.menus.get('settings').show(); return count;`);
   const checkedSettings = await waitFor(() => R(`return window.__releaseTest.requests > ${beforeSettings}`), 5000);
+  check(
+    'Settings opens the bundled DGGr and Google library license texts',
+    await checkSoftwareNotices(R, waitFor, 'Google library notices / '),
+  );
   check(
     'updates: Settings checks again and keeps the banner without repeating the pop-up',
     checkedSettings &&

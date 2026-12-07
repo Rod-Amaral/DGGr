@@ -441,11 +441,12 @@ public class DggNativePlugin extends Plugin {
                 call.resolve(loginResult(false, "Close the current sign-in before trying again."));
                 return;
             }
-            websiteLogin = new DggWebsiteLogin(activity, plain, (session, error) -> {
+            websiteLogin = new DggWebsiteLogin(activity, plain, (session, error, browserLogin) -> {
                 websiteLogin = null;
                 boolean saved = session != null && jar.replaceWebsiteSession(session);
                 JSObject result = loginResult(saved, session != null && !saved ? "Couldn’t save your destiny.gg session." : error);
-                if (session == null && error == null) result.put("cancelled", true);
+                if (browserLogin) result.put("browserLogin", true);
+                else if (session == null && error == null) result.put("cancelled", true);
                 call.resolve(result);
             });
             websiteLogin.start();

@@ -83,6 +83,7 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
+apply from: 'software-notices.gradle'
 
 try {
     def servicesJSON = file('google-services.json')

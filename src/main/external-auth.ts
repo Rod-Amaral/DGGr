@@ -45,7 +45,7 @@ export const KICK_OAUTH: OAuthProvider = {
   name: 'Kick',
   authorizeUrl: 'https://id.kick.com/oauth/authorize',
   tokenUrl: 'https://id.kick.com/oauth/token',
-  scopes: ['user:read', 'channel:read', 'chat:write', 'events:subscribe', 'moderation:ban'],
+  scopes: ['user:read', 'channel:read', 'chat:write', 'moderation:ban'],
   extraParams: {},
   port: Number(new URL(KICK_REDIRECT_URI).port),
   redirectUri: () => KICK_REDIRECT_URI,
@@ -197,6 +197,17 @@ function tokensFrom(body: unknown, now: number, previousRefresh = ''): Omit<Stor
   };
 }
 
+/** RFC 6749 scope is optional on token replies. Omission keeps the requested grant. */
+function kickScope(provider: OAuthProvider, body: unknown): 'granted' | 'reduced' | 'invalid' {
+  const scope = record(body).scope;
+  if (provider.source !== 'kick' || scope === undefined) return 'granted';
+  if (scope === '') return 'reduced';
+  // Kick documents a space-separated list of permission names (for example channel:read).
+  if (typeof scope !== 'string' || !/^[a-zA-Z0-9_:.-]+(?: [a-zA-Z0-9_:.-]+)*$/.test(scope)) return 'invalid';
+  const granted = new Set(scope.split(' '));
+  return provider.scopes.every((required) => granted.has(required)) ? 'granted' : 'reduced';
+}
+
 function oauthError(body: unknown): string {
   const b = record(body);
   const text = b.error_description ?? b.error ?? b.message;
@@ -247,14 +258,17 @@ export async function signIn(
       error: `${provider.name} didn’t finish the sign-in${why ? ` (${why})` : ''}. Check your client ID and secret, and that the redirect URL matches.`,
     };
   }
+  if (kickScope(provider, exchanged.body) !== 'granted') {
+    return { ok: false, error: 'Kick did not grant the permissions DGGr requested. Sign in again to allow them.' };
+  }
   const account = await deps.request(provider.accountRequest(tokens.access));
   return { ok: true, tokens: { ...tokens, account: account.status === 200 ? provider.accountName(account.body) : '' } };
 }
 
-/**
- * A usable access token: the stored one, or a refreshed one when it expires
- * within a minute. `save` gets refreshed tokens; null means signing in again is needed.
- */
+/** Only Kick's user-token endpoint can confirm that a saved Kick grant no longer suffices. */
+export const KICK_AUTHORIZATION_LOST = Symbol('Kick authorization lost');
+
+/** A usable token, temporary unavailability, or a confirmed loss of this specific grant. */
 export async function freshToken(
   provider: OAuthProvider,
   stored: StoredTokens,
@@ -262,7 +276,7 @@ export async function freshToken(
   clientSecret: string,
   deps: AuthDeps,
   save: (tokens: StoredTokens) => Promise<boolean>,
-): Promise<string | null> {
+): Promise<string | null | typeof KICK_AUTHORIZATION_LOST> {
   if (stored.expires > deps.now() + 60_000) return stored.access;
   if (!stored.refresh) return null;
   const response = await deps.request({
@@ -275,8 +289,20 @@ export async function freshToken(
       client_secret: clientSecret,
     },
   });
+  if (response.status !== 200) {
+    if (
+      provider.source === 'kick' &&
+      (response.status === 400 || response.status === 401) &&
+      record(response.body).error === 'invalid_grant'
+    )
+      return KICK_AUTHORIZATION_LOST;
+    return null;
+  }
   const tokens = tokensFrom(response.body, deps.now(), stored.refresh);
-  if (response.status !== 200 || !tokens) return null;
+  if (!tokens) return null;
+  const scope = kickScope(provider, response.body);
+  if (scope === 'reduced') return KICK_AUTHORIZATION_LOST;
+  if (scope === 'invalid') return null;
   const saved = await save({ ...tokens, account: stored.account });
   return saved ? tokens.access : null;
 }
