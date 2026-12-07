@@ -12,6 +12,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Added
 
+- Guests can report a public destiny.gg message by preparing an email to destiny.gg, or open a Kick message’s channel to report it on Kick.
 - Android users can sign in through the destiny.gg website inside DGGr. A website session enables settings sync and the whisper inbox.
 - The privacy policy describes what the Android sign-in window stores and when DGGr clears it.
 

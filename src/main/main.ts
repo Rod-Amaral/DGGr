@@ -1,3 +1,4 @@
+import { MAX_REPORT_BODY, reportMailto } from '../shared/message-report';
 import {
   app,
   BrowserWindow,
@@ -2015,6 +2016,16 @@ function registerIpc(): void {
   ipcMain.handle(IPC.savedLogin, async (event) =>
     fromChatUi(event) ? savedLogin(await dggSession.cookies.get({ url: 'https://chat.destiny.gg/ws' })) : null,
   );
+  ipcMain.handle(IPC.composeDestinyReport, async (event, body: unknown) => {
+    const url = fromChatUi(event) && reportMailto(body);
+    if (!url || (process.platform === 'win32' && url.length > 2081)) return false;
+    try {
+      await hooks.openExternal(url);
+      return true;
+    } catch {
+      return false;
+    }
+  });
   ipcMain.on(IPC.openExternal, (event, url: unknown) => {
     if (fromChatUi(event) && typeof url === 'string') openExternalSafe(url);
   });
@@ -2040,8 +2051,8 @@ function registerIpc(): void {
   ipcMain.on(IPC.prefsSetReleaseNotified, (event, tag: unknown) => fromChatUi(event) && setReleaseNotified(tag));
   ipcMain.on(IPC.prefsSetExternalChats, (event, value: unknown) => fromChatUi(event) && setExternalChats(value));
   ipcMain.handle(IPC.copyText, async (event, text: unknown) => {
-    // Short plain text only (a setup value such as Kick's redirect URL).
-    if (!fromChatUi(event) || typeof text !== 'string' || text.length > 2000) return false;
+    // Bounded plain text such as a setup value or a user-reviewed report.
+    if (!fromChatUi(event) || typeof text !== 'string' || text.length > MAX_REPORT_BODY) return false;
     // Awaited: this Electron version's clipboard calls may return a Promise.
     await clipboard.writeText(text);
     return true;

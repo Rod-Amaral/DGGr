@@ -453,6 +453,11 @@ a {
 #app.chat-multi-source .source-icon-dgg {
   background-image: url('https://www.destiny.gg/favicon.ico');
 }
+.kick-report-link {
+  margin-inline-start: 0.6em;
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
 .msg-chat .external-user {
   cursor: default;
 }
@@ -631,7 +636,7 @@ a {
   content: '\2013';
 }
 
-/* Moderator action trigger */
+/* Public message actions and moderator spotlight. */
 .message-actions-trigger {
   display: none;
   position: absolute;
@@ -654,6 +659,49 @@ a {
 .chat-mod .chat-lines .msg-user:not(.msg-whisper):hover > .message-actions-trigger,
 .chat-mod .msg-user.msg-menu-open > .message-actions-trigger {
   display: inline-flex;
+}
+
+.msg-public-report > .message-actions-trigger {
+  display: inline-flex;
+  opacity: 0;
+}
+.msg-public-report:hover > .message-actions-trigger,
+.msg-public-report.msg-menu-open > .message-actions-trigger,
+.msg-public-report > .message-actions-trigger:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .msg-public-report {
+    padding-right: 36px;
+  }
+  .msg-public-report > .message-actions-trigger {
+    opacity: 1;
+    width: 32px;
+    min-height: 28px;
+    top: 0;
+  }
+}
+.message-report .chat-menu-inner {
+  display: grid;
+  gap: 8px;
+}
+.message-report .report-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 28vh;
+  overflow: auto;
+  user-select: text;
+  margin: 0;
+}
+.message-report textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+}
+.report-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .msg-spotlighted {

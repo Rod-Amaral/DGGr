@@ -238,6 +238,7 @@ export function createAndroidBridge(): DesktopBridge {
           .catch(() => null),
       onChanged: (listener: () => void) => authChanged.on(listener),
     },
+    composeDestinyReport: async (body) => (await DggNative.composeDestinyReport({ body })).ok,
     openExternal: (url: string) => void DggNative.openUrl({ url: String(url) }),
     installRelease: (tag: string) => DggNative.installRelease({ tag }),
     openDggPage: (url: string) => void DggNative.openUrl({ url: String(url) }),

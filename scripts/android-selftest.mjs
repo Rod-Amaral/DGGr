@@ -18,6 +18,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
+import testMessageReport from './test-message-report.cjs';
 import animations from '../test/fixtures/animated-backgrounds.json' with { type: 'json' };
 import chatGptSkins from '../test/fixtures/chatgpt-skins.json' with { type: 'json' };
 
@@ -289,6 +290,8 @@ async function main() {
     'emotes and flairs load (through the native HTTP)',
     await waitFor(() => R('return c.emotes.prefixes.length > 50'), 30000),
   );
+
+  await testMessageReport(R, check);
 
   // Rendering of injected server frames (nothing is sent).
   await inject(`MSG ${user('LinkPoster', { data: 'look nsfw https://example.com/x' })}`);

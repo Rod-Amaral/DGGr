@@ -125,6 +125,7 @@ export interface DggNativePlugin {
 
   /** Opens an http(s) link in the user's browser. */
   openUrl(options: { url: string }): Promise<void>;
+  composeDestinyReport(options: { body: string }): Promise<{ ok: boolean }>;
   installRelease(options: { tag: string }): Promise<ReleaseInstallResult>;
   appInfo(): Promise<{ version: string; webView: string; visible: boolean }>;
 }

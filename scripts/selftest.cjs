@@ -185,6 +185,8 @@ module.exports = function selftest(ctx) {
       await R('return c.config'),
     );
 
+    await require('./test-message-report.cjs')(R, check, opened);
+
     // --- emotes & flairs ----------------------------------------------------
     await waitFor(() => R('return c.emotes.all.length > 100 && c.flairs.list.length > 10'), 20000);
     check('emotes.json loaded', await R('return c.emotes.all.length > 100'), await R('return c.emotes.all.length'));
@@ -1953,6 +1955,7 @@ module.exports = function selftest(ctx) {
       const kickLine = {
         source: 'kick',
         id: 'pu-1',
+        channel: 'report-fixture',
         user: { name: 'KickViewer', color: '#53fc18' },
         text: 'hello from Kick https://example.com <b>not bold</b>',
         timestamp: at + 1,
@@ -1983,6 +1986,30 @@ module.exports = function selftest(ctx) {
           shown.kickIcon &&
           shown.multi,
         shown,
+      );
+      const beforeKickReport = opened.length;
+      const usedReport = await R(`const link = document.querySelector('.msg-source-kick a.kick-report-link');
+        if (c.authenticated || link?.textContent !== 'Report on Kick' || link.href !== 'https://kick.com/report-fixture' ||
+            !link.relList.contains('noreferrer') || link.closest('.text')) return false;
+        link.click(); return true;`);
+      check(
+        'a guest can open the originating Kick channel to report a message there',
+        usedReport &&
+          (await waitFor(() => opened.length > beforeKickReport, 3000)) &&
+          opened.slice(beforeKickReport).join() === 'https://kick.com/report-fixture',
+      );
+      check(
+        'missing or malformed Kick origins never link to the sender or the current channel',
+        await R(`
+        const msg = ${JSON.stringify(kickLine)};
+        for (const [i, channel] of [undefined, '../another', 'https://elsewhere.test/redirect'].entries()) {
+          const id = 'kick-report-invalid-' + i;
+          c.addExternalMessage({ ...msg, id, channel });
+          const line = c.mainWindow.messages.find(m => m.md5 === 'kick:' + id);
+          if (line?.el?.querySelector('.kick-report-link')) return false;
+          if (line) c.mainWindow.removeMessage(line);
+        }
+        return true;`),
       );
       check(
         'power user: destiny.gg lines get the destiny.gg icon while two chats are on',

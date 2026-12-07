@@ -31,6 +31,7 @@ export const IPC = {
   cookieOpenBrowser: 'dgg:cookie-open-browser',
   authChanged: 'dgg:auth-changed',
   openExternal: 'dgg:open-external',
+  composeDestinyReport: 'dgg:compose-destiny-report',
   openDggPage: 'dgg:open-dgg-page',
   attention: 'dgg:attention',
   focusWindow: 'dgg:focus-window',
@@ -249,6 +250,7 @@ export interface DesktopBridge {
     onChanged(listener: () => void): () => void;
   };
   openExternal(url: string): void;
+  composeDestinyReport(body: string): Promise<boolean>;
   /** Desktop: put plain text on the clipboard (works without the window having focus). */
   copyText?(text: string): Promise<boolean>;
   openDggPage(url: string): void;

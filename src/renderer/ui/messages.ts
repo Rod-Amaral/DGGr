@@ -2,7 +2,13 @@
 // CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). See LICENSE.md.
 
 import md5 from 'md5';
-import { kickEmoteUrl, SOURCE_LABELS, type ChatSourceId, type ExternalChatMessage } from '../../shared/external-chats';
+import {
+  isKickChannel,
+  kickEmoteUrl,
+  SOURCE_LABELS,
+  type ChatSourceId,
+  type ExternalChatMessage,
+} from '../../shared/external-chats';
 import type { ClientConfig } from '../../shared/ipc';
 import type { EmoteRegistry } from '../core/emotes/registry';
 import type { FlairRegistry } from '../core/flairs';
@@ -398,6 +404,8 @@ export class SystemMessage extends ChatMessage {}
 export class UserMessage extends ChatMessage {
   /** Sent to every chat at once ("All"): one line, with DGGr's icon (chat.ts). */
   allChats = false;
+  /** A public MSG received from destiny.gg, including an acknowledged local echo. */
+  publicChatLine = false;
   id: string | number | null = null;
 
   constructor(message: string, user: ChatUser, timestamp: number | string | null = null, type: MessageType = 'USER') {
@@ -411,6 +419,7 @@ export class UserMessage extends ChatMessage {
     const classes = this.wrapClasses([
       ...user.features,
       this.isown && 'msg-own',
+      this.publicChatLine && 'msg-public-report',
       this.slashme && 'msg-me',
       this.historical && 'msg-historical',
       this.highlighted && 'msg-highlight',
@@ -524,6 +533,8 @@ export class ExternalMessage extends ChatMessage {
       const id = token.t === 'emote' ? kickEmotes.get(token.prefix) : undefined;
       text.append(...(token.t === 'emote' && id ? [kickEmoteImage(token.prefix, id)] : renderTokens([token], ctx)));
     }
+    const channel = this.external.channel;
+    const channelUrl = source === 'kick' && isKickChannel(channel) ? safeHref(`https://kick.com/${channel}`) : null;
     return h(
       'div',
       { class: this.wrapClasses([`msg-source-${source}`]), dataset: { source } },
@@ -534,6 +545,20 @@ export class ExternalMessage extends ChatMessage {
       h('span', { class: 'ctrl' }, ': '),
       ' ',
       text,
+      channelUrl
+        ? h(
+            'a',
+            {
+              class: 'kick-report-link',
+              href: channelUrl,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              title:
+                'Open this channel in your browser. Select the message or the chatter in Kick chat, then choose Report.',
+            },
+            'Report on Kick',
+          )
+        : null,
     );
   }
 }

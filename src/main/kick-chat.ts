@@ -110,7 +110,8 @@ export function kickEmotes(content: string): { name: string; id: string }[] {
 export function kickMessage(payload: unknown): { broadcasterId: number | null; message: ExternalChatMessage | null } {
   const p = record(payload);
   const sender = record(p.sender);
-  const broadcasterId = record(p.broadcaster).user_id;
+  const broadcaster = record(p.broadcaster);
+  const broadcasterId = broadcaster.user_id;
   const created = typeof p.created_at === 'string' ? Date.parse(p.created_at) : NaN;
   const color = record(sender.identity).username_color;
   return {
@@ -118,6 +119,7 @@ export function kickMessage(payload: unknown): { broadcasterId: number | null; m
     message: normalizeExternalMessage({
       source: 'kick',
       id: p.message_id,
+      channel: broadcaster.channel_slug,
       user: { name: sender.username, color: typeof color === 'string' ? color : null },
       text: typeof p.content === 'string' ? kickText(p.content) : '',
       emotes: typeof p.content === 'string' ? kickEmotes(p.content) : [],

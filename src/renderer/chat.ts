@@ -43,6 +43,7 @@ import { SkinEmoteProvider, SkinManager } from './ui/skins';
 import { UpdateChecker } from './ui/update-check';
 import { FlairRegistry, parseFlairs } from './core/flairs';
 import { parsePollFlags, parseQuestionAndTime } from './core/poll-parse';
+import { hasReportTime } from '../shared/message-report';
 import { isObject, type MsgData, type UserData } from './core/protocol';
 import { escapeRegex, nickMessageRegex, nickRegex, nsflRegex, nsfwRegex } from './core/regex';
 import {
@@ -988,6 +989,8 @@ export class Chat implements RenderContext {
     const index = this.unresolved.findIndex((m) => m.message === text);
     if (index === -1) return false;
     const [message] = this.unresolved.splice(index, 1);
+    message!.publicChatLine = hasReportTime(timestamp);
+    message!.el.classList.toggle('msg-public-report', message!.publicChatLine);
     message!.timestamp = toTime(timestamp);
     message!.generateHash();
     const time = message!.el.querySelector(':scope > time');
@@ -1531,6 +1534,7 @@ export class Chat implements RenderContext {
     const user = this.users.get(data.nick.toLowerCase()) ?? new ChatUser(data);
     const win = this.mainWindow;
     const message = new UserMessage(text, user, data.timestamp);
+    message.publicChatLine = hasReportTime(data.timestamp);
     if (win.containsMessage(message)) return;
     // DGGr deviation: a history replay after a reconnect can bring mentions that
     // arrived while the connection was down. Those were never seen, so they may
