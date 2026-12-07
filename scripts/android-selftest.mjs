@@ -1180,11 +1180,11 @@ async function main() {
   if (!imgurReady) throw new Error('Imgur selection did not reach both upload handlers');
   await R(PASTE('image'));
   check(
-    'paste upload: with Imgur chosen, Android says to pick femboy.beauty or Litterbox',
+    'paste upload: with Imgur chosen, Android says to pick kappalol.com or Litterbox',
     await waitFor(
       () =>
         R(
-          "return window.__pasteCalls === 1 && document.body.textContent.includes('Pasting to upload works with femboy.beauty and Litterbox')",
+          "return window.__pasteCalls === 1 && document.body.textContent.includes('Pasting to upload works with kappalol.com and Litterbox')",
         ),
       3000,
     ),

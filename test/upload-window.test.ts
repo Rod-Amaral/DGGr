@@ -57,7 +57,7 @@ it('identifies only Litterbox upload POSTs, including when a redirect reuses the
     return callback.mock.lastCall![0].requestHeaders;
   };
   expect(apply(api, 'POST')).toEqual({ 'user-agent': 'DGGr', Accept: '*/*' });
-  expect(apply('https://femboy.beauty/api/upload', 'POST')).toEqual({ 'user-agent': ordinary, Accept: '*/*' });
+  expect(apply('https://kappalol.com/api/upload', 'POST')).toEqual({ 'user-agent': ordinary, Accept: '*/*' });
   expect(apply(api, 'GET')['user-agent']).toBe(ordinary);
   expect(apply('https://litterbox.catbox.moe/', 'POST')['user-agent']).toBe(ordinary);
   expect(apply('https://litterbox.catbox.moe:8443/resources/internals/api.php', 'POST')['user-agent']).toBe(ordinary);

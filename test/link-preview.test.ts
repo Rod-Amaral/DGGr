@@ -14,6 +14,10 @@ describe('link preview eligibility', () => {
       kind: 'x',
       value: '123456789',
     });
+    expect(linkPreviewTarget('https://kappalol.com/abcde', false, false)).toEqual({
+      kind: 'image',
+      value: 'https://kappalol.com/abcde',
+    });
     expect(linkPreviewTarget('https://imgur.com/abcde', false, false)).toEqual({
       kind: 'image',
       value: 'https://i.imgur.com/abcdem.jpg',

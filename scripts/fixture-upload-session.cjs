@@ -32,7 +32,7 @@ module.exports = function installUploadFixture(app, session, { pageReady, upload
   const completedReplies = new Map();
   session.protocol.handle('https', async (request) => {
     const url = new URL(request.url);
-    if (url.origin === 'https://femboy.beauty' && request.method === 'GET') {
+    if (url.origin === 'https://kappalol.com' && request.method === 'GET') {
       return new Response('<!doctype html><input id="file-input" type="file">', {
         headers: { 'Content-Type': 'text/html' },
       });

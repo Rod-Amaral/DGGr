@@ -510,7 +510,7 @@ public class DggNativePlugin extends Plugin {
 
     // ------------------------------------------------------------------ uploads
 
-    private static final String FEMBOY_UPLOAD = "https://femboy.beauty/api/upload";
+    private static final String KAPPALOL_UPLOAD = "https://kappalol.com/api/upload";
     private static final String LITTERBOX_UPLOAD = "https://litterbox.catbox.moe/resources/internals/api.php";
     private static final int MAX_RESPONSE_CHARS = 64 * 1024;
 
@@ -645,7 +645,7 @@ public class DggNativePlugin extends Plugin {
         MultipartBody.Builder form = new MultipartBody.Builder().setType(MultipartBody.FORM);
         final String url;
         if (host.equals("femboy")) {
-            url = FEMBOY_UPLOAD;
+            url = KAPPALOL_UPLOAD;
             form.addFormDataPart("file", name, file);
         } else {
             // Litterbox deletes files after `time` (the user's choice; the site's own choices only).
@@ -697,7 +697,7 @@ public class DggNativePlugin extends Plugin {
      * "Upload pasted images and videos" for images a keyboard inserts (Gboard's
      * clipboard, GIFs, stickers). Keyboards only offer those to an app that says it
      * accepts images, which the web view doesn't by itself: while the setting is on
-     * (and the upload site is femboy.beauty or Litterbox), the web view registers for
+     * (and the upload site is kappalol.com or Litterbox), the web view registers for
      * images and videos, so the keyboard hands them over instead of saying DGGr
      * can't take them. Android 12 and newer; older versions keep text only.
      */

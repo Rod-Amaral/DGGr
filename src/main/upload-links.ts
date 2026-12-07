@@ -3,7 +3,7 @@
 // only accepts links in its own format, so other traffic on the page can't
 // put text into the chat input.
 //
-//   femboy.beauty  POST /api/upload            -> JSON { id, ext, origin } (link: origin/id[ext])
+//   kappalol.com  POST /api/upload            -> JSON { id, ext, origin } (link: origin/id[ext])
 //   Litterbox      POST /resources/internals/api.php -> plain text https://litter.catbox.moe/<name>
 
 import type { InAppUploadHost } from '../shared/uploads';
@@ -14,7 +14,7 @@ export interface UploadResponse {
   url: string;
   status: number;
   body: string;
-  /** femboy.beauty: the page's "append file extension" setting. */
+  /** kappalol.com: the page's "append file extension" setting. */
   appendExt?: boolean;
 }
 
@@ -40,8 +40,8 @@ export function isUploadRequest(host: InAppUploadHost['id'], rawUrl: string, met
 }
 
 const LITTERBOX_LINK = /^https:\/\/litter\.catbox\.moe\/[A-Za-z0-9]+(?:\.[A-Za-z0-9]{1,10})?$/;
-const FEMBOY_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const FEMBOY_EXT = /^\.[A-Za-z0-9]{1,10}$/;
+const KAPPALOL_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const KAPPALOL_EXT = /^\.[A-Za-z0-9]{1,10}$/;
 
 /** The links in an upload response (empty if it isn't a successful upload). */
 export function extractUploadLinks(r: UploadResponse): string[] {
@@ -51,11 +51,11 @@ export function extractUploadLinks(r: UploadResponse): string[] {
     case 'litterbox':
       return LITTERBOX_LINK.test(body) ? [body] : [];
     case 'femboy':
-      return femboyLinks(r, body);
+      return kappalolLinks(r, body);
   }
 }
 
-function femboyLinks(r: UploadResponse, body: string): string[] {
+function kappalolLinks(r: UploadResponse, body: string): string[] {
   let data: unknown;
   try {
     data = JSON.parse(body);
@@ -64,11 +64,11 @@ function femboyLinks(r: UploadResponse, body: string): string[] {
   }
   if (!data || typeof data !== 'object') return [];
   const { id, ext, origin } = data as Record<string, unknown>;
-  if (typeof id !== 'string' || !FEMBOY_ID.test(id)) return [];
+  if (typeof id !== 'string' || !KAPPALOL_ID.test(id)) return [];
   // The site links files on the domain it reports (users can pick one), else its own.
   const fromBody = typeof origin === 'string' ? parse(origin) : null;
   const base = fromBody && fromBody.protocol === 'https:' && fromBody.pathname === '/' ? fromBody : parse(r.url);
   if (!base || base.protocol !== 'https:') return [];
-  const suffix = r.appendExt && typeof ext === 'string' && FEMBOY_EXT.test(ext) ? ext : '';
+  const suffix = r.appendExt && typeof ext === 'string' && KAPPALOL_EXT.test(ext) ? ext : '';
   return [`${base.origin}/${id}${suffix}`];
 }

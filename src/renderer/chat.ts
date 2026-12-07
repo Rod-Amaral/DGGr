@@ -1128,7 +1128,7 @@ export class Chat implements RenderContext {
     const host = this.uploadSite;
     if (host.id === 'imgur') {
       const action = how === 'pasted' ? 'Pasting' : 'Dropping files';
-      this.info(`${action} to upload works with femboy.beauty and Litterbox. ${IMGUR_MANUAL_UPLOAD}`);
+      this.info(`${action} to upload works with kappalol.com and Litterbox. ${IMGUR_MANUAL_UPLOAD}`);
       return;
     }
     const total = files.reduce((sum, f) => sum + f.size, 0);

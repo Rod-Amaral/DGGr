@@ -10,12 +10,13 @@ import {
 } from '../src/shared/uploads';
 
 describe('upload hosts', () => {
-  it('defaults to femboy.beauty and falls back to it for unknown ids', () => {
+  it('defaults to kappalol.com and falls back to it for unknown ids', () => {
     expect(DEFAULT_UPLOAD_HOST).toBe('femboy');
+    expect(uploadHost('femboy')).toMatchObject({ label: 'kappalol.com', url: 'https://kappalol.com/' });
     expect(uploadHost('imgur').url).toBe('https://imgur.com/upload');
     expect(uploadHost('litterbox').url).toBe('https://litterbox.catbox.moe/');
     expect(uploadHost('nope').id).toBe('femboy');
-    expect(uploadHost(undefined).url).toBe('https://femboy.beauty/');
+    expect(uploadHost(undefined).url).toBe('https://kappalol.com/');
     expect(UPLOAD_HOSTS.every((h) => h.url.startsWith('https://'))).toBe(true);
   });
 });
@@ -33,10 +34,10 @@ describe('Litterbox expiry', () => {
 
 describe('isUploadRequest', () => {
   it('matches each host’s upload call only', () => {
-    expect(isUploadRequest('femboy', 'https://femboy.beauty/api/upload', 'POST')).toBe(true);
-    expect(isUploadRequest('femboy', 'https://femboy.beauty/api/upload?long=1', 'post')).toBe(true);
-    expect(isUploadRequest('femboy', 'https://femboy.beauty/api/upload', 'GET')).toBe(false);
-    expect(isUploadRequest('femboy', 'https://femboy.beauty/api/delete', 'POST')).toBe(false);
+    expect(isUploadRequest('femboy', 'https://kappalol.com/api/upload', 'POST')).toBe(true);
+    expect(isUploadRequest('femboy', 'https://kappalol.com/api/upload?long=1', 'post')).toBe(true);
+    expect(isUploadRequest('femboy', 'https://kappalol.com/api/upload', 'GET')).toBe(false);
+    expect(isUploadRequest('femboy', 'https://kappalol.com/api/delete', 'POST')).toBe(false);
     expect(isUploadRequest('litterbox', 'https://litterbox.catbox.moe/resources/internals/api.php', 'POST')).toBe(true);
     expect(isUploadRequest('litterbox', 'https://catbox.moe/user/api.php', 'POST')).toBe(false);
     expect(isUploadRequest('litterbox', 'https://litterbox.catbox.moe:8443/resources/internals/api.php', 'POST')).toBe(
@@ -60,8 +61,8 @@ describe('extractUploadLinks', () => {
     expect(extractUploadLinks({ ...r, status: 500, body: 'https://litter.catbox.moe/ab12cd.png' })).toEqual([]);
   });
 
-  it('builds femboy.beauty links from the JSON response', () => {
-    const r = { host: 'femboy' as const, url: 'https://femboy.beauty/api/upload', status: 200 };
+  it('builds kappalol.com links from the JSON response', () => {
+    const r = { host: 'femboy' as const, url: 'https://kappalol.com/api/upload', status: 200 };
     const body = JSON.stringify({
       id: 'Xy9_ab',
       ext: '.png',
@@ -73,15 +74,15 @@ describe('extractUploadLinks', () => {
     expect(extractUploadLinks({ ...r, body, appendExt: true })).toEqual(['https://kappa.lol/Xy9_ab.png']);
     // No origin: the site's own domain.
     expect(extractUploadLinks({ ...r, body: JSON.stringify({ id: 'abc', ext: '.mp4' }) })).toEqual([
-      'https://femboy.beauty/abc',
+      'https://kappalol.com/abc',
     ]);
     // Bad values are ignored.
     expect(extractUploadLinks({ ...r, body: JSON.stringify({ id: 'a/b' }) })).toEqual([]);
     expect(extractUploadLinks({ ...r, body: JSON.stringify({ id: 'abc', origin: 'javascript:alert(1)' }) })).toEqual([
-      'https://femboy.beauty/abc',
+      'https://kappalol.com/abc',
     ]);
     expect(extractUploadLinks({ ...r, body: JSON.stringify({ id: 'abc', origin: 'https://x.lol/path' }) })).toEqual([
-      'https://femboy.beauty/abc',
+      'https://kappalol.com/abc',
     ]);
     expect(extractUploadLinks({ ...r, body: 'not json' })).toEqual([]);
   });

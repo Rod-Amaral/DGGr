@@ -1,6 +1,7 @@
 // The upload site is an app-only preference. Imgur opens in the system browser.
 export const UPLOAD_HOSTS = [
-  { id: 'femboy', label: 'Femboy (femboy.beauty)', url: 'https://femboy.beauty/' },
+  // Keep the stored ID so existing desktop and Android preferences select the new domain.
+  { id: 'femboy', label: 'kappalol.com', url: 'https://kappalol.com/' },
   { id: 'imgur', label: 'Imgur (browser, copy link manually)', url: 'https://imgur.com/upload' },
   { id: 'litterbox', label: 'Litterbox (catbox.moe, temporary)', url: 'https://litterbox.catbox.moe/' },
 ] as const;

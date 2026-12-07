@@ -24,7 +24,7 @@ public class LitterboxUploadTest {
         Request read = original.newBuilder().get().build();
         assertSame(read, DggNativePlugin.identifyLitterboxUpload(read));
         for (String url : new String[] {
-                "https://femboy.beauty/api/upload", "https://litterbox.catbox.moe/",
+                "https://kappalol.com/api/upload", "https://litterbox.catbox.moe/",
                 "https://litterbox.catbox.moe:8443/resources/internals/api.php",
                 "http://litterbox.catbox.moe/resources/internals/api.php",
                 "https://litterbox.catbox.moe.other.example/resources/internals/api.php"
