@@ -2040,7 +2040,6 @@ module.exports = function selftest(ctx) {
         return true`);
       const kickLine = {
         source: 'kick',
-        channel: 'destiny',
         id: 'pu-1',
         channel: 'report-fixture',
         user: { name: 'KickViewer', color: '#53fc18' },
@@ -2079,9 +2078,9 @@ module.exports = function selftest(ctx) {
           shown.link &&
           shown.kickIcon &&
           shown.alwaysVisible &&
-          shown.href === 'https://kick.com/destiny' &&
-          shown.label.includes('Kick/destiny') &&
-          (await waitFor(() => opened.slice(openedBeforeChannel).includes('https://kick.com/destiny'), 3000)) &&
+          shown.href === 'https://kick.com/report-fixture' &&
+          shown.label.includes('Kick/report-fixture') &&
+          (await waitFor(() => opened.slice(openedBeforeChannel).includes('https://kick.com/report-fixture'), 3000)) &&
           shown.multi,
         shown,
       );
