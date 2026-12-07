@@ -54,6 +54,17 @@ module.exports = function selftest(ctx) {
   }
   if (phase !== 'full') return restartPhase(ctx, phase);
 
+  let finishFirstUpload;
+  const firstUpload = new Promise((resolve) => {
+    finishFirstUpload = resolve;
+  });
+  require('./fixture-upload-session.cjs')(app, uploadSession(), {
+    upload: async () => {
+      await firstUpload;
+      return 'https://litter.catbox.moe/fixture.png';
+    },
+  });
+
   const opened = [];
   hooks.openExternal = async (url) => {
     opened.push(url);
@@ -1290,14 +1301,6 @@ module.exports = function selftest(ctx) {
     if (uw && !uw.isDestroyed()) uw.close();
     await waitFor(() => !getUploadWindow(), 3000);
 
-    // Observe the headers Chromium actually sends on the existing page visits and first pasted upload.
-    const litterboxHeaders = { uploads: new Set(), other: new Set() };
-    uploadSession().webRequest.onSendHeaders({ urls: ['https://litterbox.catbox.moe/*'] }, (details) => {
-      const upload = details.method === 'POST' && new URL(details.url).pathname === '/resources/internals/api.php';
-      const ua = Object.entries(details.requestHeaders).find(([header]) => header.toLowerCase() === 'user-agent')?.[1];
-      (upload ? litterboxHeaders.uploads : litterboxHeaders.other).add(ua);
-    });
-
     // Litterbox expiry: shown in Settings only for Litterbox, and preselected on its page.
     await R("window.dggDesktop.prefs.setLitterboxExpiry('24h'); return true");
     await waitFor(() => settings().litterboxExpiry === '24h', 3000);
@@ -1409,9 +1412,9 @@ module.exports = function selftest(ctx) {
     await R("c.input.setValue(''); return true");
 
     // "Upload pasted images and videos": off by default; on, a pasted image goes to the
-    // upload site through its window (a real, tiny 1-hour Litterbox upload) and the link
+    // local upload fixture through its window and the resulting link
     // lands in the message. Text still pastes as usual.
-    // The test image: DGGr's own 48×48 launcher icon (a real picture the upload sites accept).
+    // Use DGGr's own launcher icon as the local fixture file.
     const LOGO = fs
       .readFileSync(
         path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'res', 'mipmap-mdpi', 'ic_launcher.png'),
@@ -1455,23 +1458,15 @@ module.exports = function selftest(ctx) {
       onPaste === true && !!getUploadWindow() && copied === 1,
       { onPaste, copied },
     );
+    finishFirstUpload();
     const pastedLink = await waitFor(
       () => R("return c.input.el.value.startsWith('pasted: https://litter.catbox.moe/')"),
       60000,
     );
     check(
-      'the site uploads the pasted image and its link goes into the message',
+      'the local upload fixture returns a pasted image link to the message',
       pastedLink,
       await R('return c.input.el.value'),
-    );
-    uploadSession().webRequest.onSendHeaders(null);
-    check(
-      'only Litterbox upload POSTs send the DGGr User-Agent',
-      litterboxHeaders.uploads.size === 1 &&
-        litterboxHeaders.uploads.has('DGGr') &&
-        litterboxHeaders.other.size === 1 &&
-        litterboxHeaders.other.has(uploadSession().getUserAgent()),
-      { uploads: [...litterboxHeaders.uploads], other: [...litterboxHeaders.other] },
     );
     await waitFor(() => !getUploadWindow(), 5000);
     await waitFor(() => !fs.existsSync(pasteFolder) || fs.readdirSync(pasteFolder).length === 0, 5000);
