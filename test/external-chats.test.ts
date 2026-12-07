@@ -28,6 +28,8 @@ import {
   shownSources,
 } from '../src/shared/external-chats';
 
+const availableChats = __DGGR_YOUTUBE_CHAT__ ? ['dgg', 'kick', 'youtube'] : ['dgg', 'kick'];
+
 describe('power-user chat preferences', () => {
   it('are off by default, and only destiny.gg is shown', () => {
     expect(parseExternalChats(undefined)).toEqual(DEFAULT_EXTERNAL_CHATS);
@@ -48,7 +50,7 @@ describe('power-user chat preferences', () => {
       sendTarget: 'dgg',
       shortcuts: DEFAULT_SHORTCUTS,
     });
-    expect(shownSources(prefs)).toEqual(['dgg', 'kick', 'youtube']);
+    expect(shownSources(prefs)).toEqual(availableChats);
   });
 
   it('show no other chat while the power-user switch is off', () => {
@@ -73,17 +75,16 @@ describe('where the message box sends', () => {
   });
 
   it('offers only chats that are shown, have sending on and are signed in', () => {
-    expect(sendableSources(on, ['kick', 'youtube'])).toEqual(['dgg', 'kick', 'youtube']);
+    expect(sendableSources(on, ['kick', 'youtube'])).toEqual(availableChats);
     expect(sendableSources(on, ['kick'])).toEqual(['dgg', 'kick']);
-    expect(sendableSources({ ...on, kick: { ...on.kick, send: false } }, ['kick', 'youtube'])).toEqual([
-      'dgg',
-      'youtube',
-    ]);
+    expect(sendableSources({ ...on, kick: { ...on.kick, send: false } }, ['kick', 'youtube'])).toEqual(
+      __DGGR_YOUTUBE_CHAT__ ? ['dgg', 'youtube'] : ['dgg'],
+    );
     expect(sendableSources({ ...on, powerUser: false }, ['kick', 'youtube'])).toEqual(['dgg']);
   });
 
   it('falls back to destiny.gg when the chosen chat can’t be sent to', () => {
-    expect(effectiveTarget(on, ['kick', 'youtube'])).toBe('youtube');
+    expect(effectiveTarget(on, ['kick', 'youtube'])).toBe(__DGGR_YOUTUBE_CHAT__ ? 'youtube' : 'dgg');
     expect(effectiveTarget(on, ['kick'])).toBe('dgg');
     expect(effectiveTarget({ ...on, sendTarget: 'all' }, ['kick'])).toBe('all');
     expect(effectiveTarget({ ...on, sendTarget: 'all' }, [])).toBe('dgg');
@@ -91,13 +92,30 @@ describe('where the message box sends', () => {
 
   it('cycles chats with Ctrl+. and every target, All included, with the icon', () => {
     const sendable = sendableSources(on, ['kick', 'youtube']);
-    expect(sendTargets(sendable)).toEqual(['dgg', 'kick', 'youtube', 'all']);
+    expect(sendTargets(sendable)).toEqual([...availableChats, 'all']);
     expect(sendTargets(['dgg'])).toEqual(['dgg']);
     expect(nextChat('dgg', sendable)).toBe('kick');
-    expect(nextChat('youtube', sendable)).toBe('dgg');
+    const lastChat = __DGGR_YOUTUBE_CHAT__ ? 'youtube' : 'kick';
+    expect(nextChat('kick', sendable)).toBe(__DGGR_YOUTUBE_CHAT__ ? 'youtube' : 'dgg');
+    expect(nextChat(lastChat, sendable)).toBe('dgg');
     expect(nextChat('all', sendable)).toBe('dgg');
-    expect(nextTarget('youtube', sendable)).toBe('all');
+    expect(nextTarget(lastChat, sendable)).toBe('all');
     expect(nextTarget('all', sendable)).toBe('dgg');
+  });
+
+  it('preserves a saved YouTube-only setup but routes it only in builds that support it', () => {
+    const youtube = { show: true, send: true, mode: 'stream', stream: 'dQw4w9WgXcQ', pollSeconds: 30 };
+    const previous = { powerUser: true, youtube, sendTarget: 'youtube' };
+    const reloaded = parseWindowSettings(
+      JSON.stringify(parseWindowSettings(JSON.stringify({ externalChats: previous }))),
+    );
+    const prefs = reloaded.externalChats;
+    expect(prefs).toMatchObject(previous);
+    expect(shownSources(prefs)).toEqual(__DGGR_YOUTUBE_CHAT__ ? ['dgg', 'youtube'] : ['dgg']);
+    const sendable = sendableSources(prefs, ['youtube']);
+    expect(sendTargets(sendable)).toEqual(__DGGR_YOUTUBE_CHAT__ ? ['dgg', 'youtube', 'all'] : ['dgg']);
+    expect(effectiveTarget(prefs, ['youtube'])).toBe(__DGGR_YOUTUBE_CHAT__ ? 'youtube' : 'dgg');
+    expect(effectiveTarget({ ...prefs, sendTarget: 'all' }, ['youtube'])).toBe(__DGGR_YOUTUBE_CHAT__ ? 'all' : 'dgg');
   });
 
   it('keeps a valid saved target and drops an unknown one', () => {

@@ -8,6 +8,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 - Imgur uploads open in your default browser on desktop, as they do on Android. Copy the link into your message after uploading.
 - Desktop and Android identify DGGr when uploading to Litterbox.
+- YouTube live chat is now available only in explicitly enabled desktop source builds. If you previously connected it, you can remove your saved credentials in Settings.
 
 ### Added
 

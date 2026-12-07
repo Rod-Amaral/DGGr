@@ -25,7 +25,10 @@ await build({
   minify: !dev,
   legalComments: 'none',
   logLevel: 'warning',
-  define: { 'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production') },
+  define: {
+    'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
+    __DGGR_YOUTUBE_CHAT__: 'false',
+  },
 });
 
 cpSync(join(root, 'src/renderer/styles'), join(out, 'styles'), { recursive: true });

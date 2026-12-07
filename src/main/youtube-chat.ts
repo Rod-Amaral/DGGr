@@ -35,7 +35,7 @@ export interface YouTubeDeps {
 /** Lines shown from the backlog YouTube sends first (up to 75), so turning it on doesn't flood the chat. */
 const BACKLOG_LINES = 20;
 const NOT_LIVE_RETRY_MS = 60_000;
-const QUOTA_RETRY_MS = 30 * 60_000;
+const QUOTA_RETRY_MS = 1_800_000; // 30 minutes
 const NETWORK_RETRY_MIN_MS = 5_000;
 const NETWORK_RETRY_MAX_MS = 60_000;
 

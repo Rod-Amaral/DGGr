@@ -96,7 +96,9 @@ On the maintainer's Windows machine, Node is at `C:\Program Files\nodejs`. In Gi
 
 ## Releases
 
-Follow [docs/RELEASING.md](docs/RELEASING.md). Every release's CHANGELOG section starts with a `### Summary`: 1–5 short, plain lines for people using the app.
+Follow [docs/RELEASING.md](docs/RELEASING.md). **Before preparing any release, review the candidate against the current official terms and licenses of the third-party services and software it uses or distributes (rule 15).** Include existing integrations and unresolved findings from earlier reviews. If you find a violation, warn the maintainer immediately. Identify the affected platform and behavior, link the applicable clause and explain what would resolve it. Pause the release before tagging, pushing, publishing or submitting to a store. Wait for the maintainer’s direction and verify the resolution against the provider’s terms before resuming.
+
+Every release's CHANGELOG section starts with a `### Summary`: 1–5 short, plain lines for people using the app.
 
 - New features: one line each.
 - Fixes: a single "Bug fixes" line, unless a fix is major enough to name.

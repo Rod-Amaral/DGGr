@@ -6,6 +6,7 @@
 import {
   DEFAULT_EXTERNAL_CHATS,
   DEFAULT_SHORTCUTS,
+  keyFieldSource,
   KICK_REDIRECT_URI,
   KICK_WEBHOOK_ADDRESS,
   KICK_WEBHOOK_HOST,
@@ -189,14 +190,30 @@ interface KeyInput {
   input: HTMLInputElement;
 }
 
+function serviceControls(source: ExternalSourceId, field: HTMLInputElement) {
+  const name = `app-${source}-`;
+  return {
+    source,
+    show: h('input', { type: 'checkbox', name: name + 'show' }),
+    send: h('input', { type: 'checkbox', name: name + 'send' }),
+    sign: h('button', { type: 'button', class: 'btn', name: name + 'sign' }),
+    account: h('span', { class: 'other-chats-account' }),
+    connection: h('p', { class: 'other-chats-connection', role: 'status', dataset: { state: 'off' } }),
+    mine: h('input', { type: 'radio', name: name + 'mode', value: 'mine' }),
+    other: h('input', { type: 'radio', name: name + 'mode', value: source === 'kick' ? 'channel' : 'stream' }),
+    target: h('label', { class: 'setting text' }, h('span', null, source === 'kick' ? 'Channel' : 'Stream'), field),
+  };
+}
+type ServiceControls = ReturnType<typeof serviceControls>;
+
 export class OtherChatsSection {
   readonly el: HTMLElement;
   private prefs: ExternalChatPrefs = DEFAULT_EXTERNAL_CHATS;
   private saved = new Set<ExternalKeyField>();
   private readonly powerUser = h('input', { type: 'checkbox', name: 'app-powerUser' });
   private readonly details = h('div', { class: 'other-chats', hidden: true });
-  private readonly showKick = h('input', { type: 'checkbox', name: 'app-kick-show' });
-  private readonly showYouTube = h('input', { type: 'checkbox', name: 'app-youtube-show' });
+  private youtubeControls?: { stream: HTMLInputElement; poll: HTMLSelectElement };
+  private youtubeCleanup: HTMLElement | null = null;
   private readonly kickChannel = this.textInput('app-kick-channel', 'Channel name or kick.com link');
   private readonly startNgrok = h('input', { type: 'checkbox', name: 'app-kick-startNgrok' });
   private readonly ngrokPath = this.textInput(
@@ -214,43 +231,8 @@ export class OtherChatsSection {
     role: 'status',
     dataset: { state: 'off' },
   });
-  private readonly youtubeStream = this.textInput('app-youtube-stream', 'Live stream link or video id');
-  private readonly pollSelect = h(
-    'select',
-    { class: 'form-control', name: 'app-youtube-poll' },
-    YOUTUBE_POLL_SECONDS.map((sec) =>
-      h('option', { value: String(sec) }, `${sec} seconds (about ${youtubeHoursPerDay(sec)} hours a day)`),
-    ),
-  );
-  private readonly connection: Record<ExternalSourceId, HTMLElement> = {
-    kick: h('p', { class: 'other-chats-connection', role: 'status', dataset: { state: 'off' } }),
-    youtube: h('p', { class: 'other-chats-connection', role: 'status', dataset: { state: 'off' } }),
-  };
-  private readonly sendBoxes: Record<ExternalSourceId, HTMLInputElement> = {
-    kick: h('input', { type: 'checkbox', name: 'app-kick-send' }),
-    youtube: h('input', { type: 'checkbox', name: 'app-youtube-send' }),
-  };
-  private readonly account: Record<ExternalSourceId, HTMLElement> = {
-    kick: h('span', { class: 'other-chats-account' }),
-    youtube: h('span', { class: 'other-chats-account' }),
-  };
-  private readonly signButton: Record<ExternalSourceId, HTMLButtonElement> = {
-    kick: h('button', { class: 'btn', type: 'button', name: 'app-kick-sign' }),
-    youtube: h('button', { class: 'btn', type: 'button', name: 'app-youtube-sign' }),
-  };
   private accounts: AppPrefs['externalAccounts'] = {};
-  private readonly modeInputs: Record<ExternalSourceId, { mine: HTMLInputElement; other: HTMLInputElement }> = {
-    kick: {
-      mine: h('input', { type: 'radio', name: 'app-kick-mode', value: 'mine' }),
-      other: h('input', { type: 'radio', name: 'app-kick-mode', value: 'channel' }),
-    },
-    youtube: {
-      mine: h('input', { type: 'radio', name: 'app-youtube-mode', value: 'mine' }),
-      other: h('input', { type: 'radio', name: 'app-youtube-mode', value: 'stream' }),
-    },
-  };
-  /** The channel/stream field, shown only for "Another channel/stream". */
-  private readonly targetRow: Record<ExternalSourceId, HTMLElement | null> = { kick: null, youtube: null };
+  private readonly services: ServiceControls[] = [];
   private readonly keyInputs: KeyInput[] = [];
   private readonly status: Record<ExternalSourceId, HTMLElement> = {
     kick: h('p', { class: 'muted small other-chats-status', role: 'status' }),
@@ -259,47 +241,31 @@ export class OtherChatsSection {
 
   constructor(private readonly bridge: DesktopBridge) {
     this.powerUser.addEventListener('change', () => this.update({ powerUser: this.powerUser.checked }));
-    this.showKick.addEventListener('change', () =>
-      this.update({ kick: { ...this.prefs.kick, show: this.showKick.checked } }),
-    );
-    this.showYouTube.addEventListener('change', () =>
-      this.update({ youtube: { ...this.prefs.youtube, show: this.showYouTube.checked } }),
-    );
-    for (const source of ['kick', 'youtube'] as const) {
-      this.sendBoxes[source].addEventListener('change', () =>
-        this.update({ [source]: { ...this.prefs[source], send: this.sendBoxes[source].checked } }),
-      );
-      this.signButton[source].addEventListener('click', () => void this.toggleSignIn(source));
-    }
     this.commitOnEnter(this.kickChannel, () => this.saveKickChannel());
     this.startNgrok.addEventListener('change', () =>
       this.update({ kick: { ...this.prefs.kick, startNgrok: this.startNgrok.checked } }),
     );
     this.commitOnEnter(this.ngrokPath, () => this.saveNgrokPath());
     bridge.externalChats?.onNgrokStatus((st) => this.showNgrok(st));
-    this.commitOnEnter(this.youtubeStream, () => this.saveYouTubeStream());
-    this.pollSelect.addEventListener('change', () => {
-      const sec = Number(this.pollSelect.value);
-      const pollSeconds = YOUTUBE_POLL_SECONDS.find((s) => s === sec);
-      if (pollSeconds) this.update({ youtube: { ...this.prefs.youtube, pollSeconds } });
-    });
     bridge.externalChats?.onStatus((st) => this.showStatus(st));
 
+    const kick = serviceControls('kick', this.kickChannel);
     this.details.append(
       h(
         'p',
         { class: 'muted small' },
-        'Kick and YouTube chat use their official APIs with keys you create yourself. DGGr ships no keys of its own, and yours stay on this computer, encrypted. You can read both chats, and send to them once you sign in.',
+        __DGGR_YOUTUBE_CHAT__
+          ? 'Kick and YouTube chat use their official APIs with keys you create yourself. DGGr ships no keys of its own, and yours stay on this computer, encrypted. You can read both chats, and send to them once you sign in.'
+          : 'Kick chat uses its official API with keys you create. DGGr stores your keys encrypted on this computer. Sign in to send messages.',
       ),
       this.serviceBlock(
-        'kick',
+        kick,
         'Kick',
-        this.showKick,
         h(
           'div',
           null,
-          this.modeChoice('kick', 'My channel (needs Kick sign-in)', 'Another channel'),
-          (this.targetRow.kick = h('label', { class: 'setting text' }, h('span', null, 'Channel'), this.kickChannel)),
+          this.modeChoice(kick, 'My channel (needs Kick sign-in)', 'Another channel'),
+          kick.target,
           h('label', { class: 'setting' }, this.startNgrok, ' Start ngrok with DGGr'),
           h(
             'p',
@@ -315,40 +281,65 @@ export class OtherChatsSection {
         ],
         this.guide('How to set up Kick', KICK_KEEP_SAFE, KICK_GUIDE, KICK_GUIDE_NOTE, KICK_GUIDE_EXTRA),
       ),
-      this.serviceBlock(
-        'youtube',
-        'YouTube',
-        this.showYouTube,
-        h(
-          'div',
-          null,
-          this.modeChoice('youtube', 'My stream (needs Google sign-in)', 'Another stream'),
-          (this.targetRow.youtube = h(
-            'label',
-            { class: 'setting text' },
-            h('span', null, 'Stream'),
-            this.youtubeStream,
-          )),
-          h(
-            'label',
-            {
-              class: 'setting select',
-              title:
-                'Each check uses 5 of your project’s 10,000 daily quota units. YouTube may ask DGGr to wait longer.',
-            },
-            h('span', null, 'Check for new messages every'),
-            this.pollSelect,
-          ),
-        ),
-        [
-          ['youtubeApiKey', 'API key'],
-          ['youtubeClientId', 'OAuth client ID'],
-          ['youtubeClientSecret', 'OAuth client secret'],
-        ],
-        this.guide('How to set up YouTube', YOUTUBE_KEEP_SAFE, YOUTUBE_GUIDE, YOUTUBE_GUIDE_NOTE),
-      ),
     );
+    if (__DGGR_YOUTUBE_CHAT__) {
+      const stream = this.textInput('app-youtube-stream', 'Live stream link or video id');
+      const poll = h(
+        'select',
+        { class: 'form-control', name: 'app-youtube-poll' },
+        YOUTUBE_POLL_SECONDS.map((sec) =>
+          h('option', { value: String(sec) }, `${sec} seconds (about ${youtubeHoursPerDay(sec)} hours a day)`),
+        ),
+      );
+      const youtube = serviceControls('youtube', stream);
+      this.youtubeControls = { stream, poll };
+      this.commitOnEnter(stream, () => {
+        const raw = stream.value.trim();
+        const videoId = raw ? parseYouTubeStream(raw) : '';
+        if (videoId === null) {
+          this.status.youtube.textContent = 'That isn’t a YouTube video link or id.';
+          return;
+        }
+        this.status.youtube.textContent = '';
+        stream.value = videoId;
+        if (videoId !== this.prefs.youtube.stream) this.update({ youtube: { ...this.prefs.youtube, stream: videoId } });
+      });
+      poll.addEventListener('change', () => {
+        const sec = Number(poll.value);
+        const pollSeconds = YOUTUBE_POLL_SECONDS.find((s) => s === sec);
+        if (pollSeconds) this.update({ youtube: { ...this.prefs.youtube, pollSeconds } });
+      });
+      this.details.append(
+        this.serviceBlock(
+          youtube,
+          'YouTube',
+          h(
+            'div',
+            null,
+            this.modeChoice(youtube, 'My stream (needs Google sign-in)', 'Another stream'),
+            youtube.target,
+            h(
+              'label',
+              {
+                class: 'setting select',
+                title:
+                  'Each check uses 5 of your project’s 10,000 daily quota units. YouTube may ask DGGr to wait longer.',
+              },
+              h('span', null, 'Check for new messages every'),
+              poll,
+            ),
+          ),
+          [
+            ['youtubeApiKey', 'API key'],
+            ['youtubeClientId', 'OAuth client ID'],
+            ['youtubeClientSecret', 'OAuth client secret'],
+          ],
+          this.guide('How to set up YouTube', YOUTUBE_KEEP_SAFE, YOUTUBE_GUIDE, YOUTUBE_GUIDE_NOTE),
+        ),
+      );
+    }
     this.details.append(this.buildShortcuts());
+    const services = __DGGR_YOUTUBE_CHAT__ ? 'Kick and YouTube chat' : 'Kick chat';
     this.el = h(
       'section',
       { class: 'settings-section settings-power-user' },
@@ -357,10 +348,10 @@ export class OtherChatsSection {
         'label',
         {
           class: 'setting check',
-          title: 'Adds Kick and YouTube chat to this chat, with your own API keys. Off: DGGr is destiny.gg chat only.',
+          title: `Adds ${services} with your own API keys. When off, DGGr shows only destiny.gg chat.`,
         },
         this.powerUser,
-        h('span', null, 'Power user features: Kick and YouTube chat'),
+        h('span', null, `Power user features: ${services}`),
       ),
       this.details,
     );
@@ -371,22 +362,22 @@ export class OtherChatsSection {
     this.saved = new Set(prefs.externalKeysSaved ?? []);
     this.powerUser.checked = this.prefs.powerUser;
     this.details.hidden = !this.prefs.powerUser;
-    this.showKick.checked = this.prefs.kick.show;
-    this.showYouTube.checked = this.prefs.youtube.show;
     this.accounts = prefs.externalAccounts ?? {};
-    for (const source of ['kick', 'youtube'] as const) {
+    for (const { source, show, send, account, sign, mine, other, target } of this.services) {
+      show.checked = this.prefs[source].show;
+      send.checked = this.prefs[source].send;
+      mine.checked = this.prefs[source].mode === 'mine';
+      other.checked = !mine.checked;
+      target.hidden = mine.checked;
       const signedIn = this.accounts[source] !== undefined;
       const service = source === 'kick' ? 'Kick' : 'Google';
-      this.sendBoxes[source].checked = this.prefs[source].send;
-      this.account[source].textContent = signedIn
+      account.textContent = signedIn
         ? `Signed in${this.accounts[source] ? ` as ${this.accounts[source]}` : ''}.`
         : 'Not signed in. Sending needs a sign-in.';
       if (this.pendingSignIn === source) continue;
-      this.signButton[source].textContent = signedIn
-        ? 'Sign out'
-        : `Sign in ${source === 'kick' ? 'to Kick' : 'with Google'}`;
-      this.signButton[source].dataset.signedIn = String(signedIn);
-      this.signButton[source].title = signedIn
+      sign.textContent = signedIn ? 'Sign out' : `Sign in ${source === 'kick' ? 'to Kick' : 'with Google'}`;
+      sign.dataset.signedIn = String(signedIn);
+      sign.title = signedIn
         ? `Forget the ${service} sign-in (your keys stay)`
         : `Opens ${service}’s sign-in page in your browser`;
     }
@@ -398,17 +389,14 @@ export class OtherChatsSection {
       ?.ngrokStatus()
       .then((st) => this.showNgrok(st))
       .catch(() => {});
-    if (document.activeElement !== this.youtubeStream) this.youtubeStream.value = this.prefs.youtube.stream;
+    if (this.youtubeControls) {
+      const { stream, poll } = this.youtubeControls;
+      if (document.activeElement !== stream) stream.value = this.prefs.youtube.stream;
+      poll.value = String(this.prefs.youtube.pollSeconds);
+    }
+    if (!__DGGR_YOUTUBE_CHAT__) this.applyYouTubeCleanup(prefs);
     for (const k of this.keyInputs) {
       k.input.placeholder = this.saved.has(k.field) ? 'Saved (type to replace)' : 'Not set';
-    }
-    this.pollSelect.value = String(this.prefs.youtube.pollSeconds);
-    for (const source of ['kick', 'youtube'] as const) {
-      const mine = this.prefs[source].mode === 'mine';
-      this.modeInputs[source].mine.checked = mine;
-      this.modeInputs[source].other.checked = !mine;
-      const row = this.targetRow[source];
-      if (row) row.hidden = mine;
     }
     for (const which of ['nextChat', 'allChats'] as const) {
       if (this.recording !== which) this.shortcutKeys[which].textContent = shortcutLabel(this.prefs.shortcuts[which]);
@@ -419,12 +407,33 @@ export class OtherChatsSection {
       .catch(() => {});
   }
 
+  private applyYouTubeCleanup(prefs: AppPrefs): void {
+    // A previous build can leave only an encrypted sign-in, even with no account name or API key.
+    const hasCredentials =
+      prefs.externalAccounts?.youtube !== undefined ||
+      prefs.externalKeysSaved?.some((field) => keyFieldSource(field) === 'youtube');
+    if (!hasCredentials) {
+      this.youtubeCleanup?.remove();
+      this.youtubeCleanup = null;
+    } else if (!this.youtubeCleanup) {
+      const remove = h(
+        'button',
+        { class: 'btn', type: 'button', name: 'app-remove-youtube-credentials' },
+        'Remove saved YouTube keys and sign-in',
+      );
+      remove.addEventListener('click', () => void this.removeKeys('youtube'));
+      this.youtubeCleanup = h('div', null, remove, this.status.youtube);
+      this.el.append(this.youtubeCleanup);
+    }
+  }
+
   private showStatus(raw: unknown): void {
     const status = parseExternalStatus(raw);
     if (!status) return;
-    const el = this.connection[status.source];
-    el.dataset.state = status.state;
-    el.textContent = status.detail;
+    const service = this.services.find(({ source }) => source === status.source);
+    if (!service) return;
+    service.connection.dataset.state = status.state;
+    service.connection.textContent = status.detail;
   }
 
   private update(patch: Partial<ExternalChatPrefs>): void {
@@ -482,18 +491,6 @@ export class OtherChatsSection {
     if (channel !== this.prefs.kick.channel) this.update({ kick: { ...this.prefs.kick, channel } });
   }
 
-  private saveYouTubeStream(): void {
-    const raw = this.youtubeStream.value.trim();
-    const stream = raw ? parseYouTubeStream(raw) : '';
-    if (stream === null) {
-      this.status.youtube.textContent = 'That isn’t a YouTube video link or id.';
-      return;
-    }
-    this.status.youtube.textContent = '';
-    this.youtubeStream.value = stream;
-    if (stream !== this.prefs.youtube.stream) this.update({ youtube: { ...this.prefs.youtube, stream } });
-  }
-
   private async saveKeys(source: ExternalSourceId): Promise<void> {
     const api = this.bridge.externalChats;
     if (!api) return;
@@ -513,7 +510,7 @@ export class OtherChatsSection {
   }
 
   private async removeKeys(source: ExternalSourceId): Promise<void> {
-    const ok = (await this.bridge.externalChats?.removeKeys(source)) === true;
+    const ok = await this.bridge.externalChats?.removeKeys(source).catch(() => false);
     for (const k of this.keyInputs) if (k.field.startsWith(source)) k.input.value = '';
     this.status[source].textContent = ok ? 'Keys removed.' : 'The keys couldn’t be removed.';
   }
@@ -626,10 +623,9 @@ export class OtherChatsSection {
     window.addEventListener('keydown', onKey, true);
   }
 
-  private async toggleSignIn(source: ExternalSourceId): Promise<void> {
+  private async toggleSignIn(source: ExternalSourceId, button: HTMLButtonElement): Promise<void> {
     const api = this.bridge.externalChats;
     if (!api) return;
-    const button = this.signButton[source];
     if (this.pendingSignIn === source) {
       await api.cancelSignIn();
       return; // signIn() below resolves with "cancelled" and puts the button back
@@ -655,13 +651,17 @@ export class OtherChatsSection {
   }
 
   private serviceBlock(
-    source: ExternalSourceId,
+    controls: ServiceControls,
     name: string,
-    show: HTMLInputElement,
     target: HTMLElement,
     fields: [ExternalKeyField, string][],
     guide: HTMLElement,
   ): HTMLElement {
+    const { source, show, send, sign, connection, account } = controls;
+    this.services.push(controls);
+    show.addEventListener('change', () => this.update({ [source]: { ...this.prefs[source], show: show.checked } }));
+    send.addEventListener('change', () => this.update({ [source]: { ...this.prefs[source], send: send.checked } }));
+    sign.addEventListener('click', () => void this.toggleSignIn(source, sign));
     const keys = fields.map(([field, label]) => {
       const input = h('input', {
         type: 'password',
@@ -684,33 +684,32 @@ export class OtherChatsSection {
       { class: 'other-chat', dataset: { source } },
       h('h5', null, name),
       h('label', { class: 'setting check' }, show, h('span', null, `Show ${name} chat`)),
-      this.connection[source],
+      connection,
       h(
         'label',
         {
           class: 'setting check',
           title: `Lets the message box send to ${name} (the icon in it, Ctrl+. and Ctrl+Shift+.)`,
         },
-        this.sendBoxes[source],
+        send,
         h('span', null, 'Send messages here'),
       ),
       guide,
       target,
       ...keys,
       h('div', { class: 'setting other-chats-actions' }, save, remove),
-      h('div', { class: 'setting other-chats-actions' }, this.signButton[source], this.account[source]),
+      h('div', { class: 'setting other-chats-actions' }, sign, account),
       this.status[source],
     );
   }
 
   /** "My channel/stream" or another one, by name. */
-  private modeChoice(source: ExternalSourceId, mineLabel: string, otherLabel: string): HTMLElement {
-    const { mine, other } = this.modeInputs[source];
+  private modeChoice(controls: ServiceControls, mineLabel: string, otherLabel: string): HTMLElement {
+    const { source, mine, other, target } = controls;
     const set = () => {
       const mode = mine.checked ? 'mine' : source === 'kick' ? 'channel' : 'stream';
       this.update({ [source]: { ...this.prefs[source], mode } } as Partial<ExternalChatPrefs>);
-      const row = this.targetRow[source];
-      if (row) row.hidden = mine.checked;
+      target.hidden = mine.checked;
     };
     mine.addEventListener('change', set);
     other.addEventListener('change', set);

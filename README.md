@@ -99,6 +99,17 @@ Tests never log in and never send messages to destiny.gg chat. See [AGENTS.md](A
 | [docs/ROADMAP.md](docs/ROADMAP.md)           | what's next                                       |
 | [CHANGELOG.md](CHANGELOG.md)                 | history                                           |
 
+### Optional YouTube live chat in a personal desktop build
+
+Official builds include Kick as an optional chat source. To include YouTube live chat in your own desktop build, install the development dependencies above, then run:
+
+```sh
+npm run build -- --enable-youtube-chat
+npx electron .
+```
+
+Open **Settings › Power user** to configure your integration. The option applies only to that build. `npm start` and the official packaging commands rebuild the default app. YouTube video link previews work in both builds. A build that uses the YouTube API is subject to the [YouTube API Services Developer Policies](https://developers.google.com/youtube/terms/developer-policies).
+
 ## License
 
 Code: [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). Design (CSS, images): [CC BY-NC-ND 3.0](https://creativecommons.org/licenses/by-nc-nd/3.0/). This is the same licensing as destiny.gg's chat client, which parts of this project are adapted from. See [LICENSE.md](LICENSE.md).
