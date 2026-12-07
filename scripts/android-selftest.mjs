@@ -18,6 +18,8 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
+import testAbout from './test-about.cjs';
+import policyTests from './test-policy-updates.cjs';
 import animations from '../test/fixtures/animated-backgrounds.json' with { type: 'json' };
 import chatGptSkins from '../test/fixtures/chatgpt-skins.json' with { type: 'json' };
 
@@ -210,12 +212,15 @@ async function R(body) {
 }
 
 /** Send one Android Back only while the intended layer owns the foreground. */
-async function pressBack(before, after) {
+async function pressBack(before, after, { readyTimeout = 5000, readTimeout = 2000 } = {}) {
   const ready = await waitFor(
     async () =>
       resumed() &&
-      (await evaluate(`return document.hasFocus() && typeof window.__dggBack === 'function' && (${before});`, 2000)),
-    5000,
+      (await evaluate(
+        `return document.hasFocus() && typeof window.__dggBack === 'function' && (${before});`,
+        readTimeout,
+      )),
+    readyTimeout,
   );
   if (!ready) return false;
   shell('input keyevent KEYCODE_BACK');
@@ -262,17 +267,6 @@ async function launch() {
 async function main() {
   if (!existsSync(ADB)) throw new Error(`adb not found (${ADB}); set ANDROID_HOME`);
   if (!existsSync(APK)) throw new Error('No debug APK: run npm run android:apk first');
-  // OkHttp sends uploads outside the WebView, so DevTools cannot observe the wire headers.
-  execFileSync(
-    process.execPath,
-    [
-      join(ROOT, 'scripts/android-gradle.mjs'),
-      ':app:testDebugUnitTest',
-      '--tests',
-      'dggr.android.app.LitterboxUploadTest',
-    ],
-    { stdio: 'inherit' },
-  );
   await pickDevice();
   console.log(`device ${serial}`);
 
@@ -382,9 +376,15 @@ async function main() {
   const noDialog =
     "!c.updates.dialogOpen && c.layout.loginScreen.hidden && !document.querySelector('.android-login-sheet')";
   await R("c.menus.get('emotes').show(); return true");
+  // A software-rendered emulator may stop answering DevTools while first painting hundreds of emote sprites.
+  const emoteReady = { readyTimeout: 30000, readTimeout: 5000 };
   const emotesReady = await waitFor(
-    () => evaluate(`return ${emoteSheet} && !!document.querySelector('[data-menu=emotes] .emote-item .emote');`, 2000),
-    5000,
+    () =>
+      evaluate(
+        `return ${emoteSheet} && !!document.querySelector('[data-menu=emotes] .emote-item .emote');`,
+        emoteReady.readTimeout,
+      ),
+    emoteReady.readyTimeout,
   );
   if (!emotesReady) throw new Error('The emote sheet did not open with an emote to preview');
   const previewOpen = await R(`
@@ -394,7 +394,11 @@ async function main() {
   `);
   const previewClosed =
     previewOpen &&
-    (await pressBack(`${emotePreview} && ${emoteSheet} && ${noDialog}`, `!${emotePreview} && ${emoteSheet}`));
+    (await pressBack(
+      `${emotePreview} && ${emoteSheet} && ${noDialog}`,
+      `!${emotePreview} && ${emoteSheet}`,
+      emoteReady,
+    ));
   check('back closes the emote preview and keeps its sheet open', previewClosed, { previewOpen });
   if (!previewClosed) throw new Error('Back did not leave the emote sheet open with its preview closed');
   const sheetClosed = await pressBack(
@@ -403,6 +407,8 @@ async function main() {
   );
   check('back closes the emote sheet and keeps the app open', sheetClosed);
   if (!sheetClosed) throw new Error('Back did not leave the chat in the foreground with its emote sheet closed');
+
+  await testAbout(R, check, waitFor, pressBack);
 
   // Website login is offered first, with the existing ways to sign in still available.
   await R('b.auth.login(); return true');
@@ -819,19 +825,22 @@ async function main() {
   await waitFor(async () => resumed() && (await R('return document.hasFocus()')), 10000);
   // A GitHub rate-limit reply also proves reachability. The fixtures below exercise release content.
   const live =
-    await R(`const res = await b.http({ url: 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest', headers: { Accept: 'application/vnd.github+json' } });
+    await R(`const res = await c.policies.github.run(() => b.http({ url: 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest', headers: { Accept: 'application/vnd.github+json' } }), (r) => r);
+    if (!res) return { coolingDown: c.policies.github.retryAt() > Date.now() };
     let body = {}; try { body = JSON.parse(res.body) ?? {}; } catch {}
     const rateLimited = [403, 429].includes(res.status) &&
       /^https:\\/\\/docs\\.github\\.com\\/rest\\//.test(body.documentation_url) && /rate limit/i.test(body.message);
     return { ok: res.ok, status: res.status, tag: body.tag_name, rateLimited }`);
   check(
     'updates: GitHub’s latest release is reachable through the native plugin',
-    (live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag)) || live.rateLimited,
+    live.coolingDown || (live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag)) || live.rateLimited,
     live,
   );
   // Drive the actual resume and Settings hooks, substituting only the GitHub response.
   await R(`const http = b.http;
-    window.__releaseTest = { tag: 'v99.0.0', requests: 0, restore: () => { b.http = http; } };
+    const realGate = c.updates.github;
+    c.updates.github = new realGate.constructor((req) => b.http(req), 'dggr.fixture.release-rate-limit');
+    window.__releaseTest = { tag: 'v99.0.0', requests: 0, restore: () => { b.http = http; c.updates.github = realGate; } };
     b.http = async (req) => {
       if (req.url !== 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest') return http(req);
       window.__releaseTest.requests++;
@@ -1016,10 +1025,7 @@ async function main() {
   );
   await R("c.menus.get('skins').hide(); return true");
 
-  // "Upload pasted images and videos": a pasted image goes to the upload API (a real,
-  // tiny 1-hour Litterbox upload) and its link lands in the message. Imgur can't take
-  // pastes on Android, which says so; text still pastes as usual.
-  // The test image: DGGr's own 48×48 launcher icon (a real picture the upload sites accept).
+  // Exercise pasting with a local stand-in at the upload boundary. No file leaves the device.
   const LOGO = readFileSync(
     join(ROOT, 'android', 'app', 'src', 'main', 'res', 'mipmap-mdpi', 'ic_launcher.png'),
   ).toString('base64');
@@ -1034,6 +1040,24 @@ async function main() {
       "const i = document.querySelector('[data-menu=settings] input[name=app-pasteUpload]'); return !!i && !i.checked && (await b.prefs.get()).pasteUpload === false",
     ),
   );
+  // Intercept the last JS-to-native boundary before any paste. The real Android bridge still
+  // validates the selected host, sanitizes the filename, reads the reply, and displays its guidance.
+  await R(`
+    const cap = window.Capacitor;
+    const original = cap.nativePromise;
+    if (typeof original !== 'function') throw new Error('Android native upload fixture unavailable');
+    window.__pasteCalls = 0;
+    window.__restorePasteFixture = () => { cap.nativePromise = original; delete window.__pasteCalls; };
+    cap.nativePromise = function(plugin, method, options) {
+      if (plugin !== 'DggNative' || (method !== 'uploadFile' && method !== 'uploadBytes'))
+        return original.call(this, plugin, method, options);
+      window.__pasteCalls++;
+      const matches = method === 'uploadBytes' && options.host === 'litterbox' && options.time === '1h' &&
+        options.name === 'clipboard_photo_1_.png' && options.type === 'image/png' && options.data === '${LOGO}';
+      return Promise.resolve({ status: matches ? 200 : 422, body: matches ? 'https://litter.catbox.moe/fixture.png' : '' });
+    };
+    return true;
+  `);
   check('paste upload: off, a pasted image pastes as usual', (await R(PASTE('image'))) === false);
   await R(
     "b.prefs.set('pasteUpload', true); b.prefs.setUploadHost('litterbox'); b.prefs.setLitterboxExpiry('1h'); return true",
@@ -1063,22 +1087,37 @@ async function main() {
     !!typesOn,
     typesOn || (await imeTypes()),
   );
-  check('paste upload: a pasted image is taken for upload', (await R(PASTE('image'))) === true);
+  check('paste upload: a pasted image reaches the local upload fixture', (await R(PASTE('image'))) === true);
   check(
-    'paste upload: an image with spaces and parentheses in its name is uploaded and linked in the message',
-    await waitFor(() => R("return c.input.el.value.startsWith('pasted: https://litter.catbox.moe/')"), 60000),
+    'paste upload: a filename with spaces and parentheses reaches the fixture and its link returns to the message',
+    await waitFor(
+      () =>
+        R(
+          "return window.__pasteCalls === 1 && c.input.el.value.startsWith('pasted: https://litter.catbox.moe/fixture.png')",
+        ),
+      5000,
+    ),
     await R('return c.input.el.value'),
   );
   await R("c.input.setValue(''); b.prefs.setUploadHost('imgur'); return true");
-  await waitFor(() => R("return c.uploadHostLabel.startsWith('Imgur')"), 3000);
+  const imgurReady = await waitFor(
+    () => R("return c.uploadHostLabel.startsWith('Imgur') && (await b.prefs.get()).uploadHost === 'imgur'"),
+    3000,
+  );
+  check('paste upload: Android and the renderer confirm Imgur before its paste check', imgurReady);
+  if (!imgurReady) throw new Error('Imgur selection did not reach both upload handlers');
   await R(PASTE('image'));
   check(
     'paste upload: with Imgur chosen, Android says to pick femboy.beauty or Litterbox',
     await waitFor(
-      () => R("return document.body.textContent.includes('Pasting to upload works with femboy.beauty and Litterbox')"),
+      () =>
+        R(
+          "return window.__pasteCalls === 1 && document.body.textContent.includes('Pasting to upload works with femboy.beauty and Litterbox')",
+        ),
       3000,
     ),
   );
+  await R('window.__restorePasteFixture(); delete window.__restorePasteFixture; return true');
 
   // Settings survive a restart (AGENTS.md rule 12).
   await R(
@@ -1095,6 +1134,10 @@ async function main() {
       const native = await window.Capacitor.Plugins.DggNative.storageGetAll();
       return saved(native.items['chat.settings']);
     `),
+  );
+  check(
+    'both published policies and their notice are saved before force-stop',
+    await policyTests.preparePolicyRestart(R),
   );
   // Reproduce a force-stop after native storage recorded a deletion but before
   // the WebView flushed that same deletion. Reload with the stale WebView value.
@@ -1120,6 +1163,7 @@ async function main() {
   shell(`am force-stop ${APP}`);
   pid = await launch();
   const prefs = await R('return await b.prefs.get()');
+  check('both policies survive force-stop without another request or notice', await policyTests.verifyPolicyRestart(R));
   check(
     'custom highlight survives an immediate app restart',
     await R("return c.list('customhighlight').includes('android highlight before restart')"),

@@ -133,6 +133,7 @@ export function bindInteractions(chat: Chat): void {
     if (!layout.loginScreen.hidden) {
       layout.hideLogin();
     } else if (chat.menus.anyVisible()) {
+      if (chat.menus.get('about')?.backToOverview()) return;
       closeMenus(chat, { all: true });
     } else if (chat.eventBar.isSelected()) {
       chat.eventBar.unselect();
@@ -145,7 +146,7 @@ export function bindInteractions(chat: Chat): void {
 
   // Typing anywhere sends keys to the input.
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1 || chat.menus.get('about')?.visible) return;
     const active = document.activeElement;
     if (
       active instanceof HTMLInputElement ||

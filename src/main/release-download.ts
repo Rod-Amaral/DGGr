@@ -85,7 +85,15 @@ const checkStatus = (status: number) => {
   if (status !== 200) throw new ReleaseInstallError(`GitHub returned HTTP ${status}. Try Update again later.`);
 };
 
-async function latestAsset(request: typeof fetch, signal: AbortSignal, tag: string, name: string): Promise<Asset> {
+type MetadataObserver = (response: NonNullable<ReleaseInstallResult['githubResponse']>) => void;
+
+async function latestAsset(
+  request: typeof fetch,
+  signal: AbortSignal,
+  tag: string,
+  name: string,
+  observe: MetadataObserver,
+): Promise<Asset> {
   const response = await request(LATEST_RELEASE_API, {
     redirect: 'error',
     credentials: 'omit',
@@ -93,7 +101,24 @@ async function latestAsset(request: typeof fetch, signal: AbortSignal, tag: stri
     signal,
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'DGGr-release-update' },
   });
-  if (response.status !== 200) await response.body?.cancel();
+  const retryAfter = response.headers.get('retry-after') ?? undefined;
+  const remaining = response.headers.get('x-ratelimit-remaining') ?? undefined;
+  const reset = response.headers.get('x-ratelimit-reset') ?? undefined;
+  if (response.status === 403 || response.status === 429 || retryAfter || remaining !== undefined) {
+    // A headerless 403 can be either an ordinary denial or a secondary limit. Only its short JSON response is needed.
+    let body = '';
+    if (response.status === 403 && !retryAfter && remaining !== '0') {
+      const parts: Uint8Array[] = [];
+      try {
+        for await (const part of chunks(response, 8192)) parts.push(part);
+        body = Buffer.concat(parts).toString('utf8');
+      } catch {
+        // The status and headers still apply if a proxy returned an oversized or unreadable error page.
+      }
+    }
+    observe({ ok: response.ok, status: response.status, body, githubRateLimit: { retryAfter, remaining, reset } });
+  }
+  if (response.status !== 200) await response.body?.cancel().catch(() => {});
   checkStatus(response.status);
   const parts: Uint8Array[] = [];
   for await (const part of chunks(response, 1024 * 1024)) parts.push(part);
@@ -203,11 +228,15 @@ export class DesktopReleaseInstaller {
       return this.active.tag === tag
         ? this.active.result
         : Promise.resolve({ ok: false, message: 'Another update is already in progress.' });
-    const result = this.run(tag)
+    let githubResponse: ReleaseInstallResult['githubResponse'];
+    const result = this.run(tag, (response) => {
+      githubResponse = response;
+    })
       .catch((error: unknown) => ({
         ok: false,
         message: failureMessage(error),
       }))
+      .then((result) => (githubResponse ? { ...result, githubResponse } : result))
       .finally(() => {
         this.active = null;
       });
@@ -219,13 +248,13 @@ export class DesktopReleaseInstaller {
     this.shutdown.abort();
   }
 
-  private async run(tag: string): Promise<ReleaseInstallResult> {
+  private async run(tag: string, observe: MetadataObserver): Promise<ReleaseInstallResult> {
     await this.ready;
     const { target, directory, request = fetch, handoff } = this.options;
     const kind = await target();
     const name = packageName(tag, kind);
     const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(10 * 60_000)]);
-    const asset = await latestAsset(request, signal, tag, name);
+    const asset = await latestAsset(request, signal, tag, name, observe);
     const file = await verifiedFile(directory, name, asset, request, signal);
     signal.throwIfAborted();
     return handoff(kind, file);

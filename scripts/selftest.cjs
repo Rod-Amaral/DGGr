@@ -9,6 +9,7 @@ const path = require('node:path');
 const { dialog } = require('electron');
 const animations = require('../test/fixtures/animated-backgrounds.json');
 const chatGptSkins = require('../test/fixtures/chatgpt-skins.json');
+const { preparePolicyRestart, verifyPolicyRestart } = require('./test-policy-updates.cjs');
 
 const LATEST_RELEASE_API = 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest';
 const RESTART_SKIN = 'sea-glass';
@@ -18,7 +19,8 @@ const RESTART_SKIN = 'sea-glass';
 function serveRelease(R, tag, summary = []) {
   const body = JSON.stringify({ tag_name: tag, body: ['### Summary', ...summary.map((s) => `- ${s}`)].join('\n') });
   const response = { ok: true, status: 200, contentType: 'application/json', body };
-  return R(`c.bridge = { ...c.bridge, http: async (req) => req.url === ${JSON.stringify(LATEST_RELEASE_API)}
+  return R(`c.updates.github = new c.policies.github.constructor((req) => c.bridge.http(req), 'dggr.fixture.release-rate-limit');
+    c.bridge = { ...c.bridge, http: async (req) => req.url === ${JSON.stringify(LATEST_RELEASE_API)}
     ? ${JSON.stringify(response)} : window.dggDesktop.http(req) };`);
 }
 
@@ -53,6 +55,17 @@ module.exports = function selftest(ctx) {
     return;
   }
   if (phase !== 'full') return restartPhase(ctx, phase);
+
+  let finishFirstUpload;
+  const firstUpload = new Promise((resolve) => {
+    finishFirstUpload = resolve;
+  });
+  require('./fixture-upload-session.cjs')(app, uploadSession(), {
+    upload: async () => {
+      await firstUpload;
+      return 'https://litter.catbox.moe/fixture.png';
+    },
+  });
 
   const opened = [];
   hooks.openExternal = async (url) => {
@@ -576,6 +589,24 @@ module.exports = function selftest(ctx) {
       'Help menu has Feature Requests & Bug Reports',
       !!helpMenu?.submenu?.items.some((i) => i.label.startsWith('Feature Requests')),
     );
+    const aboutItem = helpMenu?.submenu?.items.find((item) => item.label === 'About DGGr');
+    aboutItem?.click();
+    check(
+      'Help opens the shared About menu with the installed desktop version',
+      await waitFor(
+        () =>
+          R(
+            `return document.querySelector('[data-menu=about]:not([hidden]) [data-installed-version]')?.textContent === ${JSON.stringify('Version ' + app.getVersion())}`,
+          ),
+        3000,
+      ),
+    );
+    await R("document.querySelector('[data-menu=about] .menu-close').click();");
+    await require('./test-about.cjs')(R, check, waitFor, async (before, after) => {
+      if (!(await R('return ' + before))) return false;
+      await R("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));");
+      return waitFor(() => R('return ' + after), 3000);
+    });
     await R('c.openFeedback(); return true;');
     check(
       'Help › Feature Requests as a guest shows the note',
@@ -1290,14 +1321,6 @@ module.exports = function selftest(ctx) {
     if (uw && !uw.isDestroyed()) uw.close();
     await waitFor(() => !getUploadWindow(), 3000);
 
-    // Observe the headers Chromium actually sends on the existing page visits and first pasted upload.
-    const litterboxHeaders = { uploads: new Set(), other: new Set() };
-    uploadSession().webRequest.onSendHeaders({ urls: ['https://litterbox.catbox.moe/*'] }, (details) => {
-      const upload = details.method === 'POST' && new URL(details.url).pathname === '/resources/internals/api.php';
-      const ua = Object.entries(details.requestHeaders).find(([header]) => header.toLowerCase() === 'user-agent')?.[1];
-      (upload ? litterboxHeaders.uploads : litterboxHeaders.other).add(ua);
-    });
-
     // Litterbox expiry: shown in Settings only for Litterbox, and preselected on its page.
     await R("window.dggDesktop.prefs.setLitterboxExpiry('24h'); return true");
     await waitFor(() => settings().litterboxExpiry === '24h', 3000);
@@ -1409,9 +1432,9 @@ module.exports = function selftest(ctx) {
     await R("c.input.setValue(''); return true");
 
     // "Upload pasted images and videos": off by default; on, a pasted image goes to the
-    // upload site through its window (a real, tiny 1-hour Litterbox upload) and the link
+    // local upload fixture through its window and the resulting link
     // lands in the message. Text still pastes as usual.
-    // The test image: DGGr's own 48×48 launcher icon (a real picture the upload sites accept).
+    // Use DGGr's own launcher icon as the local fixture file.
     const LOGO = fs
       .readFileSync(
         path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'res', 'mipmap-mdpi', 'ic_launcher.png'),
@@ -1455,23 +1478,15 @@ module.exports = function selftest(ctx) {
       onPaste === true && !!getUploadWindow() && copied === 1,
       { onPaste, copied },
     );
+    finishFirstUpload();
     const pastedLink = await waitFor(
       () => R("return c.input.el.value.startsWith('pasted: https://litter.catbox.moe/')"),
       60000,
     );
     check(
-      'the site uploads the pasted image and its link goes into the message',
+      'the local upload fixture returns a pasted image link to the message',
       pastedLink,
       await R('return c.input.el.value'),
-    );
-    uploadSession().webRequest.onSendHeaders(null);
-    check(
-      'only Litterbox upload POSTs send the DGGr User-Agent',
-      litterboxHeaders.uploads.size === 1 &&
-        litterboxHeaders.uploads.has('DGGr') &&
-        litterboxHeaders.other.size === 1 &&
-        litterboxHeaders.other.has(uploadSession().getUserAgent()),
-      { uploads: [...litterboxHeaders.uploads], other: [...litterboxHeaders.other] },
     );
     await waitFor(() => !getUploadWindow(), 5000);
     await waitFor(() => !fs.existsSync(pasteFolder) || fs.readdirSync(pasteFolder).length === 0, 5000);
@@ -3452,14 +3467,15 @@ module.exports = function selftest(ctx) {
       // Live: GitHub's latest release, through the proxy (api.github.com is allowlisted).
       // A GitHub rate-limit reply also proves reachability. The fixtures below exercise release content.
       const live =
-        await R(`const res = await window.dggDesktop.http({ url: ${JSON.stringify(LATEST_RELEASE_API)}, headers: { Accept: 'application/vnd.github+json' } });
+        await R(`const res = await c.policies.github.run(() => window.dggDesktop.http({ url: ${JSON.stringify(LATEST_RELEASE_API)}, headers: { Accept: 'application/vnd.github+json' } }), (r) => r);
+        if (!res) return { coolingDown: c.policies.github.retryAt() > Date.now() };
         let body = {}; try { body = JSON.parse(res.body) ?? {}; } catch {}
         const rateLimited = [403, 429].includes(res.status) &&
           /^https:\\/\\/docs\\.github\\.com\\/rest\\//.test(body.documentation_url) && /rate limit/i.test(body.message);
         return { ok: res.ok, status: res.status, tag: body.tag_name, rateLimited }`);
       check(
         'updates: GitHub’s latest release is reachable through the proxy',
-        (live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag)) || live.rateLimited,
+        live.coolingDown || (live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag)) || live.rateLimited,
         live,
       );
 
@@ -3612,7 +3628,7 @@ module.exports = function selftest(ctx) {
         !storeBanner && !(await popupShown()),
       );
       await toggleSettings();
-      await R('c.bridge = window.dggDesktop; await c.updates.handle(null)');
+      await R('c.bridge = window.dggDesktop; c.updates.github = c.policies.github; await c.updates.handle(null)');
     }
 
     // --- several chat windows -------------------------------------------------
@@ -3646,6 +3662,31 @@ module.exports = function selftest(ctx) {
         );
       await waitFor(() => wc2.executeJavaScript('!!window.__dggChat'), 20000);
       await serveRelease(R2, 'v0.0.0');
+      // Both real BrowserWindows use their normal release checker and Web Locks, with only the HTTP response simulated.
+      const limitKey = 'dggr.fixture.multiwindow-rate-limit';
+      const checkFromWindow = (page) =>
+        page(`const updates = c.updates;
+        if (updates.inFlight) await updates.inFlight;
+        const previous = updates.github, store = updates.fromStore;
+        let requests = 0;
+        try {
+          updates.fromStore = false;
+          updates.github = new previous.constructor(async () => {
+            requests++;
+            return {ok:false,status:429,body:'',contentType:'',githubRateLimit:{retryAfter:'60'}};
+          }, ${JSON.stringify(limitKey)});
+          await updates.check();
+          return requests;
+        } finally { updates.github = previous; updates.fromStore = store; }`);
+      await R(`localStorage.removeItem(${JSON.stringify(limitKey)});`);
+      try {
+        check(
+          'updates: a GitHub limit in one chat window stops a check in the other',
+          (await checkFromWindow(R)) === 1 && (await checkFromWindow(R2)) === 0,
+        );
+      } finally {
+        await R(`localStorage.removeItem(${JSON.stringify(limitKey)});`);
+      }
       const b1 = win.getBounds();
       const b2 = second.getBounds();
       check(
@@ -3991,6 +4032,7 @@ function restartPhase(ctx, phase) {
     }
     const ses = dggSession();
     if (phase === 'restart-1') {
+      check('both published policies and their notice are saved for restart', await preparePolicyRestart(R));
       const base = { url: 'https://www.destiny.gg', domain: '.destiny.gg', path: '/', secure: true, httpOnly: true };
       await ses.cookies.set({ ...base, name: 'authtoken', value: FAKE_KEY, expirationDate: Date.now() / 1000 + 86400 });
       await ses.cookies.set({ ...base, name: 'sid', value: 'temporary-session' }); // session cookie, no expiry
@@ -4186,6 +4228,7 @@ function restartPhase(ctx, phase) {
       return;
     }
     // restart-2
+    check('both policies survive restart without another request or notice', await verifyPolicyRestart(R));
     const reopened = getChatWindows();
     const want = secondBounds();
     const got = reopened[1]?.getBounds();

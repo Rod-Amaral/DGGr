@@ -8,6 +8,7 @@ import type { Chat } from '../src/renderer/chat';
 import { LATEST_RELEASE_API, type LatestRelease } from '../src/renderer/core/releases';
 import type { AppPrefs, HttpRequest, HttpResponse, ReleaseInstallResult } from '../src/shared/ipc';
 import { UpdateChecker } from '../src/renderer/ui/update-check';
+import { GitHubChecks } from '../src/renderer/ui/github-checks';
 
 interface Fake {
   requests: HttpRequest[];
@@ -65,7 +66,7 @@ function setup(over: Partial<Fake> = {}) {
     },
   };
   const chat = { bridge } as unknown as Chat;
-  const checker = new UpdateChecker(chat);
+  const checker = new UpdateChecker(chat, new GitHubChecks(bridge.http));
   // Drawing the pop-up needs a DOM: record it instead, and check it was remembered first.
   const view = checker as unknown as {
     showDialog: (r: LatestRelease) => void;
@@ -252,6 +253,46 @@ describe('UpdateChecker', () => {
     checker.open(checker.latest!);
     expect(fake.opened).toEqual(['https://github.com/Rod-Amaral/DGGr/releases/tag/v9.0.0']);
     expect(fake.installs).toEqual([]);
+  });
+
+  it('keeps the cached release but respects a GitHub cooldown when its Update button is clicked', async () => {
+    const { checker, fake } = setup();
+    await checker.check();
+    const cached = checker.latest!;
+    fake.response = async () => ({
+      ok: false,
+      status: 429,
+      body: '',
+      contentType: '',
+      githubRateLimit: { retryAfter: '90' },
+    });
+    await checker.check();
+    await checker.install(cached);
+    expect(fake.installs).toEqual([]);
+    expect(checker.latest).toBe(cached);
+    expect(checker.installState).toMatchObject({ phase: 'failed', message: expect.stringContaining('GitHub') });
+  });
+
+  it('applies limits first seen during native installer metadata checks to later discovery and installs', async () => {
+    const { checker, fake } = setup();
+    await checker.check();
+    const release = checker.latest!;
+    fake.install = async () => ({
+      ok: false,
+      message: 'Rate limited',
+      githubResponse: {
+        ok: false,
+        status: 403,
+        body: '{"message":"You have exceeded a secondary rate limit."}',
+        githubRateLimit: {},
+      },
+    });
+    await checker.install(release);
+    await checker.check();
+    await checker.install(release);
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.installs).toEqual([release.tag]);
+    expect(checker.latest).toBe(release);
   });
 
   it('only a click starts the installer, and both views share one pending attempt across checks', async () => {

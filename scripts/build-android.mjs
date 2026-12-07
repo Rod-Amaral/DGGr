@@ -3,7 +3,8 @@
 // stylesheet plus the phone layout, and an index.html adjusted for phones.
 // Then `npx cap sync android` copies it into the Android project.
 import { build } from 'esbuild';
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chatPage } from './chat-page.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,7 +36,7 @@ cpSync(join(root, 'build/icon.png'), join(out, 'assets/icon.png'));
 
 // Same page and CSP as the desktop renderer, with phone viewport settings:
 // edge-to-edge (safe-area insets) and resizing when the keyboard opens.
-let html = readFileSync(join(root, 'src/renderer/index.html'), 'utf8');
+let html = chatPage(root);
 const viewport = '<meta name="viewport" content="width=device-width, initial-scale=1" />';
 if (!html.includes(viewport)) throw new Error('index.html viewport tag changed; update build-android.mjs');
 html = html.replace(

@@ -2,6 +2,7 @@ import type { Chat } from '../../chat';
 import { EmoteMenu } from './emote-menu';
 import { EmoteTooltip } from './emote-tooltip';
 import { EventActionMenu, MessageActionMenu } from './actions';
+import { AboutMenu } from './about-menu';
 import { SettingsMenu } from './settings-menu';
 import { SkinMenu } from './skin-menu';
 import { UserInfoMenu } from './user-info';
@@ -12,6 +13,7 @@ import { closeMenus, type Menu } from './base';
 export { Menu, closeMenus } from './base';
 
 interface MenuMap {
+  about: AboutMenu;
   settings: SettingsMenu;
   skins: SkinMenu;
   emotes: EmoteMenu;
@@ -28,6 +30,7 @@ export class MenuManager {
 
   constructor(chat: Chat) {
     const b = chat.layout.buttons;
+    this.menus.set('about', new AboutMenu(chat));
     this.menus.set('settings', new SettingsMenu(chat, b.settings));
     this.menus.set('skins', new SkinMenu(chat));
     this.menus.set('emotes', new EmoteMenu(chat, b.emotes));

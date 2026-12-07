@@ -8,6 +8,7 @@ import {
   type HttpRequest,
   type MenuCommand,
   type NotificationClick,
+  type ReleaseInstallResult,
   type WsEvent,
 } from '../shared/ipc';
 import type {
@@ -61,9 +62,13 @@ const bridge: DesktopBridge = {
   focusWindow: () => ipcRenderer.send(IPC.focusWindow),
   setUnread: (count: number) => ipcRenderer.send(IPC.setUnread, Number(count)),
   appInfo: () => ipcRenderer.invoke(IPC.appInfo),
-  installRelease: (tag: string) => ipcRenderer.invoke(IPC.installRelease, tag),
+  installRelease: (tag: string): Promise<ReleaseInstallResult> => ipcRenderer.invoke(IPC.installRelease, tag),
   onWindowShown: (listener: () => void) => subscribe<void>(IPC.windowShown, listener),
-  onMenuCommand: (listener: (command: MenuCommand) => void) => subscribe<MenuCommand>(IPC.menuCommand, listener),
+  onMenuCommand: (listener: (command: MenuCommand) => void) => {
+    const unsubscribe = subscribe<MenuCommand>(IPC.menuCommand, listener);
+    ipcRenderer.send(IPC.menuReady);
+    return unsubscribe;
+  },
   notify: (n: DesktopNotification) =>
     ipcRenderer.send(IPC.notify, {
       kind: n.kind === 'whisper' ? 'whisper' : 'mention',

@@ -15,7 +15,7 @@ const ALLOWED_HOSTS = new Map<string, 'http' | 'installer' | 'main'>([
   ['youtube.com', 'http'],
   ['www.youtube.com', 'http'],
   ['api.fxtwitter.com', 'http'],
-  // New-release check: GitHub's public "latest release" of the DGGr repository (core/releases.ts).
+  // Public DGGr release and legal document checks use GitHub’s repository API without credentials.
   ['api.github.com', 'http'],
   // Only the native release installer retrieves binaries from GitHub and its asset CDN.
   [RELEASE_DOWNLOAD_HOST, 'installer'],
@@ -129,7 +129,18 @@ export function proxyRequest(ses: Session, req: HttpRequest): Promise<HttpRespon
       response.on('end', () => {
         const header = response.headers['content-type'];
         const contentType = Array.isArray(header) ? (header[0] ?? '') : (header ?? '');
+        const githubHeader = (key: string) => {
+          const value = response.headers[key];
+          return Array.isArray(value) ? value[0] : value;
+        };
         finish({
+          ...(url.hostname === 'api.github.com' && {
+            githubRateLimit: {
+              retryAfter: githubHeader('retry-after'),
+              remaining: githubHeader('x-ratelimit-remaining'),
+              reset: githubHeader('x-ratelimit-reset'),
+            },
+          }),
           ok: response.statusCode >= 200 && response.statusCode < 300,
           status: response.statusCode,
           body: Buffer.concat(chunks).toString('utf8'),

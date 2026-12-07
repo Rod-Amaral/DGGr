@@ -14,6 +14,7 @@ export function installBackHandler(): void {
     const chat = window.__dggChat;
     if (closeLoginDialog()) return true;
     if (!chat) return false;
+    if (chat.policies.closeNotice()) return true;
     if (chat.updates.dialogOpen) {
       chat.updates.closeDialog();
       return true;
@@ -26,6 +27,8 @@ export function installBackHandler(): void {
     // Close the floating preview or card before dismissing the sheet it opened from.
     const menu = menus.findLast((m) => m.visible && m.options.floating) ?? menus.findLast((m) => m.visible);
     if (menu) {
+      const about = chat.menus.get('about');
+      if (menu === about && about.backToOverview()) return true;
       menu.hide();
       return true;
     }

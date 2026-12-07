@@ -272,6 +272,8 @@ interface ChatWindow {
   main: boolean;
   socket: DggSocket;
   state: WindowState;
+  /** The current chat page has installed its native menu listener. */
+  menuReady: boolean;
   /** Unread whispers this window reported. */
   unread: number;
   /** Closed by the user while other windows stay open: no longer part of the saved set. */
@@ -665,6 +667,7 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
       () => userAgent,
     ),
     state: { bounds: { ...position, width, height }, maximized: maximizeOnShow },
+    menuReady: false,
     unread: 0,
     dropped: false,
   };
@@ -732,6 +735,9 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
   win.on('minimize', hidden);
   win.on('show', shown);
   win.on('restore', shown);
+  wc.on('did-navigate', () => {
+    cw.menuReady = false;
+  });
   wc.on('did-finish-load', () => wc.setZoomFactor(settings.zoomFactor));
   wc.on('zoom-changed', (_e, direction) => setZoom(settings.zoomFactor + (direction === 'in' ? 0.1 : -0.1)));
   wc.on('before-input-event', (event, input) => {
@@ -743,6 +749,7 @@ function createChatWindow(options: ChatWindowOptions = {}): ChatWindow {
     }
   });
   wc.on('render-process-gone', (_e, details) => {
+    cw.menuReady = false;
     if (details.reason !== 'clean-exit') setTimeout(() => !win.isDestroyed() && wc.reload(), 1000);
   });
 
@@ -1986,6 +1993,10 @@ function skinsChangedBy(event: IpcMainInvokeEvent): void {
 }
 
 function registerIpc(): void {
+  ipcMain.on(IPC.menuReady, (event) => {
+    const cw = senderChatWindow(event);
+    if (cw && event.senderFrame === cw.win.webContents.mainFrame) cw.menuReady = true;
+  });
   ipcMain.on(IPC.wsConnect, (event, url: unknown) => {
     const cw = senderChatWindow(event);
     if (cw && typeof url === 'string') void cw.socket.connect(url);
@@ -2374,6 +2385,12 @@ function buildMenu(): void {
         {
           label: 'About DGGr',
           click: () => {
+            const target = activeChatWindow();
+            if (target?.menuReady) {
+              focusWindow(target);
+              target.win.webContents.send(IPC.menuCommand, 'open-about' satisfies MenuCommand);
+              return;
+            }
             const options: Electron.MessageBoxOptions = {
               type: 'info',
               title: 'About DGGr',

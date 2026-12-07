@@ -1,6 +1,7 @@
 // Bundles the main process, preloads and renderer into dist-app/.
 import { build } from 'esbuild';
-import { cpSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chatPage } from './chat-page.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -56,7 +57,7 @@ await Promise.all([
   }),
 ]);
 
-cpSync(join(root, 'src/renderer/index.html'), join(out, 'renderer/index.html'));
+writeFileSync(join(out, 'renderer/index.html'), chatPage(root));
 cpSync(join(root, 'src/renderer/styles'), join(out, 'renderer/styles'), { recursive: true });
 cpSync(join(root, 'src/main/pages'), join(out, 'pages'), { recursive: true });
 // build/icon.png is the single source of the app icon (window, tray, notifications).

@@ -139,7 +139,9 @@ export class SettingsMenu extends Menu {
       this.body.append(this.otherChats.el);
     }
     this.account = h('div', { class: 'settings-account' });
-    this.body.append(h('section', { class: 'settings-section' }, h('h4', null, 'Account & app'), this.account));
+    const about = h('button', { type: 'button', class: 'btn', dataset: { action: 'open-about' } }, 'About DGGr');
+    about.addEventListener('click', () => chat.menus.get('about')?.open());
+    this.body.append(h('section', { class: 'settings-section' }, h('h4', null, 'Account & app'), this.account, about));
     chat.bridge.prefs.onChanged((prefs) => this.applyPrefs(prefs));
   }
 

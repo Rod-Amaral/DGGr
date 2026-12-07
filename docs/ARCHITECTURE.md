@@ -111,7 +111,9 @@ If an emote or flair stylesheet fails to load, the last working stylesheet stays
 
 ### New-version notices
 
-`ui/update-check.ts` checks GitHub for the latest release shortly after startup, every six hours, when the desktop window reopens or Android resumes, and when Settings opens. Overlapping checks share one request to the allowlisted `api.github.com` endpoint. On Android, a resumed app looks up GitHub again only if the last answer is over 10 minutes old (a release already known is shown at once); GitHub allows 60 anonymous requests an hour per IP address, which mobile networks share. `core/releases.ts` compares versions, reads the release summary and builds the release link from the tag.
+`ui/update-check.ts` checks GitHub for the latest release shortly after startup, every six hours, when the desktop window reopens or Android resumes, and when Settings opens. Overlapping checks share one request to the allowlisted `api.github.com` endpoint. On Android, a resumed app looks up GitHub again only if the last answer is over 10 minutes old (a release already known is shown at once); GitHub allows 60 anonymous requests an hour per IP address, which mobile networks share. Release and published-policy checks serialize their GitHub REST lookups across open windows. Both native HTTP bridges return GitHub’s retry and reset headers. The checkers share a local retry deadline, including after a restart. They wait for `Retry-After` or the exhausted quota’s `X-RateLimit-Reset`, and back off from one minute on repeated secondary limits that give no deadline. The cached release and policy documents remain available. [GitHub REST API rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
+
+`core/releases.ts` compares versions, reads the release summary and builds the release link from the tag.
 
 A release found while the app is hidden waits for the window to become visible. Showing the pop-up records its tag in `AppPrefs.releaseNotified`, so opening Settings, reopening the window or restarting DGGr can announce each release only once. The banner and download link stay in Settings while a newer release is available.
 
@@ -143,6 +145,10 @@ The Android app ([ANDROID.md](ANDROID.md)) runs the same `src/renderer` in a Cap
 - That plugin takes the main process's role: the websocket with the dgg Origin and cookies, allowlisted HTTP, and the login cookie store.
 - `DggWebsiteLogin` opens the Android sign-in page in a separate WebView profile without the Capacitor bridge. The native side verifies the site session and returns only the outcome to the renderer. The login profile is cleared when the window closes and on the next start after an interruption.
 - The renderer doesn't know which platform it's on. Phone-specific behaviour is kept to `html.platform-android` styles and `touchFirst()` (no auto-focus on touch devices).
+
+## About DGGr
+
+Settings on both platforms and the desktop Help menu open the same About panel. It reads the installed version from the native `appInfo()` bridge. Both builds bundle `TERMS.md` and `PRIVACY.md` for offline reading. A separate daily check uses the native HTTP bridge to read those two files from the DGGr repository’s `main` branch on `api.github.com`, including in Store builds. Local state keeps the last attempt and the published documents so a restart or an unsuccessful request preserves the reader and its notice history. If both documents change, the app offers both in one notice when a window is visible. Downloaded Markdown is rendered as DOM text and approved elements. Only the YouTube Terms link in the Terms document can open the system browser.
 
 ## Build
 

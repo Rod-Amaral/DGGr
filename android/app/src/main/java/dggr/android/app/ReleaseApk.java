@@ -169,7 +169,7 @@ final class ReleaseApk {
 
     /** Returns a verified private APK. Call on a worker thread; the caller owns the file. */
     @SuppressWarnings("deprecation")
-    static File prepare(Context context, OkHttpClient plain, String tag) throws IOException, JSONException, PackageManager.NameNotFoundException {
+    static File prepare(Context context, OkHttpClient plain, String tag, java.util.function.Consumer<Response> metadata) throws IOException, JSONException, PackageManager.NameNotFoundException {
         PackageManager pm = context.getPackageManager();
         int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
         PackageInfo installed = pm.getPackageInfo(context.getPackageName(), flags);
@@ -179,6 +179,7 @@ final class ReleaseApk {
         Asset apk;
         Request latest = new Request.Builder().url(LATEST).header("Accept", "application/vnd.github+json").build();
         try (Response response = client.newCall(latest).execute()) {
+            metadata.accept(response);
             if (response.code() != 200 || response.body() == null) throw new IOException("latest release unavailable");
             if (response.body().source().request(MAX_METADATA + 1)) throw new Refused("The release information is too large.");
             String json = response.body().source().readString(StandardCharsets.UTF_8);

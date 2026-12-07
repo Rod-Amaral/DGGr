@@ -8,9 +8,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 - Imgur uploads open in your default browser on desktop, as they do on Android. Copy the link into your message after uploading.
 - Desktop and Android identify DGGr when uploading to Litterbox.
+- Release and policy checks respect GitHub’s retry times across open windows on desktop and Android.
 
 ### Added
 
+- About DGGr shows the installed version, Terms of Service and Privacy Policy on desktop and Android. DGGr checks for published changes daily and lets you read them offline.
 - Android users can sign in through the destiny.gg website inside DGGr. A website session enables settings sync and the whisper inbox.
 - The privacy policy describes what the Android sign-in window stores and when DGGr clears it.
 

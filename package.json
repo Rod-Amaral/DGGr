@@ -123,6 +123,7 @@
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "linkifyjs": "4.4.0",
+    "markdown-it": "15.0.3",
     "md5": "2.3.0",
     "prettier": "3.10.1",
     "qrcode-generator": "2.0.4",
