@@ -6,6 +6,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- Desktop and Android now use kappalol.com as the default upload site.
+
 - Imgur uploads open in your default browser on desktop, as they do on Android. Copy the link into your message after uploading.
 - Desktop and Android identify DGGr when uploading to Litterbox.
 
@@ -48,7 +50,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 ### Added
 
 - Desktop: drag and drop images and videos onto the chat or the message box to upload them, like pasting (same setting, now called **Upload pasted and dropped images and videos**). While you drag, DGGr shows which site they go to.
-- **Upload pasted images and videos** in Android Settings, or **Upload pasted and dropped images and videos** in desktop Settings and File › Upload Pasted and Dropped Images and Videos (off by default). Paste an image or video into the message box and DGGr uploads it to your upload site and puts the link in your message. You still send it yourself. On desktop the upload runs in the background; its window only opens if the site needs you. On Android this works with femboy.beauty and Litterbox, up to 25 MB per file, including images from the keyboard (Gboard's clipboard, GIFs and stickers) on Android 12 and newer.
+- **Upload pasted images and videos** in Android Settings, or **Upload pasted and dropped images and videos** in desktop Settings and File › Upload Pasted and Dropped Images and Videos (off by default). Paste an image or video into the message box and DGGr uploads it to your upload site and puts the link in your message. You still send it yourself. On desktop the upload runs in the background; its window only opens if the site needs you. On Android this works with kappalol.com and Litterbox, up to 25 MB per file, including images from the keyboard (Gboard's clipboard, GIFs and stickers) on Android 12 and newer.
 - Desktop: a **Power user** option in Settings (off by default) that adds Kick and YouTube chat next to destiny.gg chat, using your own Kick and Google keys. DGGr saves your choices and keys (encrypted on your computer), shows which chat each line came from, and adds View › Chat Sources.
 - Privacy policy: describes the power-user keys and choices DGGr stores on your computer.
 - Desktop, power users: read a YouTube live chat next to destiny.gg chat with your own YouTube Data API key. Pick the stream and how often to check (which decides how long your daily quota lasts); Settings and the chat say when the stream isn't live, the key is refused or the quota is used up.
@@ -313,7 +315,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 - **Litterbox expiry setting:** choose how long Litterbox keeps uploads (1 hour, 12 hours, 1 day or 3 days; 1 hour by default, the site's own default). It's in Settings (shown when Litterbox is the upload site) and **File › Litterbox Keeps Files For**. The desktop upload window selects it on Litterbox's page, and the Android app sends it with the upload.
 
-- **Android prototype** (`npm run android:apk`, [docs/ANDROID.md](docs/ANDROID.md)). The same chat client runs in a Capacitor WebView with a native plugin for the websocket, HTTP and login. It has a phone layout (bottom-sheet menus, 44px touch targets, edge-to-edge insets, the input staying above the keyboard), a login sheet for a login key or session cookies, and the back gesture closes sheets first. The upload button opens the system file picker, uploads to femboy.beauty or Litterbox and pastes the link; Imgur opens in the browser. When you leave the app it disconnects and doesn't reconnect or log in until you come back, unless you turn on **Settings › Stay connected in the background**, which keeps it connected through a foreground service with a notification. Mention and whisper notifications are off by default and can only be turned on together with "Stay connected in the background"; tapping one opens the app there. In-app sign-in comes later.
+- **Android prototype** (`npm run android:apk`, [docs/ANDROID.md](docs/ANDROID.md)). The same chat client runs in a Capacitor WebView with a native plugin for the websocket, HTTP and login. It has a phone layout (bottom-sheet menus, 44px touch targets, edge-to-edge insets, the input staying above the keyboard), a login sheet for a login key or session cookies, and the back gesture closes sheets first. The upload button opens the system file picker, uploads to kappalol.com or Litterbox and pastes the link; Imgur opens in the browser. When you leave the app it disconnects and doesn't reconnect or log in until you come back, unless you turn on **Settings › Stay connected in the background**, which keeps it connected through a foreground service with a notification. Mention and whisper notifications are off by default and can only be turned on together with "Stay connected in the background"; tapping one opens the app there. In-app sign-in comes later.
 
 ### Changed
 
@@ -324,7 +326,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Added
 
-- **Upload button** (right of the emotes and whispers buttons, also **File › Upload a File…**, `Ctrl+Shift+U`). It opens a file host in an app window: femboy.beauty by default, or Imgur or Litterbox (Settings › App, or **File › Upload Site**). When the upload finishes, the app takes the link from the site's response, adds it to the message you're writing and closes the window. The upload window has its own session, so the sites never see your destiny.gg login.
+- **Upload button** (right of the emotes and whispers buttons, also **File › Upload a File…**, `Ctrl+Shift+U`). It opens a file host in an app window: kappalol.com by default, or Imgur or Litterbox (Settings › App, or **File › Upload Site**). When the upload finishes, the app takes the link from the site's response, adds it to the message you're writing and closes the window. The upload window has its own session, so the sites never see your destiny.gg login.
 
 ### Fixed
 

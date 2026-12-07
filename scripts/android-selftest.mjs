@@ -1073,9 +1073,9 @@ async function main() {
   await waitFor(() => R("return c.uploadHostLabel.startsWith('Imgur')"), 3000);
   await R(PASTE('image'));
   check(
-    'paste upload: with Imgur chosen, Android says to pick femboy.beauty or Litterbox',
+    'paste upload: with Imgur chosen, Android says to pick kappalol.com or Litterbox',
     await waitFor(
-      () => R("return document.body.textContent.includes('Pasting to upload works with femboy.beauty and Litterbox')"),
+      () => R("return document.body.textContent.includes('Pasting to upload works with kappalol.com and Litterbox')"),
       3000,
     ),
   );

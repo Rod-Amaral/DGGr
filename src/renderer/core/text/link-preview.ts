@@ -8,7 +8,7 @@ const SHORT_IMAGE_HOSTS = new Set([
   'files.catbox.moe',
   'kappa.lol',
   'gachi.gay',
-  'femboy.beauty',
+  'kappalol.com',
   'segs.lol',
 ]);
 const SHORT_PATH = /^\/\w+$/;

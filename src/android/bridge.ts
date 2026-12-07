@@ -176,7 +176,7 @@ export function createAndroidBridge(): DesktopBridge {
     });
 
   // Keyboard images (Gboard's clipboard, GIFs, stickers) for "Upload pasted images and videos":
-  // the native side accepts them only while the setting is on with femboy.beauty or Litterbox.
+  // the native side accepts them only while the setting is on with kappalol.com or Litterbox.
   const syncPasteUpload = () =>
     void DggNative.setPasteUpload({ host: pasteTarget(prefs), time: prefs.litterboxExpiry }).catch(() => {});
   syncPasteUpload();
@@ -312,7 +312,7 @@ export function createAndroidBridge(): DesktopBridge {
           // Imgur's upload API needs a registered app key, so on Android its page
           // opens in the browser and the link is copied by hand.
           void DggNative.openUrl({ url: host.url });
-          note('Imgur opened in your browser: copy the link from there. Automatic pasting works with femboy.beauty and Litterbox (Settings).');
+          note('Imgur opened in your browser: copy the link from there. Automatic pasting works with kappalol.com and Litterbox (Settings).');
           return;
         }
         if (uploading) {
@@ -342,7 +342,7 @@ export function createAndroidBridge(): DesktopBridge {
       paste: (files: PastedFile[]) => {
         const host = uploadHost(prefs.uploadHost);
         if (host.id === 'imgur') {
-          note('Pasting to upload works with femboy.beauty and Litterbox on Android. Pick one in Settings › Upload site.');
+          note('Pasting to upload works with kappalol.com and Litterbox on Android. Pick one in Settings › Upload site.');
           return false;
         }
         if (uploading) {

@@ -345,7 +345,7 @@ async function selectLitterboxExpiry(wc: WebContents, expiry: LitterboxExpiry): 
     .catch(() => {});
 }
 
-/** femboy.beauty's "append file extension" setting (kept in the page's localStorage). */
+/** kappalol.com's "append file extension" setting (kept in the page's localStorage). */
 async function femboyAppendsExt(wc: WebContents): Promise<boolean> {
   try {
     const value: unknown = await wc.executeJavaScriptInIsolatedWorld(ISOLATED_WORLD, [

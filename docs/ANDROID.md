@@ -68,17 +68,17 @@ Leaving means `onStop`, not `onPause`: a permission dialog or the recents screen
 
 **Whispers with a login key.** You can open whispers as they arrive and send them with `/w`. The whisper inbox comes from the website API and needs a website session. You can get one through in-app sign-in, by entering session cookies, or by scanning a desktop sign-in that used a website session.
 
-**Uploads.** With femboy.beauty or Litterbox selected, the Android upload button:
+**Uploads.** With kappalol.com or Litterbox selected, the Android upload button:
 
 1. opens the system file picker (`uploadFile` in `DggNativePlugin`);
 2. streams the file to the host's own upload API:
-   - femboy.beauty: `POST /api/upload`, field `file`;
+   - kappalol.com: `POST /api/upload`, field `file`;
    - Litterbox: `POST resources/internals/api.php`, `reqtype=fileupload`, the `DGGr` User-Agent, and `time` from the user's "Litterbox keeps files for" setting (1h by default, the site's default);
 3. passes the response through the same `extractUploadLinks()` as desktop, so only links in that host's format reach the message.
 
 Choosing Imgur opens its upload page in the default browser on both Android and desktop. The user copies the link into chat.
 
-With **Upload pasted images and videos** on, an image or video pasted into the message box goes the same way without the picker. The bridge normalizes the filename just as on desktop and sends the bytes as base64 to `uploadBytes` (at most 25 MB a file, since it passes through memory). Java checks the name and type again, and the links of every pasted file go into the message together. With Imgur chosen, a paste only shows a note asking for femboy.beauty or Litterbox. Whether a paste carries the image depends on the keyboard and the app it was copied from: an image copied to the clipboard and pasted with long-press › Paste reaches the page as a file; images a keyboard inserts (Gboard's clipboard, GIFs, Emoji Kitchen stickers) arrive through the keyboard's rich-content route instead. The web view doesn't declare image support itself, so `DggWebView` (used through `res/layout/capacitor_bridge_layout_main.xml`, which replaces Capacitor's layout) adds `image/*` and `video/*` to `EditorInfo.contentMimeTypes` while `setPasteUpload` has a receive-content listener set, and hands `commitContent` to it. The listener copies the file at once (the keyboard's permission can end) and uploads it like `uploadBytes`, reporting through the `keyboardUpload` event. Android 12 and newer; with the setting off, or Imgur chosen, nothing is declared and the keyboard says DGGr doesn't take images.
+With **Upload pasted images and videos** on, an image or video pasted into the message box goes the same way without the picker. The bridge normalizes the filename just as on desktop and sends the bytes as base64 to `uploadBytes` (at most 25 MB a file, since it passes through memory). Java checks the name and type again, and the links of every pasted file go into the message together. With Imgur chosen, a paste only shows a note asking for kappalol.com or Litterbox. Whether a paste carries the image depends on the keyboard and the app it was copied from: an image copied to the clipboard and pasted with long-press › Paste reaches the page as a file; images a keyboard inserts (Gboard's clipboard, GIFs, Emoji Kitchen stickers) arrive through the keyboard's rich-content route instead. The web view doesn't declare image support itself, so `DggWebView` (used through `res/layout/capacitor_bridge_layout_main.xml`, which replaces Capacitor's layout) adds `image/*` and `video/*` to `EditorInfo.contentMimeTypes` while `setPasteUpload` has a receive-content listener set, and hands `commitContent` to it. The listener copies the file at once (the keyboard's permission can end) and uploads it like `uploadBytes`, reporting through the `keyboardUpload` event. Android 12 and newer; with the setting off, or Imgur chosen, nothing is declared and the keyboard says DGGr doesn't take images.
 
 ## Building
 

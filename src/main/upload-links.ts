@@ -3,7 +3,7 @@
 // only accepts links in its own format, so other traffic on the page can't
 // put text into the chat input.
 //
-//   femboy.beauty  POST /api/upload            -> JSON { id, ext, origin } (link: origin/id[ext])
+//   kappalol.com  POST /api/upload            -> JSON { id, ext, origin } (link: origin/id[ext])
 //   Litterbox      POST /resources/internals/api.php -> plain text https://litter.catbox.moe/<name>
 
 import type { InAppUploadHost } from '../shared/uploads';
@@ -14,7 +14,7 @@ export interface UploadResponse {
   url: string;
   status: number;
   body: string;
-  /** femboy.beauty: the page's "append file extension" setting. */
+  /** kappalol.com: the page's "append file extension" setting. */
   appendExt?: boolean;
 }
 

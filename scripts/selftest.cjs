@@ -1256,7 +1256,7 @@ module.exports = function selftest(ctx) {
       "const s = document.querySelector('[data-menu=settings] select[name=app-uploadHost]'); return { value: s && s.value, options: s ? [...s.options].map((o) => o.value).join(',') : '' }",
     );
     check(
-      'settings offer the upload sites (femboy.beauty by default)',
+      'settings offer the upload sites (kappalol.com by default)',
       upSel.value === 'femboy' && upSel.options === 'femboy,imgur,litterbox',
       upSel,
     );
@@ -1272,10 +1272,10 @@ module.exports = function selftest(ctx) {
     await R("document.querySelector('[data-tool=upload]').click(); return true");
     await waitFor(() => !!getUploadWindow(), 5000);
     const uw = getUploadWindow();
-    await waitFor(() => uw && /^https:\/\/femboy\.beauty\//.test(uw.webContents.getURL()), 20000);
+    await waitFor(() => uw && /^https:\/\/kappalol\.com\//.test(uw.webContents.getURL()), 20000);
     check(
-      'upload button opens femboy.beauty in an app window',
-      !!uw && /^https:\/\/femboy\.beauty\//.test(uw.webContents.getURL()) && uw.webContents.session !== dggSession(),
+      'upload button opens kappalol.com in an app window',
+      !!uw && /^https:\/\/kappalol\.com\//.test(uw.webContents.getURL()) && uw.webContents.session !== dggSession(),
       uw && uw.webContents.getURL(),
     );
     const dggInUpload = (await uploadSession().cookies.get({})).filter((c) => /destiny\.gg$/.test(c.domain || ''));
