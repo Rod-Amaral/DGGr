@@ -60,9 +60,11 @@ When a newer release is available, select **Update** in the notification or at t
 | Method                                | Desktop | Android | Notes                                                                                                                                                                                                        |
 | ------------------------------------- | :-----: | :-----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Log in**: destiny.gg's sign-in page |    ✔    |    ✔    | On Android, choose **Website › Open sign-in page**. This needs an up-to-date Android System WebView.                                                                                                         |
-| **Session cookies**                   |    ✔    |    ✔    | Use this if your sign-in provider blocks in-app sign-in, as Twitch, Google, Kick and X may do. Sign in to destiny.gg in your browser, then paste your `sid` and `rememberme` cookies.                        |
+| **Session cookies**                   |    ✔    |    ✔    | Use this if your provider blocks in-app sign-in, as Twitch, Kick and X may do. Sign in to destiny.gg in your browser, then paste your `sid` and `rememberme` cookies.                                        |
 | **Login key**                         |    ✔    |    ✔    | Paste a key from destiny.gg › Profile › Developer. It logs in to chat and whispers; settings sync and the whisper list need one of the other methods.                                                        |
 | **Scan from desktop** (QR code)       |         |    ✔    | On the computer, open **File › Log In on Your Phone…**. On the phone, choose **Log in › Scan from desktop**. This transfers your saved desktop login. Treat the code like a password and keep it off stream. |
+
+Choosing Google opens a fresh destiny.gg sign-in page in your default browser. After signing in there, enter a destiny.gg login key or session cookies in DGGr. On Android you can also scan a login QR code from DGGr on your computer.
 
 Your login is kept in the app's own storage. **Log Out** removes it. On Android it's left out of phone backups.
 

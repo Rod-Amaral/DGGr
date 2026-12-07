@@ -23,6 +23,7 @@ Planned work, roughly in priority order. Move items to `CHANGELOG.md` when they 
 
 ## Known limitations
 
-- Twitch (error 5025), Google, Kick and X refuse sign-in inside the app, so use **Log in with session cookies** for them.
+- Twitch rejects in-app sign-in (error 5025). Kick and X may also refuse it. Use **Log in with session cookies** if your provider blocks the login.
+- Choosing Google starts a fresh destiny.gg sign-in in your default browser. To finish in DGGr, enter a destiny.gg login key or session cookies, or scan a desktop login QR code on Android.
 - Logged-in flows are only verified manually (see `docs/TESTING.md`).
 - Linux: the tray icon needs a desktop with tray support (on GNOME, the AppIndicator extension). Without a tray, closing the window quits the app as usual, and start-at-login opens the window normally.

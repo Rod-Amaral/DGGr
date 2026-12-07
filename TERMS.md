@@ -1,6 +1,6 @@
 # DGGr Terms of Service
 
-**Approved for publication · 6 December 2026. These terms take effect when published.**
+**Published: 2026-12-07**
 
 ## Using DGGr
 

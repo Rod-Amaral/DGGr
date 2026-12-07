@@ -57,7 +57,8 @@ What it covers:
   - switching between imported skins that share a custom emote code, and switching skins during a delete confirmation;
   - rapid skin switches and reopening the editor while an image picker is pending, plus keeping a built-in intact if saving its first edit fails;
   - switching back to Default.
-- **Reconnect,** including automatic recovery from an abnormal close and retrying failed emote and flair stylesheets, cookie scope, the login window (providers, _Remember me_, the Twitch, Google, Kick and X prompts), the session-cookie dialog, cookie-login rejection, proxy allowlist, no Node in the renderer.
+- **Reconnect and isolation:** recovery from an abnormal close, retries for failed emote and flair stylesheets, cookie scope, the proxy allowlist and a renderer without Node.
+- **Sign-in:** the provider buttons, _Remember me_, the session-cookie prompts for Twitch, Kick and X, and rejection of invalid cookies. For Google, the test checks that provider selection, a redirect, a pop-up and a subframe all open a fresh destiny.gg login in the stubbed system browser before an embedded Google request is sent.
 
 It never sends anything to destiny.gg except guest reads. Hooks used by the test (`hooks.openExternal`, `hooks.messageBox`) are stubbed, so no browser tabs or dialogs open.
 
