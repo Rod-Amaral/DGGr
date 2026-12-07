@@ -14,10 +14,12 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Amazon links open as posted, including any existing affiliate tag.
 - Kick messages link to their source channel and expire from displayed chat history within 24 hours. Kick sign-in requests fewer permissions.
 - Desktop users can mute a Kick sender on this device and manage muted senders in Settings. DGGr clears the local Kick sign-in, displayed history and mutes when Kick confirms authorization has been revoked or reduced.
+- Release and policy checks respect GitHub’s retry times across open windows on desktop and Android.
 
 ### Added
 
 - Guests can report a public destiny.gg message by preparing an email to destiny.gg, or open a Kick message’s channel to report it on Kick.
+- About DGGr shows the installed version, Terms of Service and Privacy Policy on desktop and Android. DGGr checks for published changes daily and lets you read them offline.
 - Android users can sign in through the destiny.gg website inside DGGr. A website session enables settings sync and the whisper inbox.
 - The privacy policy describes what the Android sign-in window stores and when DGGr clears it.
 - The privacy policy explains the Android QR scanner’s diagnostic data. Software license notices are available offline in Settings.

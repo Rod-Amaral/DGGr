@@ -68,7 +68,7 @@ Your login is kept in the app's own storage. **Log Out** removes it. On Android 
 
 ## Feature requests and bug reports
 
-DM **rod_rod** in destiny.gg chat: `/w rod_rod <message>`. On desktop, **Help › Feature Requests & Bug Reports** opens that whisper for you. Please include the app version (**Help › About DGGr**).
+DM **rod_rod** in destiny.gg chat: `/w rod_rod <message>`. On desktop, **Help › Feature Requests & Bug Reports** opens that whisper for you. Please include the installed app version. Open **Settings › About DGGr** on desktop or Android, or **Help › About DGGr** on desktop. The same menu includes the Terms of Service and Privacy Policy. DGGr checks GitHub for published changes at most once a day and shows a notice when either document changes. You can read the latest saved copy offline.
 
 ## Development
 

@@ -29,6 +29,7 @@ import {
   YOUTUBE_MODERATION_HELP,
 } from '../shared/moderation';
 import { Api } from './core/api';
+import { GitHubChecks } from './ui/github-checks';
 import {
   adminHelp,
   commandAutocomplete,
@@ -41,6 +42,7 @@ import { DggEmoteProvider } from './core/emotes/dgg-provider';
 import { EmoteRegistry } from './core/emotes/registry';
 import { SkinEmoteProvider, SkinManager } from './ui/skins';
 import { UpdateChecker } from './ui/update-check';
+import { PolicyUpdates } from './ui/policy-updates';
 import { FlairRegistry, parseFlairs } from './core/flairs';
 import { parsePollFlags, parseQuestionAndTime } from './core/poll-parse';
 import { hasReportTime } from '../shared/message-report';
@@ -183,6 +185,7 @@ export class Chat implements RenderContext {
   readonly layout: LayoutView;
   readonly skins: SkinManager;
   readonly updates: UpdateChecker;
+  readonly policies: PolicyUpdates;
   readonly mainWindow: ChatWindow;
   readonly input: ChatInput;
   readonly autocomplete: Autocomplete;
@@ -211,7 +214,9 @@ export class Chat implements RenderContext {
 
     this.layout = new LayoutView(root);
     this.skins = new SkinManager(this, skinEmotes);
-    this.updates = new UpdateChecker(this);
+    const github = new GitHubChecks((request) => this.bridge.http(request));
+    this.updates = new UpdateChecker(this, github);
+    this.policies = new PolicyUpdates(this, github);
     this.focus = new UserFocus(this);
     this.mainWindow = new ChatWindow(MAIN, 'destiny.gg', this.num('maxlines'), undefined, 'main');
     this.mainWindow.on('remove', (removed) => {
@@ -291,6 +296,7 @@ export class Chat implements RenderContext {
     const android = document.documentElement.classList.contains('platform-android');
     this.bridge.onWindowShown(() => void this.updates.check({ onReturn: android }));
     this.updates.start();
+    this.policies.start();
     this.source.beforeConnect = async (isCurrent) => {
       const previousKey = this.config.cacheKey;
       try {
@@ -347,6 +353,7 @@ export class Chat implements RenderContext {
     }
     this.bridge.onMenuCommand((command) => {
       if (command === 'reconnect') this.reconnect();
+      else if (command === 'open-about') this.menus.get('about')?.open();
       else if (command === 'open-settings') this.menus.toggle('settings');
       else if (command === 'open-skins') this.menus.get('skins')?.show();
       else if (command === 'focus-input') this.input.focus();

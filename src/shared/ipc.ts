@@ -42,6 +42,7 @@ export const IPC = {
   installRelease: 'dgg:install-release',
   windowShown: 'dgg:window-shown',
   menuCommand: 'dgg:menu-command',
+  menuReady: 'dgg:menu-ready',
   cookieSubmit: 'dgg:cookie-login',
   cookieCancel: 'dgg:cookie-cancel',
   notify: 'dgg:notify',
@@ -110,6 +111,8 @@ export interface HttpResponse {
   status: number;
   body: string;
   contentType: string;
+  /** Only the allowlisted GitHub REST host exposes these response headers. */
+  githubRateLimit?: { retryAfter?: string; remaining?: string; reset?: string };
 }
 
 /** Values the official chat page is configured with (scraped at runtime). */
@@ -153,6 +156,8 @@ export function notificationRef(value: unknown): string | undefined {
 export interface ReleaseInstallResult {
   ok: boolean;
   message: string;
+  /** Rate-limit information from the public metadata lookup, never from a binary or signed download URL. */
+  githubResponse?: Pick<HttpResponse, 'ok' | 'status' | 'body' | 'githubRateLimit'>;
 }
 
 /** A desktop notification the chat asks the main process to show. */
@@ -222,6 +227,7 @@ export type MenuCommand =
   | 'reconnect'
   | 'focus-input'
   | 'open-settings'
+  | 'open-about'
   | 'open-skins'
   | 'toggle-compact'
   | 'feedback'

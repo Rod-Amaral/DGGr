@@ -336,7 +336,12 @@ public class DggNativePlugin extends Plugin {
             rb.header(key, value);
         }
         if (!hasAccept) rb.header("Accept", "application/json, text/plain, */*");
-        if (!userAgent.isEmpty()) rb.header("User-Agent", userAgent);
+        // The public GitHub policy check identifies the app instead of sending the WebView UA.
+        if ("api.github.com".equalsIgnoreCase(u.getHost()) && "DGGr".equals(headers.optString("User-Agent"))) {
+            rb.header("User-Agent", "DGGr");
+        } else if (!userAgent.isEmpty()) {
+            rb.header("User-Agent", userAgent);
+        }
         if (dgg && !method.equals("GET")) {
             // The website checks where state-changing requests come from.
             rb.header("Origin", ORIGIN);
@@ -373,7 +378,11 @@ public class DggNativePlugin extends Plugin {
                         text = rbody.string();
                         if (text.length() > MAX_BODY_BYTES) text = text.substring(0, MAX_BODY_BYTES);
                     }
-                    call.resolve(result(response.isSuccessful(), response.code(), text, type));
+                    JSObject data = result(response.isSuccessful(), response.code(), text, type);
+                    if ("api.github.com".equalsIgnoreCase(u.getHost())) {
+                        data.put("githubRateLimit", githubRateHeaders(response));
+                    }
+                    call.resolve(data);
                 } catch (Exception e) {
                     call.resolve(result(false, 0, String.valueOf(e.getMessage()), ""));
                 }
@@ -1108,25 +1117,53 @@ public class DggNativePlugin extends Plugin {
 
     private final AtomicBoolean installingRelease = new AtomicBoolean();
     private File pendingApk;
+    private volatile JSObject installMetadata;
 
-    private static void installResult(PluginCall call, boolean ok, String message) {
+    private static JSObject githubRateHeaders(Response response) {
+        JSObject hints = new JSObject();
+        hints.put("retryAfter", response.header("Retry-After"));
+        hints.put("remaining", response.header("X-RateLimit-Remaining"));
+        hints.put("reset", response.header("X-RateLimit-Reset"));
+        return hints;
+    }
+
+    private void observeInstallMetadata(Response response) {
+        if (response.code() != 403 && response.code() != 429 && response.header("Retry-After") == null
+                && response.header("X-RateLimit-Remaining") == null) return;
+        JSObject data = new JSObject();
+        data.put("ok", response.isSuccessful());
+        data.put("status", response.code());
+        data.put("githubRateLimit", githubRateHeaders(response));
+        String body = "";
+        if (response.code() == 403 && response.header("Retry-After") == null
+                && !"0".equals(response.header("X-RateLimit-Remaining"))) {
+            try { body = response.peekBody(8192).string(); } catch (IOException ignored) { }
+        }
+        data.put("body", body);
+        installMetadata = data;
+    }
+
+    private static void installResult(PluginCall call, boolean ok, String message, JSObject metadata) {
         if (call == null) return;
         JSObject result = new JSObject();
         result.put("ok", ok);
         result.put("message", message);
+        if (metadata != null) result.put("githubResponse", metadata);
         call.resolve(result);
     }
 
     private void finishInstallRequest(PluginCall call, boolean ok, String message) {
         pendingApk = null;
+        JSObject metadata = installMetadata;
+        installMetadata = null;
         installingRelease.set(false);
-        installResult(call, ok, message);
+        installResult(call, ok, message, metadata);
     }
 
     @PluginMethod
     public void installRelease(PluginCall call) {
         if (!installingRelease.compareAndSet(false, true)) {
-            installResult(call, false, "An update is already in progress.");
+            installResult(call, false, "An update is already in progress.", null);
             return;
         }
         Activity activity = getActivity();
@@ -1138,7 +1175,7 @@ public class DggNativePlugin extends Plugin {
         String tag = call.getString("tag", "");
         new Thread(() -> {
             try {
-                File apk = ReleaseApk.prepare(context, plain, tag);
+                File apk = ReleaseApk.prepare(context, plain, tag, this::observeInstallMetadata);
                 activity.runOnUiThread(() -> presentVerifiedApk(call, apk));
             } catch (ReleaseApk.Refused e) {
                 finishInstallRequest(call, false, e.getMessage());

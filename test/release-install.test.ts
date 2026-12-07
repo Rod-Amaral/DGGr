@@ -77,6 +77,22 @@ describe('desktop release installation', () => {
     expect(request).toHaveBeenCalledTimes(7);
   });
 
+  it('passes GitHub metadata limits to the shared cooldown without beginning a download', async () => {
+    const { request, handoff, updates } = setup();
+    request.mockResolvedValueOnce(Response.json({ message: 'secondary rate limit' }, { status: 403 }));
+    const first = await updates.install(tag);
+    expect(first.githubResponse).toMatchObject({
+      ok: false,
+      status: 403,
+      body: JSON.stringify({ message: 'secondary rate limit' }),
+    });
+    request.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '180' } }));
+    const second = await updates.install(tag);
+    expect(second.githubResponse).toMatchObject({ ok: false, status: 429, githubRateLimit: { retryAfter: '180' } });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(handoff).not.toHaveBeenCalled();
+  });
+
   it.each(['https://example.org/a.exe', '../x', 'v3.2.1', 'v2.9.0', 42])(
     'rejects %s before any network request',
     async (bad) => {

@@ -2,6 +2,10 @@
 
 Versions follow [SemVer](https://semver.org): **major** for breaking changes to behaviour or settings, **minor** for features, **patch** for fixes.
 
+## Publishing changes to DGGr’s terms or privacy policy
+
+Review the complete document before merging it to `main`. For the first approved Terms of Service, replace the approval line immediately after the title with `**Published: YYYY-MM-DD**`, using the actual publication date. Keep the Privacy Policy’s dated `_Last updated: D Month YYYY_` line and the `<!-- dggr-published-policy -->` marker below it. Update the relevant date when publishing a change. DGGr compares document content so it can also detect two revisions published on the same day. Users receive changes through the daily check after the merge is pushed. A draft Terms file does not trigger a notice.
+
 ## Checklist
 
 1. `main` is clean and `npm run check` passes.

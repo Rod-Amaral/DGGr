@@ -5,6 +5,7 @@
 // plain text nodes only (AGENTS.md rule 2); the link is built from the tag.
 
 import type { Chat } from '../chat';
+import type { GitHubChecks } from './github-checks';
 import {
   isNewer,
   isReleaseTag,
@@ -51,7 +52,10 @@ export class UpdateChecker {
    */
   private fromStore: boolean | undefined;
 
-  constructor(private readonly chat: Chat) {}
+  constructor(
+    private readonly chat: Chat,
+    private readonly github: GitHubChecks,
+  ) {}
 
   start(): void {
     setTimeout(() => void this.check(), FIRST_CHECK_MS);
@@ -93,11 +97,11 @@ export class UpdateChecker {
       // Settings and window restores can request a check before the startup timer fires.
       this.fromStore ??= (await this.chat.bridge.appInfo()).updatesFromStore;
       if (this.fromStore) return;
-      const res = await this.chat.bridge.http({
+      const res = await this.github.get({
         url: LATEST_RELEASE_API,
         headers: { Accept: 'application/vnd.github+json' },
       });
-      if (!res.ok) return;
+      if (!res?.ok) return;
       this.fetchedAt = performance.now();
       const release = parseLatestRelease(JSON.parse(res.body));
       if (release) await this.updateLatest(release);
@@ -153,7 +157,17 @@ export class UpdateChecker {
     this.changed();
     const retry = 'DGGr couldn’t start the update. Try again, or download it from the GitHub release page.';
     try {
-      const result = await this.chat.bridge.installRelease(tag);
+      const attempted = await this.github.run(
+        () => this.chat.bridge.installRelease(tag),
+        (result) => result.githubResponse,
+      );
+      const result = attempted ?? {
+        ok: false,
+        message:
+          'GitHub has limited update requests. Try again after ' +
+          new Date(this.github.retryAt()).toLocaleString() +
+          '.',
+      };
       this.installState = {
         tag,
         phase: result.ok ? 'handed-off' : 'failed',

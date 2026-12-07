@@ -21,6 +21,8 @@ import WebSocket from 'ws';
 import testMessageReport from './test-message-report.cjs';
 import checkXPostConsent from './test-x-post-consent.cjs';
 import checkSoftwareNotices from './test-software-notices.cjs';
+import testAbout from './test-about.cjs';
+import policyTests from './test-policy-updates.cjs';
 import animations from '../test/fixtures/animated-backgrounds.json' with { type: 'json' };
 import chatGptSkins from '../test/fixtures/chatgpt-skins.json' with { type: 'json' };
 
@@ -413,6 +415,8 @@ async function main() {
   );
   check('back closes the emote sheet and keeps the app open', sheetClosed);
   if (!sheetClosed) throw new Error('Back did not leave the chat in the foreground with its emote sheet closed');
+
+  await testAbout(R, check, waitFor, pressBack);
 
   // Website login is offered first, with the existing ways to sign in still available.
   await R('b.auth.login(); return true');
@@ -889,19 +893,22 @@ async function main() {
   await waitFor(async () => resumed() && (await R('return document.hasFocus()')), 10000);
   // A GitHub rate-limit reply also proves reachability. The fixtures below exercise release content.
   const live =
-    await R(`const res = await b.http({ url: 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest', headers: { Accept: 'application/vnd.github+json' } });
+    await R(`const res = await c.policies.github.run(() => b.http({ url: 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest', headers: { Accept: 'application/vnd.github+json' } }), (r) => r);
+    if (!res) return { coolingDown: c.policies.github.retryAt() > Date.now() };
     let body = {}; try { body = JSON.parse(res.body) ?? {}; } catch {}
     const rateLimited = [403, 429].includes(res.status) &&
       /^https:\\/\\/docs\\.github\\.com\\/rest\\//.test(body.documentation_url) && /rate limit/i.test(body.message);
     return { ok: res.ok, status: res.status, tag: body.tag_name, rateLimited }`);
   check(
     'updates: GitHub’s latest release is reachable through the native plugin',
-    (live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag)) || live.rateLimited,
+    live.coolingDown || (live.ok && /^v\d+\.\d+\.\d+$/.test(live.tag)) || live.rateLimited,
     live,
   );
   // Drive the actual resume and Settings hooks, substituting only the GitHub response.
   await R(`const http = b.http;
-    window.__releaseTest = { tag: 'v99.0.0', requests: 0, restore: () => { b.http = http; } };
+    const realGate = c.updates.github;
+    c.updates.github = new realGate.constructor((req) => b.http(req), 'dggr.fixture.release-rate-limit');
+    window.__releaseTest = { tag: 'v99.0.0', requests: 0, restore: () => { b.http = http; c.updates.github = realGate; } };
     b.http = async (req) => {
       if (req.url !== 'https://api.github.com/repos/Rod-Amaral/DGGr/releases/latest') return http(req);
       window.__releaseTest.requests++;
@@ -1200,6 +1207,10 @@ async function main() {
       return saved(native.items['chat.settings']);
     `),
   );
+  check(
+    'both published policies and their notice are saved before force-stop',
+    await policyTests.preparePolicyRestart(R),
+  );
   // Reproduce a force-stop after native storage recorded a deletion but before
   // the WebView flushed that same deletion. Reload with the stale WebView value.
   await R(`
@@ -1224,6 +1235,7 @@ async function main() {
   shell(`am force-stop ${APP}`);
   pid = await launch();
   const prefs = await R('return await b.prefs.get()');
+  check('both policies survive force-stop without another request or notice', await policyTests.verifyPolicyRestart(R));
   check(
     'custom highlight survives an immediate app restart',
     await R("return c.list('customhighlight').includes('android highlight before restart')"),

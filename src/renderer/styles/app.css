@@ -1595,6 +1595,67 @@ a {
   overflow-y: auto;
   padding: 8px 10px;
 }
+.about-menu.docked {
+  max-width: 52rem;
+  margin-inline: auto;
+}
+.about-menu .menu-header {
+  flex: none;
+}
+.about-overview,
+.about-document {
+  color: var(--text);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.about-overview p,
+.about-document p {
+  margin: 0.65em 0;
+}
+.about-version {
+  font-size: 1.25em;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.about-documents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+.about-document h1,
+.about-document h2,
+.about-document h3 {
+  color: var(--text-strong);
+  line-height: 1.25;
+}
+.about-document h1 {
+  margin-top: 0.4em;
+  font-size: 1.5em;
+}
+.about-document h2 {
+  margin-top: 1.35em;
+  font-size: 1.2em;
+}
+.about-document table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+.about-document th,
+.about-document td {
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  text-align: start;
+  vertical-align: top;
+}
+.about-document th {
+  color: var(--text-strong);
+}
+.about-document ul,
+.about-document ol {
+  padding-inline-start: 1.5em;
+}
 .menu-search {
   position: sticky;
   top: -8px;
@@ -2202,6 +2263,13 @@ a {
   border-radius: calc(var(--radius) + 4px);
   background: var(--bg-panel);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+}
+.policy-notice {
+  color: var(--text);
+  margin: auto;
+}
+.policy-notice::backdrop {
+  background: rgba(0, 0, 0, 0.55);
 }
 .update-dialog h3 {
   margin: 0 0 4px;
