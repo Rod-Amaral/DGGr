@@ -34,6 +34,8 @@ import org.json.JSONException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Collections;
+import java.util.Arrays;
+import java.util.HashSet;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -52,6 +54,23 @@ final class DggWebsiteLogin {
             + "if (!box.checked) { box.checked = true; box.dispatchEvent(new Event('input',{bubbles:true}));"
             + "box.dispatchEvent(new Event('change',{bubbles:true})); }}";
 
+    // The DGG login form posts the provider to /login. Intercept it in the first-party document,
+    // before DGG creates OAuth state tied to the isolated WebView's cookies.
+    private static final String GOOGLE_FORM = """
+            addEventListener('submit', event => {
+              const form = event.target;
+              if (!(form instanceof HTMLFormElement) || form.method.toLowerCase() !== 'post') return;
+              const target = new URL(form.action);
+              if (target.origin !== location.origin || !['/login','/login/'].includes(target.pathname)) return;
+              const button = event.submitter;
+              if (!(button?.name === 'authProvider' && button.value === 'google') &&
+                  !new FormData(form).getAll('authProvider').includes('google')) return;
+              event.preventDefault();
+              event.stopImmediatePropagation();
+              location.assign('%s');
+            }, true);
+            """.replace("%s", DggWebsiteSession.GOOGLE_HANDOFF);
+
     // All profile and dialog operations run on the UI thread. A replacement activity
     // must wait for the old login browser's asynchronous cleanup to finish.
     private static boolean prepared;
@@ -68,7 +87,7 @@ final class DggWebsiteLogin {
     }
 
     interface Result {
-        void finish(DggWebsiteSession session, String error);
+        void finish(DggWebsiteSession session, String error, boolean browserLogin);
     }
 
     private final Activity activity;
@@ -81,6 +100,7 @@ final class DggWebsiteLogin {
     private Profile profile;
     private Call verification;
     private boolean finished;
+    private boolean browserLogin;
     private DggWebsiteSession pendingSession;
 
     DggWebsiteLogin(Activity activity, OkHttpClient client, Result result) {
@@ -92,12 +112,13 @@ final class DggWebsiteLogin {
     @SuppressLint("SetJavaScriptEnabled") // The provider pages need JavaScript; this view has no native bridge.
     void start() {
         clearAfterRestart();
-        if (!prepared || !WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
-            result.finish(null, UNAVAILABLE);
+        if (!prepared || !WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)
+                || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            result.finish(null, UNAVAILABLE, false);
             return;
         }
         if (inUse) {
-            result.finish(null, "Wait for the previous sign-in to close and try again.");
+            result.finish(null, "Wait for the previous sign-in to close and try again.", false);
             return;
         }
         inUse = true;
@@ -105,6 +126,7 @@ final class DggWebsiteLogin {
             profile = ProfileStore.getInstance().getOrCreateProfile(PROFILE);
             web = new WebView(activity);
             WebViewCompat.setProfile(web, PROFILE);
+            WebViewCompat.addDocumentStartJavaScript(web, GOOGLE_FORM, new HashSet<>(Arrays.asList("https://www.destiny.gg", "https://destiny.gg")));
             WebSettings settings = web.getSettings();
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
@@ -116,8 +138,12 @@ final class DggWebsiteLogin {
             web.setWebViewClient(new WebViewClient() {
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                    if (!request.isForMainFrame()) return false;
-                    if (DggWebsiteSession.loginHost(request.getUrl().toString()) != null) return false;
+                    String url = request.getUrl().toString();
+                    if (DggWebsiteSession.googleLogin(url)) {
+                        handoffGoogle();
+                        return true;
+                    }
+                    if (!request.isForMainFrame() || DggWebsiteSession.loginHost(url) != null) return false;
                     finish(null, PAGE_BLOCKED);
                     return true;
                 }
@@ -125,10 +151,13 @@ final class DggWebsiteLogin {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                     // Form POSTs don't go through shouldOverrideUrlLoading.
-                    if (!request.isForMainFrame() || DggWebsiteSession.loginHost(request.getUrl().toString()) != null) {
-                        return null;
+                    String url = request.getUrl().toString();
+                    if (DggWebsiteSession.googleLogin(url)) {
+                        if (request.isForMainFrame()) activity.runOnUiThread(DggWebsiteLogin.this::handoffGoogle);
+                    } else {
+                        if (!request.isForMainFrame() || DggWebsiteSession.loginHost(url) != null) return null;
+                        activity.runOnUiThread(() -> finish(null, PAGE_BLOCKED));
                     }
-                    activity.runOnUiThread(() -> finish(null, PAGE_BLOCKED));
                     return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
                             Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
                 }
@@ -136,6 +165,10 @@ final class DggWebsiteLogin {
                 @Override
                 public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                     if (finished) return;
+                    if (DggWebsiteSession.googleLogin(url)) {
+                        handoffGoogle();
+                        return;
+                    }
                     String host = DggWebsiteSession.loginHost(url);
                     if (host == null) {
                         finish(null, PAGE_BLOCKED);
@@ -234,7 +267,14 @@ final class DggWebsiteLogin {
         });
     }
 
+    private void handoffGoogle() {
+        if (finished) return;
+        browserLogin = true;
+        finish(null, null);
+    }
+
     void cancel() {
+        browserLogin = false;
         // Logout or activity teardown can race with the cleanup after verification.
         pendingSession = null;
         finish(null, null);
@@ -260,7 +300,7 @@ final class DggWebsiteLogin {
             if (dialog != null) dialog.dismiss();
             DggWebsiteSession verified = pendingSession;
             pendingSession = null;
-            result.finish(verified, error);
+            result.finish(verified, error, browserLogin);
         };
         if (profile == null) complete.run();
         else WebStorageCompat.deleteBrowsingData(profile.getWebStorage(), complete);

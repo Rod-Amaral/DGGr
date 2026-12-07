@@ -171,7 +171,7 @@ export function createAndroidBridge(): DesktopBridge {
       submitKey: (key) => DggNative.setLoginKey({ key }),
       submitCookies: (sid, rememberme) => DggNative.setSessionCookies({ sid, rememberme }),
       scanQr: () => DggNative.scanLoginQr(),
-      openUrl: (url) => void DggNative.openUrl({ url }),
+      openUrl: (url) => bridge.openExternal(url),
       onLoggedIn: () => authChanged.emit(),
     });
 
@@ -199,7 +199,7 @@ export function createAndroidBridge(): DesktopBridge {
     note(`Uploading ${e.name}${mb} to ${uploadHost(prefs.uploadHost).label}…`);
   });
 
-  return {
+  const bridge: DesktopBridge = {
     ws: {
       connect: (url: string) => void DggNative.wsConnect({ url: String(url) }),
       disconnect: () => void DggNative.wsDisconnect(),
@@ -418,4 +418,5 @@ export function createAndroidBridge(): DesktopBridge {
       },
     },
   };
+  return bridge;
 }

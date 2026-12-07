@@ -7,6 +7,7 @@ import type {
   ExternalChatMessage,
   ExternalChatPrefs,
   ExternalKeyField,
+  KickMute,
   ExternalSourceId,
   ExternalStatus,
   NgrokStatus,
@@ -69,6 +70,9 @@ export const IPC = {
   externalKeysRemove: 'dgg:external-keys-remove',
   /** Main → chat window: a message from Kick or YouTube (power-user chats). */
   externalMessage: 'dgg:external-message',
+  /** Main → every chat window on local credential removal or system resume. */
+  kickHistory: 'dgg:kick-history',
+  kickMuteSet: 'dgg:kick-mute-set',
   /** Main → chat window: a power-user chat's connection changed (ExternalStatus). */
   externalStatus: 'dgg:external-status',
   externalStatusGet: 'dgg:external-status-get',
@@ -192,6 +196,8 @@ export interface AppPrefs {
   releaseNotified: string;
   /** Kick and YouTube chats for power users (shared/external-chats.ts). Desktop only. */
   externalChats: ExternalChatPrefs;
+  /** Desktop-only local sender mutes, kept independently of chat visibility. */
+  kickMutes?: KickMute[];
   /** Which of the user's own API keys are saved (never the keys themselves). */
   externalKeysSaved: ExternalKeyField[];
   /** Services the user signed in to (for sending), with the account name ('' while unknown). */
@@ -286,6 +292,9 @@ export interface DesktopBridge {
     /** Delete every saved key of one service. */
     removeKeys(source: ExternalSourceId): Promise<boolean>;
     onMessage(listener: (message: ExternalChatMessage) => void): () => void;
+    onKickHistory(listener: (action: 'clear' | 'expire') => void): () => void;
+    /** A null name unmutes this Kick account. */
+    setKickMute(id: number, name: string | null): Promise<boolean>;
     /** Each chat's current connection state. */
     status(): Promise<ExternalStatus[]>;
     onStatus(listener: (status: ExternalStatus) => void): () => void;

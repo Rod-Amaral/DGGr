@@ -16,10 +16,14 @@ export class LinkPreview {
   private tip: HTMLElement;
   private cache = new Map<string, Promise<HTMLElement | null>>();
   private current: HTMLAnchorElement | null = null;
+  private request = 0;
 
   constructor(private readonly chat: Chat) {
     this.tip = h('div', { class: 'link-preview-tip', hidden: true });
     chat.layout.root.append(this.tip);
+    chat.mainWindow.on('remove', () => {
+      if (this.current && !this.current.isConnected) this.leave();
+    });
     const output = chat.layout.outputFrame;
     if (document.documentElement.classList.contains('platform-android')) {
       // The official client uses hover. On Android, a tap previews and a second tap opens the link.
@@ -114,11 +118,18 @@ export class LinkPreview {
     return h('div', { class: 'link-preview' }, await loadImage(value));
   }
 
-  private async enter(a: HTMLAnchorElement, target: LinkPreviewTarget, tapped = false): Promise<void> {
+  private enter(a: HTMLAnchorElement, target: LinkPreviewTarget, tapped = false): void {
     this.current = a;
     if (tapped) this.show(a, h('span', null, 'Loading preview…'));
-    const content = await this.build(target);
-    if (this.current !== a || !a.isConnected) return;
+    // A cached URL or a pending preview must not keep an expired Kick line or its DOM alive.
+    const preview = a.closest('.msg-source-kick') ? this.make(target).catch(() => null) : this.build(target);
+    void this.showPreview(++this.request, preview, tapped);
+  }
+
+  private async showPreview(request: number, preview: Promise<HTMLElement | null>, tapped: boolean): Promise<void> {
+    const content = await preview;
+    const a = this.current;
+    if (request !== this.request || !a?.isConnected) return;
     if (content) this.show(a, content.cloneNode(true));
     else if (tapped) this.show(a, h('span', null, 'Preview unavailable'));
   }
@@ -153,5 +164,6 @@ export class LinkPreview {
   private leave(): void {
     this.current = null;
     this.tip.hidden = true;
+    this.tip.replaceChildren();
   }
 }

@@ -59,5 +59,4 @@ export const HINTS: string[] = [
   "Mutes are never persistent, don't worry it will pass!",
   `Use the /tag <nick> [<color> <note>] to tag users you like. There are preset colors to choose from ${TAG_COLORS.join(', ')}.`,
   'Right-click a username to see their profile, recent messages and more.',
-  'Destiny is an Amazon Associate. He earns a commission on qualifying purchases of any product on Amazon linked in Destiny.gg chat.',
 ];

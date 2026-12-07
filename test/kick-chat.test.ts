@@ -113,6 +113,7 @@ describe('Kick chat reader', () => {
       'GET https://api.kick.com/public/v1/events/subscriptions?broadcaster_user_id=42',
       'POST https://api.kick.com/public/v1/events/subscriptions',
     ]);
+    expect(h.reader.destination).toEqual({ id: 42, channel: 'destiny' });
     expect(h.requests[1]?.form).toEqual({
       grant_type: 'client_credentials',
       client_id: 'client-id-1',
@@ -190,14 +191,28 @@ describe('Kick chat reader', () => {
     expect(h.messages).toEqual([
       {
         source: 'kick',
+        channel: 'destiny',
         id: 'm1',
-        user: { name: 'KickFan', color: '#75fd46' },
+        user: { id: 7, name: 'KickFan', color: '#75fd46' },
         text: 'hi KEKW there',
         timestamp: Date.parse('2026-12-04T21:59:58Z'),
         emotes: [{ name: 'KEKW', id: '37226' }],
       },
     ]);
     expect(h.statuses.at(-1)).toMatchObject({ state: 'live' });
+  });
+
+  it('links a signed message to the selected broadcaster when its slug is absent or unusable', async () => {
+    const h = harness(happyPath());
+    h.reader.start(START);
+    await h.settle();
+    const payload = chatPayload('no-slug', 'hello');
+    payload.broadcaster.channel_slug = '../another-site';
+    const d = delivery(payload);
+    expect(h.reader.handleWebhook(d.headers, d.body)).toBe(200);
+    expect(h.messages[0]?.channel).toBe('destiny');
+    h.reader.stop();
+    expect(h.reader.destination).toBeNull();
   });
 
   it('refuses deliveries Kick didn’t sign', async () => {
@@ -318,7 +333,12 @@ describe('Kick payloads', () => {
   it('give the broadcaster and a checked line', () => {
     const { broadcasterId, message } = kickMessage(chatPayload('m', 'hello'));
     expect(broadcasterId).toBe(42);
-    expect(message?.user).toEqual({ name: 'KickFan', color: '#75fd46' });
+    expect(message?.user).toEqual({ id: 7, name: 'KickFan', color: '#75fd46' });
+    const payload = chatPayload('anon', 'hello');
+    expect(
+      kickMessage({ ...payload, sender: { ...payload.sender, is_anonymous: true } }).message?.user.id,
+    ).toBeUndefined();
+    expect(message?.channel).toBe('destiny');
     expect(kickMessage({}).message).toBeNull();
   });
 

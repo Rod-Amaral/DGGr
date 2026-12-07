@@ -84,6 +84,7 @@ export function parseTokens(json: string): StoredTokens | null {
 export class KeyStore {
   private saved: Saved;
   private readonly revisions = new Map<Field, number>();
+  private readonly tokenWrites = new Map<ExternalSourceId, Promise<boolean>>();
 
   constructor(
     private readonly file: string,
@@ -127,7 +128,13 @@ export class KeyStore {
   }
 
   async setTokens(source: ExternalSourceId, tokens: StoredTokens, signal?: AbortSignal): Promise<boolean> {
-    return this.store(TOKEN_FIELDS[source], JSON.stringify(tokens), signal);
+    const writing = this.store(TOKEN_FIELDS[source], JSON.stringify(tokens), signal);
+    this.tokenWrites.set(source, writing);
+    try {
+      return await writing;
+    } finally {
+      if (this.tokenWrites.get(source) === writing) this.tokenWrites.delete(source);
+    }
   }
 
   refreshTokens(source: ExternalSourceId, tokens: StoredTokens, revision: number): Promise<boolean> {
@@ -139,12 +146,16 @@ export class KeyStore {
   }
 
   async getTokens(source: ExternalSourceId): Promise<StoredTokens | null> {
+    // The old blob is still on disk during encryption. A request starting now must not
+    // refresh its grant using the replacement's revision.
+    if (this.tokenWrites.has(source)) return null;
     const json = await this.read(TOKEN_FIELDS[source]);
     return json === null ? null : parseTokens(json);
   }
 
   /** Forgets a service's sign-in (its keys stay). */
-  removeTokens(source: ExternalSourceId): boolean {
+  removeTokens(source: ExternalSourceId, expectedRevision?: number): boolean {
+    if (expectedRevision !== undefined && this.tokenRevision(source) !== expectedRevision) return false;
     const next = { ...this.saved };
     const field = TOKEN_FIELDS[source];
     delete next[field];

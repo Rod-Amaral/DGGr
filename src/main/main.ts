@@ -45,6 +45,7 @@ import { DEFAULT_SETTINGS, parseWindowSettings, type WindowSettings } from './wi
 import { DEFAULT_CONFIG, parseClientConfig } from './client-config';
 import { chatCookieHeader, KEY_COOKIE, savedLogin, SESSION_COOKIES } from './auth-cookies';
 import { DggSocket } from './dgg-socket';
+import { googleLoginPost, googleLoginUrl } from './google-login';
 import { FEEDBACK_NOTE } from '../shared/feedback';
 import { encodePhoneLogin, PHONE_LOGIN_TTL_MS, type PhoneLogin } from '../shared/phone-login';
 import qrcode from 'qrcode-generator';
@@ -63,6 +64,8 @@ import {
   KICK_WEBHOOK_HOST,
   KICK_WEBHOOK_PORT,
   parseExternalChats,
+  parseKickMute,
+  isKickUserId,
   shortcutAccelerator,
   SOURCE_LABELS,
   type ExternalChatMessage,
@@ -72,7 +75,15 @@ import {
 import { YouTubeChatReader, type ApiResponse } from './youtube-chat';
 import { KickChatReader, type KickRequest } from './kick-chat';
 import { KickWebhookServer } from './kick-webhook-server';
-import { freshToken, GOOGLE_OAUTH, KICK_OAUTH, signIn, SIGN_IN_CANCELLED, type AuthDeps } from './external-auth';
+import {
+  freshToken,
+  GOOGLE_OAUTH,
+  KICK_OAUTH,
+  KICK_AUTHORIZATION_LOST,
+  signIn,
+  SIGN_IN_CANCELLED,
+  type AuthDeps,
+} from './external-auth';
 import { checkText, sendToKick, sendToYouTube, type SendResult } from './external-send';
 import { kickModerate, type ModerationResult } from './kick-moderation';
 import {
@@ -167,15 +178,17 @@ function loadSettings(): void {
   }
 }
 
-function saveSettingsNow(): void {
+function saveSettingsNow(): boolean {
   clearTimeout(saveTimer);
-  if (!settingsPath) return;
+  if (!settingsPath) return false;
   try {
     fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
     fs.writeFileSync(`${settingsPath}.tmp`, JSON.stringify(settings, null, 2));
     fs.renameSync(`${settingsPath}.tmp`, settingsPath);
+    return true;
   } catch (err) {
     console.error('Failed to save settings:', err);
+    return false;
   }
 }
 
@@ -370,6 +383,16 @@ function setupDggSession(): void {
     callback(allowed.has(permission) && isDggUrl(details?.requestingUrl ?? ''));
   });
   dggSession.setPermissionCheckHandler((_wc, permission, origin) => allowed.has(permission) && isDggUrl(origin ?? ''));
+  // Covers redirects and new windows even when Chromium does not fire a navigation event first.
+  dggSession.webRequest.onBeforeRequest((request, done) => {
+    const inLogin = request.webContentsId !== undefined && loginFlow.has(request.webContentsId);
+    const blocked =
+      googleLoginUrl(request.url) || (inLogin && googleLoginPost(request.url, request.method, request.uploadData));
+    done({ cancel: blocked });
+    if (blocked && inLogin && (request.resourceType === 'mainFrame' || request.resourceType === 'subFrame')) {
+      handoffGoogleLogin();
+    }
+  });
   dggSession.on('will-download', (_e, item) => item.cancel());
 }
 
@@ -444,8 +467,21 @@ app.on('web-contents-created', (_event, contents) => {
   const contentsId = contents.id;
   contents.on('will-attach-webview', (event) => event.preventDefault());
 
-  contents.setWindowOpenHandler(({ url }) => {
+  contents.setWindowOpenHandler(({ url, postBody }) => {
     const u = parseUrl(url);
+    if (
+      loginFlow.has(contents.id) &&
+      (googleLoginUrl(url) ||
+        (postBody &&
+          googleLoginPost(
+            url,
+            'POST',
+            postBody.data.filter((part) => part.type === 'rawData'),
+          )))
+    ) {
+      handoffGoogleLogin();
+      return { action: 'deny' };
+    }
     // Upload windows are a small browser for the file host: its pop-ups (e.g. a
     // sign-in) open as app windows in the same session; anything else goes out.
     if (uploadContents.has(contents.id)) {
@@ -841,6 +877,7 @@ function appPrefs(): AppPrefs {
     pasteUpload: settings.pasteUpload,
     releaseNotified: settings.releaseNotified,
     externalChats: settings.externalChats,
+    kickMutes: settings.kickMutes,
     externalKeysSaved: keyStore().savedFields(),
     externalAccounts: Object.fromEntries(
       keyStore()
@@ -910,13 +947,13 @@ async function externalSignIn(source: ExternalSourceId): Promise<{ ok: boolean; 
   signingIn = source;
   const abort = new AbortController();
   signInAbort = abort;
-  const revision = keyStore().tokenRevision(source);
-  const cancelled = () => abort.signal.aborted || keyStore().tokenRevision(source) !== revision;
+  // Explicit sign-out and key removal abort this browser flow. A failed refresh of the
+  // previous grant may clear that grant while the user is authorizing its replacement.
   try {
     const [idField, secretField] = CLIENT_FIELDS[source];
     const clientId = await keyStore().get(idField);
     const clientSecret = await keyStore().get(secretField);
-    if (cancelled()) return { ok: false, error: SIGN_IN_CANCELLED };
+    if (abort.signal.aborted) return { ok: false, error: SIGN_IN_CANCELLED };
     if (!clientId || !clientSecret) {
       return {
         ok: false,
@@ -927,7 +964,7 @@ async function externalSignIn(source: ExternalSourceId): Promise<{ ok: boolean; 
       };
     }
     const result = await signIn(OAUTH[source], clientId, clientSecret, authDeps(), abort.signal);
-    if (cancelled()) return { ok: false, error: SIGN_IN_CANCELLED };
+    if (abort.signal.aborted) return { ok: false, error: SIGN_IN_CANCELLED };
     if (!result.ok) return result;
     if (!(await keyStore().setTokens(source, result.tokens, abort.signal))) {
       if (abort.signal.aborted) return { ok: false, error: SIGN_IN_CANCELLED };
@@ -944,16 +981,22 @@ async function externalSignIn(source: ExternalSourceId): Promise<{ ok: boolean; 
   }
 }
 
-function externalSignOut(source: ExternalSourceId): boolean {
-  const ok = keyStore().removeTokens(source);
-  if (ok) {
-    accountNames.delete(source);
-    if (signingIn === source) cancelExternalSignIn();
-    buildMenu();
-    broadcast(IPC.prefsChanged, appPrefs());
-    reconcileExternalChats(source);
+function externalAccountRemoved(source: ExternalSourceId): void {
+  if (source === 'kick') {
+    clearKickMutes();
+    broadcast(IPC.kickHistory, 'clear');
   }
-  return ok;
+  accountNames.delete(source);
+  buildMenu();
+  broadcast(IPC.prefsChanged, appPrefs());
+}
+
+function externalSignOut(source: ExternalSourceId): boolean {
+  if (!keyStore().removeTokens(source)) return false;
+  if (signingIn === source) cancelExternalSignIn();
+  externalAccountRemoved(source);
+  reconcileExternalChats(source);
+  return true;
 }
 
 type SendToken = { token: string; account: string } | null;
@@ -981,7 +1024,21 @@ async function readSendToken(source: ExternalSourceId, revision: number): Promis
   const token = await freshToken(OAUTH[source], stored, clientId, clientSecret, authDeps(), (t) =>
     keyStore().refreshTokens(source, t, revision),
   );
+  if (token === KICK_AUTHORIZATION_LOST) {
+    if (keyStore().removeTokens('kick', revision)) {
+      externalAccountRemoved('kick');
+      // Only "My channel" depends on this user grant. A public channel uses a separate app token.
+      if (settings.externalChats.kick.mode === 'mine') void reconcileKick(false);
+    }
+    return null;
+  }
   return token && keyStore().tokenRevision(source) === revision ? { token, account: stored.account } : null;
+}
+
+function unavailableSignIn(source: ExternalSourceId, action: string): string {
+  if (source === 'kick' && keyStore().signedIn().includes('kick'))
+    return 'DGGr couldn’t use your saved Kick sign-in. Try again.';
+  return `Sign in to ${SOURCE_LABELS[source]} in Settings › Power user to ${action}.`;
 }
 
 /** Sends one message as the signed-in user, to the chat being read. */
@@ -996,15 +1053,15 @@ async function externalSend(source: ExternalSourceId, raw: string): Promise<Send
   if (!auth) {
     return {
       ok: false,
-      error: `Sign in to ${SOURCE_LABELS[source]} in Settings › Power user to send there. Nothing was sent to ${SOURCE_LABELS[source]}.`,
+      error: `${unavailableSignIn(source, 'send there')} Nothing was sent to ${SOURCE_LABELS[source]}.`,
     };
   }
   if (source === 'kick') {
-    const broadcaster = kickReader.broadcaster;
-    if (broadcaster === null) {
+    const destination = kickReader.destination;
+    if (destination === null) {
       return { ok: false, error: 'Kick chat isn’t connected yet, so nothing was sent there.' };
     }
-    return sendToKick(kickRequest, auth.token, broadcaster, checked.text, auth.account, Date.now());
+    return sendToKick(kickRequest, auth.token, destination, checked.text, auth.account, Date.now());
   }
   const chatId = youtubeReader.liveChatId;
   if (!chatId) return { ok: false, error: 'YouTube chat isn’t connected yet, so nothing was sent there.' };
@@ -1025,7 +1082,7 @@ async function externalModerate(source: ExternalSourceId, line: string): Promise
   if (!command) return { ok: false, error: source === 'kick' ? KICK_MODERATION_HELP : YOUTUBE_MODERATION_HELP };
   if ('error' in command) return { ok: false, error: command.error };
   const auth = await sendToken(source);
-  if (!auth) return { ok: false, error: `Sign in to ${label} in Settings › Power user to moderate there.` };
+  if (!auth) return { ok: false, error: unavailableSignIn(source, 'moderate there') };
   if (source === 'kick') {
     const broadcaster = kickReader.broadcaster;
     if (broadcaster === null) return { ok: false, error: 'Kick chat isn’t connected yet, so nothing was done there.' };
@@ -1041,6 +1098,28 @@ async function externalModerate(source: ExternalSourceId, line: string): Promise
     };
   }
   return youtubeModerate(kickRequest, auth.token, chatId, channelId, command as YouTubeModeration, youtubeBans);
+}
+
+/** Call before broadcasting new preferences when Kick authorization or credentials are removed. */
+function clearKickMutes(): void {
+  if (!settings.kickMutes.length) return;
+  settings.kickMutes = [];
+  saveSettingsNow();
+}
+
+function setKickMute(id: unknown, name: unknown): boolean {
+  if (!isKickUserId(id)) return false;
+  const previous = settings.kickMutes;
+  const mute = parseKickMute({ id, name });
+  if (name !== null && !mute) return false;
+  if (previous.some((entry) => entry.id === id) === (mute !== null)) return true;
+  settings.kickMutes = mute ? [...previous, mute] : previous.filter((entry) => entry.id !== id);
+  if (!saveSettingsNow()) {
+    settings.kickMutes = previous;
+    return false;
+  }
+  broadcast(IPC.prefsChanged, appPrefs());
+  return true;
 }
 
 function setExternalChats(value: unknown): void {
@@ -1073,7 +1152,10 @@ function setExternalStatus(status: ExternalStatus): void {
 }
 
 function deliverExternalMessages(messages: ExternalChatMessage[]): void {
-  for (const m of messages) broadcast(IPC.externalMessage, m);
+  for (const message of messages) {
+    if (message.source === 'kick' && settings.kickMutes.some((mute) => mute.id === message.user.id)) continue;
+    broadcast(IPC.externalMessage, message);
+  }
 }
 
 interface ExternalRequest {
@@ -1339,8 +1421,7 @@ async function reconcileKick(keysChanged: boolean): Promise<void> {
   if (mine) {
     const auth = await sendToken('kick');
     if (check !== kickCheck) return;
-    if (!auth)
-      return stopKick('error', 'Your Kick sign-in has expired. Sign in to Kick again in Settings › Power user.');
+    if (!auth) return stopKick('error', unavailableSignIn('kick', 'read your own channel'));
     const own = await kickOwnChannel(kickRequest, auth.token);
     if (check !== kickCheck) return;
     if ('error' in own) return stopKick('error', own.error);
@@ -1628,11 +1709,6 @@ const BLOCKING_PROVIDERS: { name: string; hosts: string[]; symptom: string }[] =
     hosts: ['twitch.tv'],
     symptom: 'It shows "Your browser is not supported" before the password step.',
   },
-  {
-    name: 'Google',
-    hosts: ['accounts.google.com'],
-    symptom: 'It shows "This browser or app may not be secure" and won\'t continue.',
-  },
   { name: 'Kick', hosts: ['kick.com'], symptom: 'Its bot protection usually stops the sign-in.' },
   // destiny.gg's X button goes through twitter.com, which redirects to x.com.
   { name: 'X', hosts: ['x.com', 'twitter.com'], symptom: "Its sign-in often won't finish inside an app." },
@@ -1641,6 +1717,20 @@ const BLOCKING_PROVIDERS: { name: string; hosts: string[]; symptom: string }[] =
 function blockingProvider(hostname: string): { name: string; symptom: string } | null {
   const host = hostname.toLowerCase();
   return BLOCKING_PROVIDERS.find((p) => p.hosts.some((h) => host === h || host.endsWith(`.${h}`))) ?? null;
+}
+
+function handoffGoogleLogin(): void {
+  const owner = loginWindow;
+  if (!owner || owner.isDestroyed()) return;
+  // Defer closing until Chromium has cancelled the request or denied the popup.
+  setImmediate(() => {
+    if (loginWindow !== owner || owner.isDestroyed()) return;
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (loginFlow.has(win.webContents.id)) win.destroy();
+    }
+    openCookieLogin('google');
+    void openExternalSafe(BROWSER_LOGIN_URL);
+  });
 }
 
 function openLoginWindow(): void {
@@ -1685,7 +1775,7 @@ function openLoginWindow(): void {
   wc.on('did-navigate', (_e, raw) => {
     const u = parseUrl(raw);
     if (u && isDggUrl(u) && !pathStartsWith(u.pathname, AUTH_DGG_PATHS)) void finishIfLoggedIn();
-    // Twitch, Google, Kick and X refuse sign-ins from embedded browsers. Offer
+    // Twitch, Kick and X refuse sign-ins from embedded browsers. Offer
     // the system browser as soon as their page opens, instead of letting the
     // user run into the error.
     const provider = u && !offeredBrowser ? blockingProvider(u.hostname) : null;
@@ -1738,7 +1828,7 @@ async function logout(): Promise<void> {
   notifyAuthChanged();
 }
 
-function openCookieLogin(mode: 'manual' | 'key' = 'manual'): void {
+function openCookieLogin(mode: 'manual' | 'key' | 'google' = 'manual'): void {
   if (cookieWindow && !cookieWindow.isDestroyed()) {
     cookieWindow.focus();
     return;
@@ -1751,7 +1841,12 @@ function openCookieLogin(mode: 'manual' | 'key' = 'manual'): void {
     resizable: false,
     minimizable: false,
     maximizable: false,
-    title: mode === 'key' ? 'Log in with a login key' : 'Log in with session cookies',
+    title:
+      mode === 'google'
+        ? 'Finish Google sign-in'
+        : mode === 'key'
+          ? 'Log in with a login key'
+          : 'Log in with session cookies',
     icon: process.platform === 'darwin' ? undefined : ICON_PATH,
     backgroundColor: '#1a1a1a',
     autoHideMenuBar: true,
@@ -2038,6 +2133,7 @@ function registerIpc(): void {
   ipcMain.on(IPC.prefsSetLitterboxExpiry, (event, id: unknown) => fromChatUi(event) && setLitterboxExpiry(id));
   ipcMain.on(IPC.prefsSetSkin, (event, id: unknown) => fromChatUi(event) && setSkin(id));
   ipcMain.on(IPC.prefsSetReleaseNotified, (event, tag: unknown) => fromChatUi(event) && setReleaseNotified(tag));
+  ipcMain.handle(IPC.kickMuteSet, (event, id: unknown, name: unknown) => fromChatUi(event) && setKickMute(id, name));
   ipcMain.on(IPC.prefsSetExternalChats, (event, value: unknown) => fromChatUi(event) && setExternalChats(value));
   ipcMain.handle(IPC.copyText, async (event, text: unknown) => {
     // Short plain text only (a setup value such as Kick's redirect URL).
@@ -2077,17 +2173,11 @@ function registerIpc(): void {
     return externalModerate(s, line);
   });
   ipcMain.handle(IPC.externalKeysRemove, (event, source: unknown) => {
-    if (!fromChatUi(event)) return false;
-    const ok = externalKeysChanged(
-      keyStore().remove(source),
-      source === 'kick' || source === 'youtube' ? source : null,
-    );
-    if (ok && (source === 'kick' || source === 'youtube')) {
-      accountNames.delete(source);
-      if (signingIn === source) cancelExternalSignIn();
-      buildMenu();
-    }
-    return ok;
+    if (!fromChatUi(event) || (source !== 'kick' && source !== 'youtube') || !keyStore().remove(source)) return false;
+    if (signingIn === source) cancelExternalSignIn();
+    externalAccountRemoved(source);
+    reconcileExternalChats(source);
+    return true;
   });
   ipcMain.handle(IPC.installRelease, (event, tag: unknown) => {
     if (!fromChatUi(event)) return { ok: false, message: 'Updates are only available from the chat window.' };
@@ -2468,6 +2558,7 @@ app.whenReady().then(() => {
         'The previous version has reopened. Close any other copies, check that the folder is writable, and try Update in Settings again.',
     });
   }
+  powerMonitor.on('resume', () => broadcast(IPC.kickHistory, 'expire'));
   powerMonitor.on('shutdown', () => {
     quitting = true;
     app.quit();
@@ -2495,6 +2586,7 @@ app.whenReady().then(() => {
       background: () => background,
       settings: () => settings,
       kickWebhookPort: () => kickServer.boundPort,
+      deliverExternalMessages,
       getUploadWindow: () => {
         for (const chat of chatWindows) {
           const uploads = uploadsByChat.get(chat);

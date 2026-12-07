@@ -20,7 +20,6 @@ export interface FormatContext {
   showEntireUrl: boolean;
   censorBadWords: boolean;
   dggOrigin: string;
-  amazonTags: Record<string, string> | null;
 }
 
 export interface FormattedText {
@@ -34,7 +33,6 @@ const BAD_WORDS = /(fuck|shit|cunt|whore|bitch|faggot|fag|nigger|nigga|gusano|cr
 const HASH_AT_WORD_START =
   /^#(kick|kick-vod|twitch|twitch-vod|twitch-clip|youtube|youtube-live|facebook|rumble|vimeo|angelthump)\/([\w\d]{3,64}\/videos\/\d{10,20}|[\w-]{3,64}\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|[\w-]{3,64}|\w{7}\/\?pub=\w{5})(?:\?t=(\d+)s?)?\b/;
 const AT_MENTION = /(?<=^|>)@(\w{3,20})(?=$|[.?!,'])/g;
-const AMAZON_LINK = /^https:\/\/www\.amazon\.(com|ca|co\.uk|de)\b/i;
 
 export function censorBadWords(text: string): string {
   return text.replace(BAD_WORDS, (m) => '*'.repeat(m.length));
@@ -42,7 +40,7 @@ export function censorBadWords(text: string): string {
 
 /** Strips tracking parameters the official client strips. */
 export function normalizeUrl(url: string): string {
-  if (/(x|twitter)\.com\/\w{1,15}\/status\/\d{2,19}\?/i.test(url)) return url.split('?')[0]!;
+  if (/^(?:https?:\/\/)?[\w.-]*(?:x|twitter)\.com\/\w{1,15}\/status\/\d{2,19}\?/i.test(url)) return url.split('?')[0]!;
   if (/^(?:(?:https|http):\/\/)?(?:www\.)?youtu(?:be\.com|\.be)/i.test(url)) {
     try {
       const u = new URL(url);
@@ -63,19 +61,6 @@ export function normalizeUrl(url: string): string {
     }
   }
   return url;
-}
-
-function injectAmazonTag(href: string, tags: Record<string, string> | null): string {
-  if (!tags || !AMAZON_LINK.test(href)) return href;
-  try {
-    const u = new URL(href);
-    const tag = tags[u.host];
-    if (!tag) return href;
-    u.searchParams.set('tag', tag);
-    return u.toString();
-  } catch {
-    return href;
-  }
 }
 
 export function linkFlagClass(text: string): string {
@@ -155,7 +140,8 @@ export function formatText(raw: string, ctx: FormatContext): FormattedText {
   for (const link of links) {
     if (link.start < pos) continue;
     tokenizePlain(raw.slice(pos, link.start), ctx, flag, nickRegex, tokens);
-    const href = link.type === 'email' ? link.href : injectAmazonTag(normalizeUrl(link.href), ctx.amazonTags);
+    // The website adds Amazon Associates tags. DGGr preserves the sender’s Amazon URL in installed clients.
+    const href = link.type === 'email' ? link.href : normalizeUrl(link.href);
     let label = link.type === 'email' ? link.value : normalizeUrl(link.value);
     if (!ctx.showEntireUrl && label.length > MAX_URL_LENGTH) label = `${label.slice(0, 40)}...${label.slice(-40)}`;
     const hash = link.type === 'url' ? tryHashLink(link.href) : '';

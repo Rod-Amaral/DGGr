@@ -5,6 +5,7 @@ import { LITTERBOX_EXPIRIES, UPLOAD_HOSTS } from '../../../shared/uploads';
 import { h } from '../dom';
 import { ReleaseActions } from '../update-check';
 import { Menu } from './base';
+import { softwareNotices } from '../software-notices';
 import { OtherChatsSection } from './other-chats-section';
 
 type Field =
@@ -140,6 +141,7 @@ export class SettingsMenu extends Menu {
     }
     this.account = h('div', { class: 'settings-account' });
     this.body.append(h('section', { class: 'settings-section' }, h('h4', null, 'Account & app'), this.account));
+    this.body.append(softwareNotices(this.android()));
     chat.bridge.prefs.onChanged((prefs) => this.applyPrefs(prefs));
   }
 

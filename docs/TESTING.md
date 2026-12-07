@@ -40,6 +40,8 @@ It refuses to run on a real phone, because it uninstalls the app. The exception 
 
 `npm run selftest` builds, then starts Electron with `DGG_SELFTEST=1` and a throwaway profile. The main process loads `scripts/selftest.cjs`, which drives the app and prints `PASS`/`FAIL` lines; the exit code is non-zero on failure. Screenshots go to the folder given as the first argument (default: OS temp `dgg-selftest/`).
 
+Catbox and Litterbox checks use local fixtures on desktop and Android. All automated checks, including CI and release verification, must keep requests to these services offline.
+
 What it covers:
 
 - **Live server:** connection, `HISTORY`/`NAMES`, config scraping, emote/flair JSON and CSS actually drawing, the user list.

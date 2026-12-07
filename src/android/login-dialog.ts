@@ -6,7 +6,7 @@ import { h } from '../renderer/ui/dom';
 import type { WebsiteLoginResult } from './native';
 
 const KEY_PAGE = 'https://www.destiny.gg/profile/developer';
-const LOGIN_PAGE = 'https://www.destiny.gg/login';
+const LOGIN_PAGE = 'https://www.destiny.gg/login?follow=%2Fprofile';
 
 export type LoginMode = 'website' | 'key' | 'cookies';
 
@@ -71,7 +71,7 @@ export function showLoginDialog(opts: Options): void {
   const websitePane = h(
     'div',
     { class: 'android-login-pane' },
-    h('p', null, 'Choose your sign-in provider on destiny.gg. DGGr picks up your session when you return.'),
+    h('p', null, 'Choose your sign-in provider on destiny.gg. Google sign-in opens in your browser.'),
   );
   const keyPane = h(
     'div',
@@ -207,7 +207,13 @@ export function showLoginDialog(opts: Options): void {
       res = await opts.submitCookies(s, r).catch(() => ({ ok: false, error: 'Could not save the cookies.' }));
     }
     setBusy(false);
-    if (res.cancelled) return;
+    if (res.cancelled || current !== overlay) return;
+    if (res.browserLogin) {
+      setMode('key');
+      status.textContent = 'Finish Google sign-in in your browser, then enter a destiny.gg login key or choose Session cookies. You can also scan a login from desktop.';
+      opts.openUrl(LOGIN_PAGE);
+      return;
+    }
     if (!res.ok) {
       showError(res.error ?? 'Login failed.');
       return;

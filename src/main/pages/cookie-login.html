@@ -173,6 +173,11 @@
     <h1 id="title">Log in with session cookies</h1>
     <p id="intro">Use this if a sign-in provider won't work inside the app (Twitch, Google, Kick, X).</p>
 
+    <div id="google-methods" hidden>
+      <button type="button" class="small" id="use-key">Login key</button>
+      <button type="button" class="small" id="use-cookies">Session cookies</button>
+    </div>
+
     <ol class="steps" id="key-steps" hidden>
       <li>
         <b>Create a login key</b> on destiny.gg: sign in in your browser, then open <i>Profile › Developer</i> and add a
@@ -247,7 +252,8 @@
     <script>
       const $ = (id) => document.getElementById(id);
       const params = new URLSearchParams(location.search);
-      const keyMode = params.get('mode') === 'key';
+      const google = params.get('mode') === 'google';
+      let keyMode = params.get('mode') === 'key' || google;
       if (keyMode) {
         $('title').textContent = 'Log in with a login key';
         $('intro').textContent =
@@ -255,6 +261,24 @@
         for (const id of ['key-steps', 'key-fields', 'key-note']) $(id).hidden = false;
         for (const id of ['cookie-steps', 'cookie-fields', 'cookie-note']) $(id).hidden = true;
         $('reveal').closest('label').lastChild.textContent = ' Show key';
+      }
+      if (google) {
+        $('title').textContent = 'Finish Google sign-in';
+        $('intro').textContent =
+          'Choose Google on destiny.gg in your browser. Then use a destiny.gg login key or your destiny.gg session cookies here.';
+        $('google-methods').hidden = false;
+        const choose = (key) => {
+          keyMode = key;
+          for (const id of ['key-steps', 'key-fields', 'key-note']) $(id).hidden = !key;
+          for (const id of ['cookie-steps', 'cookie-fields', 'cookie-note']) $(id).hidden = key;
+          $('use-key').setAttribute('aria-pressed', String(key));
+          $('use-cookies').setAttribute('aria-pressed', String(!key));
+          $('reveal').closest('label').lastChild.textContent = key ? ' Show key' : ' Show values';
+          $('status').textContent = '';
+        };
+        $('use-key').addEventListener('click', () => choose(true));
+        $('use-cookies').addEventListener('click', () => choose(false));
+        choose(true);
       }
       $('open-key-page').addEventListener('click', () => window.cookieLogin.openKeyPage());
       const isMac = params.get('platform') === 'darwin';

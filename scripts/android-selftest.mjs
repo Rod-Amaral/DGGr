@@ -18,6 +18,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
+import checkSoftwareNotices from './test-software-notices.cjs';
 import animations from '../test/fixtures/animated-backgrounds.json' with { type: 'json' };
 import chatGptSkins from '../test/fixtures/chatgpt-skins.json' with { type: 'json' };
 
@@ -127,8 +128,7 @@ async function connectPage() {
 }
 
 /** Runs an async function body in the page; `c` is the chat, `b` the bridge. Times out after 15 s. */
-function evaluate(body, timeout = 15000) {
-  const socket = ws;
+function evaluate(body, timeout = 15000, socket = ws) {
   if (socket?.readyState !== WebSocket.OPEN) return Promise.reject(new Error('page did not answer'));
   const id = ++msgId;
   const expression = `(async () => { const c = window.__dggChat; const b = window.dggDesktop; ${body} })()`;
@@ -210,17 +210,17 @@ async function R(body) {
 }
 
 /** Send one Android Back only while the intended layer owns the foreground. */
-async function pressBack(before, after) {
+async function pressBack(before, after, timeout = 6000) {
   const ready = await waitFor(
     async () =>
       resumed() &&
-      (await evaluate(`return document.hasFocus() && typeof window.__dggBack === 'function' && (${before});`, 2000)),
-    5000,
+      (await evaluate(`return document.hasFocus() && typeof window.__dggBack === 'function' && (${before});`, 5000)),
+    timeout,
   );
   if (!ready) return false;
   shell('input keyevent KEYCODE_BACK');
   // A second key can close another layer or leave DGGr if the first key already worked.
-  return waitFor(async () => resumed() && (await evaluate(`return ${after};`, 2000)), 6000);
+  return waitFor(async () => resumed() && (await evaluate(`return ${after};`, 5000)), timeout);
 }
 
 const user = (nick, extra = {}) =>
@@ -262,17 +262,6 @@ async function launch() {
 async function main() {
   if (!existsSync(ADB)) throw new Error(`adb not found (${ADB}); set ANDROID_HOME`);
   if (!existsSync(APK)) throw new Error('No debug APK: run npm run android:apk first');
-  // OkHttp sends uploads outside the WebView, so DevTools cannot observe the wire headers.
-  execFileSync(
-    process.execPath,
-    [
-      join(ROOT, 'scripts/android-gradle.mjs'),
-      ':app:testDebugUnitTest',
-      '--tests',
-      'dggr.android.app.LitterboxUploadTest',
-    ],
-    { stdio: 'inherit' },
-  );
   await pickDevice();
   console.log(`device ${serial}`);
 
@@ -364,6 +353,14 @@ async function main() {
     previewTaps,
   );
 
+  const postedAmazon = 'https://www.amazon.co.uk/dp/B000?ref=a%20b&tag=author-21#reviews';
+  await inject(`MSG ${user('AmazonPoster', { data: postedAmazon })}`);
+  check(
+    'Amazon chat links preserve the posted address',
+    (await R("return c.layout.outputFrame.querySelector('[data-username=amazonposter] a.externallink')?.href;")) ===
+      postedAmazon,
+  );
+
   // A simulated login (local only), so mentions are highlighted like for a real user.
   await R(
     "c.setUser({ nick: 'AndroidTester', roles: ['USER'], features: [], createdDate: '2020-01-01T00:00:00Z' }); c.applySettings(false); return true",
@@ -382,9 +379,11 @@ async function main() {
   const noDialog =
     "!c.updates.dialogOpen && c.layout.loginScreen.hidden && !document.querySelector('.android-login-sheet')";
   await R("c.menus.get('emotes').show(); return true");
+  // Rendering the full emote grid on a software-rendered emulator can briefly delay WebView and Back events.
+  const emoteUiTimeout = 30000;
   const emotesReady = await waitFor(
-    () => evaluate(`return ${emoteSheet} && !!document.querySelector('[data-menu=emotes] .emote-item .emote');`, 2000),
-    5000,
+    () => evaluate(`return ${emoteSheet} && !!document.querySelector('[data-menu=emotes] .emote-item .emote');`, 5000),
+    emoteUiTimeout,
   );
   if (!emotesReady) throw new Error('The emote sheet did not open with an emote to preview');
   const previewOpen = await R(`
@@ -394,12 +393,17 @@ async function main() {
   `);
   const previewClosed =
     previewOpen &&
-    (await pressBack(`${emotePreview} && ${emoteSheet} && ${noDialog}`, `!${emotePreview} && ${emoteSheet}`));
+    (await pressBack(
+      `${emotePreview} && ${emoteSheet} && ${noDialog}`,
+      `!${emotePreview} && ${emoteSheet}`,
+      emoteUiTimeout,
+    ));
   check('back closes the emote preview and keeps its sheet open', previewClosed, { previewOpen });
   if (!previewClosed) throw new Error('Back did not leave the emote sheet open with its preview closed');
   const sheetClosed = await pressBack(
     `!${emotePreview} && ${emoteSheet} && ${noDialog}`,
     `!${emotePreview} && !${emoteSheet}`,
+    emoteUiTimeout,
   );
   check('back closes the emote sheet and keeps the app open', sheetClosed);
   if (!sheetClosed) throw new Error('Back did not leave the chat in the foreground with its emote sheet closed');
@@ -475,6 +479,66 @@ async function main() {
         'cancelling website sign-in returns to the login sheet without changing the saved login',
         sheetReady && (await R('return await b.auth.savedLogin()')) === savedBefore,
       );
+      // Select the public site's Google button with the OS browser stubbed on the chat side.
+      // No keys, cookies, OAuth parameters or provider page contents enter the test.
+      await R(`
+        window.__googleTest = { open: b.openExternal, urls: [] };
+        b.openExternal = url => window.__googleTest.urls.push(url);
+        document.querySelector('.android-login-sheet button[type=submit]').click();
+        return true;
+      `);
+      let websiteSocket;
+      try {
+        let target;
+        const found = await waitFor(async () => {
+          target = (await webViewPages()).find(({ url }) =>
+            /^https:\/\/(?:www\.)?destiny\.gg\/login(?:[/?#]|$)/.test(url),
+          );
+          return !!target;
+        }, 12000);
+        let selected = false;
+        if (found) {
+          websiteSocket = new WebSocket(target.webSocketDebuggerUrl, { handshakeTimeout: 5000 });
+          await new Promise((resolve, reject) => {
+            websiteSocket.once('open', resolve);
+            websiteSocket.once('error', reject);
+          });
+          selected = await waitFor(
+            () =>
+              evaluate(
+                `
+            const button = document.querySelector('button[name=authProvider][value=google]');
+            if (!button) return false;
+            setTimeout(() => button.click(), 0);
+            return true;
+          `,
+                3000,
+                websiteSocket,
+              ),
+            12000,
+          );
+        }
+        const continued =
+          selected &&
+          (await waitFor(
+            () =>
+              R(`
+          const sheet = document.querySelector('.android-login-sheet');
+          return window.__googleTest.urls.length === 1 &&
+            window.__googleTest.urls[0] === 'https://www.destiny.gg/login?follow=%2Fprofile' &&
+            !sheet?.querySelector('input[aria-label="Login key"]')?.closest('[hidden]') &&
+            !!sheet?.querySelector('.android-scan') && /Finish Google sign-in/.test(sheet?.textContent || '');
+        `),
+            15000,
+          ));
+        check(
+          'Google opens a fresh browser sign-in and returns to local login choices',
+          continued && !(await websiteLoginOpen()) && (await R('return await b.auth.savedLogin()')) === savedBefore,
+        );
+      } finally {
+        websiteSocket?.close();
+        await R('b.openExternal = window.__googleTest.open; delete window.__googleTest; return true');
+      }
     }
   }
   check(
@@ -901,6 +965,10 @@ async function main() {
     c.menus.get('settings').show(); return count;`);
   const checkedSettings = await waitFor(() => R(`return window.__releaseTest.requests > ${beforeSettings}`), 5000);
   check(
+    'Settings opens the bundled DGGr and Google library license texts',
+    await checkSoftwareNotices(R, waitFor, 'Google library notices / '),
+  );
+  check(
     'updates: Settings checks again and keeps the banner without repeating the pop-up',
     checkedSettings &&
       (await R(
@@ -1016,10 +1084,7 @@ async function main() {
   );
   await R("c.menus.get('skins').hide(); return true");
 
-  // "Upload pasted images and videos": a pasted image goes to the upload API (a real,
-  // tiny 1-hour Litterbox upload) and its link lands in the message. Imgur can't take
-  // pastes on Android, which says so; text still pastes as usual.
-  // The test image: DGGr's own 48×48 launcher icon (a real picture the upload sites accept).
+  // Exercise pasting with a local stand-in at the upload boundary. No file leaves the device.
   const LOGO = readFileSync(
     join(ROOT, 'android', 'app', 'src', 'main', 'res', 'mipmap-mdpi', 'ic_launcher.png'),
   ).toString('base64');
@@ -1034,6 +1099,24 @@ async function main() {
       "const i = document.querySelector('[data-menu=settings] input[name=app-pasteUpload]'); return !!i && !i.checked && (await b.prefs.get()).pasteUpload === false",
     ),
   );
+  // Intercept the last JS-to-native boundary before any paste. The real Android bridge still
+  // validates the selected host, sanitizes the filename, reads the reply, and displays its guidance.
+  await R(`
+    const cap = window.Capacitor;
+    const original = cap.nativePromise;
+    if (typeof original !== 'function') throw new Error('Android native upload fixture unavailable');
+    window.__pasteCalls = 0;
+    window.__restorePasteFixture = () => { cap.nativePromise = original; delete window.__pasteCalls; };
+    cap.nativePromise = function(plugin, method, options) {
+      if (plugin !== 'DggNative' || (method !== 'uploadFile' && method !== 'uploadBytes'))
+        return original.call(this, plugin, method, options);
+      window.__pasteCalls++;
+      const matches = method === 'uploadBytes' && options.host === 'litterbox' && options.time === '1h' &&
+        options.name === 'clipboard_photo_1_.png' && options.type === 'image/png' && options.data === '${LOGO}';
+      return Promise.resolve({ status: matches ? 200 : 422, body: matches ? 'https://litter.catbox.moe/fixture.png' : '' });
+    };
+    return true;
+  `);
   check('paste upload: off, a pasted image pastes as usual', (await R(PASTE('image'))) === false);
   await R(
     "b.prefs.set('pasteUpload', true); b.prefs.setUploadHost('litterbox'); b.prefs.setLitterboxExpiry('1h'); return true",
@@ -1063,22 +1146,37 @@ async function main() {
     !!typesOn,
     typesOn || (await imeTypes()),
   );
-  check('paste upload: a pasted image is taken for upload', (await R(PASTE('image'))) === true);
+  check('paste upload: a pasted image reaches the local upload fixture', (await R(PASTE('image'))) === true);
   check(
-    'paste upload: an image with spaces and parentheses in its name is uploaded and linked in the message',
-    await waitFor(() => R("return c.input.el.value.startsWith('pasted: https://litter.catbox.moe/')"), 60000),
+    'paste upload: a filename with spaces and parentheses reaches the fixture and its link returns to the message',
+    await waitFor(
+      () =>
+        R(
+          "return window.__pasteCalls === 1 && c.input.el.value.startsWith('pasted: https://litter.catbox.moe/fixture.png')",
+        ),
+      5000,
+    ),
     await R('return c.input.el.value'),
   );
   await R("c.input.setValue(''); b.prefs.setUploadHost('imgur'); return true");
-  await waitFor(() => R("return c.uploadHostLabel.startsWith('Imgur')"), 3000);
+  const imgurReady = await waitFor(
+    () => R("return c.uploadHostLabel.startsWith('Imgur') && (await b.prefs.get()).uploadHost === 'imgur'"),
+    3000,
+  );
+  check('paste upload: Android and the renderer confirm Imgur before its paste check', imgurReady);
+  if (!imgurReady) throw new Error('Imgur selection did not reach both upload handlers');
   await R(PASTE('image'));
   check(
     'paste upload: with Imgur chosen, Android says to pick femboy.beauty or Litterbox',
     await waitFor(
-      () => R("return document.body.textContent.includes('Pasting to upload works with femboy.beauty and Litterbox')"),
+      () =>
+        R(
+          "return window.__pasteCalls === 1 && document.body.textContent.includes('Pasting to upload works with femboy.beauty and Litterbox')",
+        ),
       3000,
     ),
   );
+  await R('window.__restorePasteFixture(); delete window.__restorePasteFixture; return true');
 
   // Settings survive a restart (AGENTS.md rule 12).
   await R(

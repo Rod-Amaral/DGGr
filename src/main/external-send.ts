@@ -32,7 +32,7 @@ export function checkText(source: 'kick' | 'youtube', raw: string): { text: stri
 export async function sendToKick(
   request: (req: KickRequest) => Promise<ApiResponse>,
   token: string,
-  broadcasterId: number,
+  destination: { id: number; channel: string },
   text: string,
   account: string,
   now: number,
@@ -41,14 +41,21 @@ export async function sendToKick(
     method: 'POST',
     url: 'https://api.kick.com/public/v1/chat',
     token,
-    json: { content: text, type: 'user', broadcaster_user_id: broadcasterId },
+    json: { content: text, type: 'user', broadcaster_user_id: destination.id },
   });
   const data = record(record(response.body).data);
   if (response.status === 200 && data.is_sent !== false && typeof data.message_id === 'string') {
     return {
       ok: true,
       message: normalizeExternalMessage(
-        { source: 'kick', id: data.message_id, user: { name: account || 'You', color: null }, text, timestamp: now },
+        {
+          source: 'kick',
+          channel: destination.channel,
+          id: data.message_id,
+          user: { name: account || 'You', color: null },
+          text,
+          timestamp: now,
+        },
         now,
       ),
     };

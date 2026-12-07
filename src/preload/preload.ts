@@ -94,6 +94,8 @@ const bridge: DesktopBridge = {
       (await ipcRenderer.invoke(IPC.externalKeysRemove, String(source))) === true,
     onMessage: (listener: (message: ExternalChatMessage) => void) =>
       subscribe<ExternalChatMessage>(IPC.externalMessage, listener),
+    setKickMute: (id: number, name: string | null) => ipcRenderer.invoke(IPC.kickMuteSet, id, name),
+    onKickHistory: (listener: (action: 'clear' | 'expire') => void) => subscribe(IPC.kickHistory, listener),
     status: () => ipcRenderer.invoke(IPC.externalStatusGet),
     onStatus: (listener: (status: ExternalStatus) => void) => subscribe<ExternalStatus>(IPC.externalStatus, listener),
     ngrokStatus: () => ipcRenderer.invoke(IPC.ngrokStatusGet),

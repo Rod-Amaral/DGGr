@@ -3,6 +3,7 @@
 // stylesheet plus the phone layout, and an index.html adjusted for phones.
 // Then `npx cap sync android` copies it into the Android project.
 import { build } from 'esbuild';
+import { writeSoftwareNotices } from './software-notices.mjs';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +15,8 @@ const dev = process.argv.includes('--dev');
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
-await build({
+const bundle = await build({
+  metafile: true,
   entryPoints: [join(root, 'src/android/main.ts')],
   outfile: join(out, 'app.js'),
   bundle: true,
@@ -47,4 +49,5 @@ if (!html.includes(appCss)) throw new Error('index.html stylesheet tag changed; 
 html = html.replace(appCss, `${appCss}\n    <link rel="stylesheet" href="styles/android.css" />`);
 writeFileSync(join(out, 'index.html'), html);
 
+writeSoftwareNotices(root, out, 'android', [bundle]);
 console.log('built dist-android/');

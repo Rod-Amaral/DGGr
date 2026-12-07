@@ -110,7 +110,8 @@ export function kickEmotes(content: string): { name: string; id: string }[] {
 export function kickMessage(payload: unknown): { broadcasterId: number | null; message: ExternalChatMessage | null } {
   const p = record(payload);
   const sender = record(p.sender);
-  const broadcasterId = record(p.broadcaster).user_id;
+  const broadcaster = record(p.broadcaster);
+  const broadcasterId = broadcaster.user_id;
   const created = typeof p.created_at === 'string' ? Date.parse(p.created_at) : NaN;
   const color = record(sender.identity).username_color;
   return {
@@ -118,7 +119,12 @@ export function kickMessage(payload: unknown): { broadcasterId: number | null; m
     message: normalizeExternalMessage({
       source: 'kick',
       id: p.message_id,
-      user: { name: sender.username, color: typeof color === 'string' ? color : null },
+      channel: broadcaster.channel_slug,
+      user: {
+        id: sender.is_anonymous === true ? undefined : sender.user_id,
+        name: sender.username,
+        color: typeof color === 'string' ? color : null,
+      },
       text: typeof p.content === 'string' ? kickText(p.content) : '',
       emotes: typeof p.content === 'string' ? kickEmotes(p.content) : [],
       timestamp: Number.isFinite(created) ? created : undefined,
@@ -165,6 +171,12 @@ export class KickChatReader {
   /** The channel being read, once looked up (sending goes to the same one). */
   get broadcaster(): number | null {
     return this.options ? this.broadcasterId : null;
+  }
+
+  /** Snapshot these together so a channel change cannot relabel a pending sent message. */
+  get destination(): { id: number; channel: string } | null {
+    if (!this.options || this.broadcasterId === null) return null;
+    return { id: this.broadcasterId, channel: this.options.channel };
   }
 
   start(options: KickStart): void {
@@ -219,6 +231,7 @@ export class KickChatReader {
       this.hintTimer = null;
       this.status('live', `Receiving the chat of ${this.options.channel} on Kick.`);
     }
+    message.channel ??= this.options.channel;
     this.deps.onMessages([message]);
     return 200;
   }
