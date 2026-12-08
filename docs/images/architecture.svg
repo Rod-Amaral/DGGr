@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1124" viewBox="0 0 1000 1124" role="img" aria-labelledby="title description">
+  <title id="title">DGGr architecture</title>
+  <desc id="description">One renderer serves desktop and Android. An ordinary outgoing public chat line is displayed immediately, then encoded as MSG and sent to destiny.gg through the native socket. The server echo returns by the same route and updates the pending line. External chat events from desktop Kick and optional YouTube readers enter the Chat coordinator through a separate bridge method. The browser loads approved visual resources directly.</desc>
+  <defs>
+    <marker id="blue-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path fill="#285a93" d="M0 0 8 4 0 8 2 4Z"/></marker>
+    <marker id="amber-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path fill="#9a4e19" d="M0 0 8 4 0 8 2 4Z"/></marker>
+    <marker id="gray-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path fill="#5b6b73" d="M0 0 8 4 0 8 2 4Z"/></marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #192e3d; }
+      .title { font-size: 41px; font-weight: 700; }
+      .subtitle { font-size: 18px; fill: #435868; }
+      .group { font-size: 24px; font-weight: 650; }
+      .node { font-size: 21px; font-weight: 650; }
+      .role { font-size: 18px; font-weight: 650; }
+      .body { font-size: 16.5px; }
+      .meta { font-family: Consolas, "Liberation Mono", monospace; font-size: 15px; fill: #40586a; }
+      .caption { font-size: 15px; fill: #425665; }
+      .edge-label { font-size: 15px; font-weight: 600; }
+      .blue { fill: #24568b; }
+      .amber { fill: #914513; }
+      .wire { fill: none; stroke-width: 2; stroke-linejoin: round; }
+      .dgg { stroke: #285a93; marker-end: url(#blue-arrow); }
+      .dgg-both { stroke: #285a93; marker-start: url(#blue-arrow); marker-end: url(#blue-arrow); }
+      .external { stroke: #9a4e19; marker-start: url(#amber-arrow); marker-end: url(#amber-arrow); }
+      .resource { stroke: #5b6b73; stroke-dasharray: 5 5; marker-end: url(#gray-arrow); }
+      .panel { fill: #f3f6f8; stroke: #acbcc6; stroke-width: 1.4; }
+      .component { fill: #fff; stroke: #c1cdd4; stroke-width: 1.3; }
+      .service { fill: #edf4fa; stroke: #93afca; stroke-width: 1.4; }
+      .external-service { fill: #fff5eb; stroke: #caa27e; stroke-width: 1.4; }
+      .divider { stroke: #c7d2d8; stroke-width: 1; }
+    </style>
+  </defs>
+  <rect width="1000" height="1124" fill="white"/>
+
+  <g aria-label="Title and connection legend">
+    <text class="title" x="30" y="58">DGGr architecture</text>
+    <text class="subtitle" x="32" y="87">The same chat timeline runs in an Electron window and an Android WebView.</text>
+    <path d="M33 120h32" class="wire dgg"/>
+    <text class="caption" x="77" y="125">destiny.gg chat and API</text>
+    <path d="M273 120h32" fill="none" stroke="#9a4e19" stroke-width="2" marker-end="url(#amber-arrow)"/>
+    <text class="caption" x="317" y="125">Optional desktop chats</text>
+    <path d="M517 120h32" class="wire resource"/>
+    <text class="caption" x="561" y="125">Browser resource loads</text>
+  </g>
+
+  <g aria-label="Shared renderer and life cycle of an ordinary public message">
+    <rect class="panel" x="28" y="151" width="944" height="235" rx="14"/>
+    <text class="group" x="48" y="185">Shared chat renderer</text>
+    <text class="meta" x="952" y="183" text-anchor="end">src/renderer</text>
+    <rect class="component" x="46" y="205" width="249" height="160" rx="9"/>
+    <text class="node" x="62" y="238">Input and timeline</text>
+    <text class="meta" x="62" y="263">ChatInput · ChatWindow</text>
+    <text class="body" x="62" y="295">Show pending text on send.</text>
+    <text class="body" x="62" y="318">Render tokens as DOM nodes.</text>
+    <text class="body" x="62" y="341">Check links with safeHref.</text>
+
+    <rect class="component" x="362" y="205" width="268" height="160" rx="9"/>
+    <text class="node" x="378" y="238">Chat coordinator</text>
+    <text class="meta" x="378" y="263">chat.ts</text>
+    <text class="body" x="378" y="295">Cache users. Mark mentions.</text>
+    <text class="body" x="378" y="318">Match an echo by nick and text.</text>
+    <text class="body" x="378" y="341">Apply the server timestamp.</text>
+
+    <rect class="component" x="697" y="205" width="257" height="160" rx="9"/>
+    <text class="node" x="713" y="238">Protocol and HTTP</text>
+    <text class="meta" x="713" y="263">DggSource · Api</text>
+    <text class="body" x="713" y="295">Encode outgoing MSG frames.</text>
+    <text class="body" x="713" y="318">Parse incoming frames.</text>
+    <text class="body" x="713" y="341">Emit DISPATCH, then MSG.</text>
+
+    <path class="wire dgg" d="M296 270h63"/><path class="wire dgg" d="M361 317h-63"/>
+    <path class="wire dgg" d="M631 270h63"/><path class="wire dgg" d="M696 317h-63"/>
+    <g class="edge-label" text-anchor="middle">
+      <text class="blue" x="328" y="261">draft</text><text class="blue" x="328" y="308">line</text>
+      <text class="blue" x="663" y="261">send</text><text class="blue" x="663" y="308">event</text>
+    </g>
+  </g>
+
+  <g aria-label="Direct resource loads and the native bridge boundary">
+    <path class="wire resource" d="M157 366V452"/>
+    <text class="caption" x="169" y="423">CSS and media</text>
+    <path class="wire external" d="M483 368V452"/>
+    <text class="edge-label amber" x="495" y="423">externalChats</text>
+    <path class="wire dgg-both" d="M818 368V452"/>
+    <text class="edge-label blue" x="830" y="423">ws · http</text>
+
+    <rect class="component" x="28" y="455" width="267" height="96" rx="11"/>
+    <text class="node" x="46" y="486">destiny.gg CDN</text>
+    <text class="body" x="46" y="512">Emote and flair stylesheets,</text>
+    <text class="body" x="46" y="534">fonts and images.</text>
+
+    <rect x="342" y="455" width="630" height="96" rx="11" fill="#213d51"/>
+    <text x="364" y="495" style="fill:white;font-size:26px;font-weight:650">window.dggDesktop</text>
+    <text x="364" y="524" style="fill:#e2eef5;font-size:17px">Typed DesktopBridge</text>
+    <text class="meta" x="948" y="524" text-anchor="end" style="fill:#e2eef5">src/shared/ipc.ts</text>
+  </g>
+
+  <g aria-label="Platform hosts and their transports">
+    <path class="wire external" d="M379 554V588H181V620"/>
+    <path class="wire dgg-both" d="M484 554V620"/>
+    <path class="wire dgg-both" d="M809 554V620"/>
+    <text class="caption" x="496" y="594">Electron IPC</text>
+    <text class="caption" x="821" y="594">Capacitor calls</text>
+
+    <rect class="panel" x="28" y="623" width="584" height="227" rx="14"/>
+    <text class="group" x="48" y="657">Desktop · Electron</text>
+    <text class="caption" x="48" y="684">The preload exposes the bridge. The main process checks the IPC sender.</text>
+    <path class="divider" d="M48 701H592M325 716v115"/>
+    <text class="role amber" x="48" y="735">External chat handlers</text>
+    <text class="body" x="48" y="761">Broadcast ExternalChatMessage</text>
+    <text class="body" x="48" y="784">to each window. Chat filters</text>
+    <text class="body" x="48" y="807">and deduplicates each line.</text>
+    <text class="body" x="48" y="830">Send or moderate via OAuth.</text>
+    <text class="role blue" x="344" y="735">DggSocket and HTTP proxy</text>
+    <text class="body" x="344" y="761">One socket per chat window.</text>
+    <text class="body" x="344" y="784">Allowlisted HTTPS requests.</text>
+    <text class="body" x="344" y="807">Shared login in persist:dgg.</text>
+    <text class="body" x="344" y="830">Up to eight windows.</text>
+
+    <rect class="panel" x="634" y="623" width="338" height="227" rx="14"/>
+    <text class="group" x="654" y="657">Android · Capacitor</text>
+    <text class="caption" x="654" y="684">WebView adapter and native plugin events</text>
+    <path class="divider" d="M654 701H952"/>
+    <text class="role blue" x="654" y="735">DggNativePlugin</text>
+    <text class="body" x="654" y="761">OkHttp WebSocket and allowlisted HTTP.</text>
+    <text class="body" x="654" y="784">Private destiny.gg cookie jar.</text>
+    <text class="body" x="654" y="807">An optional foreground service</text>
+    <text class="body" x="654" y="830">keeps chat connected.</text>
+  </g>
+
+  <g aria-label="Desktop integrations and the shared destiny.gg endpoints">
+    <path class="wire external" d="M155 853V946"/>
+    <path class="wire external" d="M272 853V914H446V946"/>
+    <path class="wire dgg-both" d="M484 853V882H748V946"/>
+    <path class="wire dgg-both" d="M843 853V946"/>
+    <text class="edge-label amber" x="144" y="900" text-anchor="end">webhook / REST</text>
+    <text class="edge-label amber" x="311" y="905">poll / REST</text>
+    <text class="edge-label blue" x="551" y="874">WSS + HTTPS</text>
+
+    <rect class="external-service" x="28" y="949" width="267" height="151" rx="11"/>
+    <text class="node amber" x="46" y="980">Kick</text>
+    <text class="caption" x="46" y="1005">Desktop power-user option</text>
+    <text class="body" x="46" y="1033">Signed webhooks reach a</text>
+    <text class="body" x="46" y="1056">loopback listener via a tunnel.</text>
+    <text class="body" x="46" y="1079">The reader verifies signatures.</text>
+
+    <rect class="external-service" x="312" y="949" width="285" height="151" rx="11"/>
+    <text class="node amber" x="330" y="980">YouTube Live</text>
+    <text class="caption" x="330" y="1005">Opt-in desktop source build</text>
+    <text class="body" x="330" y="1033">YouTubeChatReader polls</text>
+    <text class="body" x="330" y="1056">liveChatMessages.list.</text>
+    <text class="body" x="330" y="1079">Writes use the Data API.</text>
+
+    <rect class="service" x="616" y="949" width="356" height="151" rx="11"/>
+    <text class="node blue" x="635" y="980">destiny.gg</text>
+    <text class="meta" x="635" y="1005">wss://chat.destiny.gg/ws</text>
+    <text class="body" x="635" y="1033">The socket carries MSG frames and echoes.</text>
+    <text class="body" x="635" y="1056">HTTPS reads config from /embed/chat</text>
+    <text class="body" x="635" y="1079">and serves profile and whisper APIs.</text>
+  </g>
+</svg>

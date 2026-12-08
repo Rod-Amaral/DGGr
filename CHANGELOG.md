@@ -20,6 +20,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ### Added
 
+- The architecture guide now shows how messages reach the chat timeline on desktop and Android, including the optional Kick and YouTube Live connections on desktop.
 - Guests can report a public destiny.gg message by preparing an email to destiny.gg, or open a Kick message’s channel to report it on Kick.
 - About DGGr shows the installed version, Terms of Service and Privacy Policy on desktop and Android. DGGr checks for published changes daily and lets you read them offline.
 - Android users can sign in through the destiny.gg website inside DGGr. A website session enables settings sync and the whisper inbox.

@@ -1,31 +1,31 @@
 # Architecture
 
-DGGr is an Electron app with three parts. The **main process** owns the network and the login, the **renderer** is the chat client itself (vanilla TypeScript, no framework), and a small **preload** bridge connects the two.
+DGGr runs its own TypeScript chat client in an Electron window on desktop and a Capacitor WebView on Android. Each platform supplies the socket, HTTP transport and login session through the same bridge.
 
-```
-┌──────────────────────── main process (Node) ────────────────────────┐
-│ main.ts        windows, menus, app:// protocol, login/logout, IPC   │
-│ dgg-socket.ts  wss://chat.destiny.gg/ws with cookies + Origin       │
-│ http-proxy.ts  allowlisted HTTPS for the renderer (+ dgg cookies)    │
-│ client-config  scrapes /embed/chat for ws url, CDN, cache key, ...  │
-└──────────────▲──────────────────────────────────────────▲───────────┘
-               │ IPC (typed in src/shared/ipc.ts)         │
-┌──────────────┴─ preload.ts → window.dggDesktop ─────────┴───────────┐
-│ renderer (sandboxed, contextIsolation, strict CSP, no Node)         │
-│  chat.ts        state machine: server events, commands, users,      │
-│                 settings sync, whispers, combos, notifications      │
-│  core/          pure logic (unit-tested): protocol, source/backoff, │
-│                 api, settings, tokenizer, hashlinks, polls, emotes, │
-│                 flairs, time, commands, user                         │
-│  ui/            DOM views: messages, chat-window, input,            │
-│                 autocomplete, poll, event-bar, pinned, focus,       │
-│                 link-preview, interactions, menus/*                  │
-└─────────────────────────────────────────────────────────────────────┘
-```
+[Runtime architecture](#runtime-architecture) · [Where state lives](#where-state-lives) · [Path of a chat line](#data-flow-of-a-chat-line) · [Desktop chat integrations](#other-chats-power-users-desktop)
+
+## Runtime architecture
+
+![DGGr architecture tracing a chat message through the shared renderer and either native host to destiny.gg, with desktop branches for Kick and opt-in YouTube Live.](images/architecture.svg)
+
+Before connecting, DGGr reads the socket URL, CDN and asset cache key from `/embed/chat`. The default socket is `wss://chat.destiny.gg/ws`. The chat page itself ships with DGGr. Emote and flair **metadata** travels through native HTTP. The browser loads the corresponding **stylesheets and images** under its resource policy. [Client configuration](../src/main/client-config.ts) · [Renderer startup](../src/renderer/chat.ts) · [Content Security Policy](../src/renderer/index.html)
+
+The shared contract defines the calls and events a chat window can use. The Electron preload forwards them through IPC. The Android adapter maps them to Capacitor plugin methods and listeners. [Bridge contract](../src/shared/ipc.ts) · [Electron preload](../src/preload/preload.ts) · [Android adapter](../src/android/bridge.ts)
+
+### Where state lives
+
+| State                            | Desktop                                                                                                                           | Android                                                                                                                                                |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Live connection and scrollback   | Each chat window owns a renderer and a native socket. Up to eight windows share the login.                                        | The WebView owns chat state. The native plugin owns the socket. An optional foreground service keeps chat connected in the background.                 |
+| Chat settings                    | The main window writes `chat.settings` to localStorage. Extra windows start with those values and keep their overrides in memory. | WebView localStorage is mirrored to native SharedPreferences and restored before chat starts.                                                          |
+| App preferences and custom skins | `window-settings.json` holds app preferences and the selected skin ID. User-created skins live in the app’s `skins/` directory.   | Mirrored app preferences hold the selected skin ID. User-created skins live in private `files/skins/`.                                                 |
+| destiny.gg login                 | The native `persist:dgg` session is shared across chat windows.                                                                   | The native cookie jar keeps session cookies in memory and saves expiring cookies in private storage. Website sign-in uses an isolated WebView profile. |
+
+With a website session, `SettingsSync` sends official chat settings through `Api` to `/api/chat/me/settings`. App preferences and skin files stay on the device. Both platforms validate and migrate skin data before generating styles and registering custom emotes. [Settings sync](../src/renderer/core/settings-sync.ts) · [Android storage mirror](../src/android/storage.ts) · [Skin format](SKINS.md)
 
 ## Process boundaries and security
 
-- **Renderer:** `app://chat/index.html` on the default session, with `sandbox: true`, `contextIsolation: true` and no `nodeIntegration`. Its CSP has `connect-src 'none'`, so it can't reach the network itself. Every request goes through `window.dggDesktop`.
+- **Renderer:** `app://chat/index.html` on the desktop default session, with `sandbox: true`, `contextIsolation: true` and no `nodeIntegration`. Its CSP has `connect-src 'none'`. JavaScript HTTP and WebSocket traffic goes through `window.dggDesktop`. Stylesheet, image, font and media elements follow their own CSP directives.
 - **Main process:** every IPC handler checks that the sender is a chat window showing the chat UI (`fromChatUi` / `senderChatWindow`). The HTTP proxy only allows the hosts in `ALLOWED_HOSTS` and only attaches dgg cookies for `*.destiny.gg`.
 - **Sessions:** the destiny.gg session lives in the `persist:dgg` partition. Login windows and dgg page windows use it; the chat UI never touches cookies.
 - **Navigation:** the chat window never navigates, and links open in the system browser. Login windows may visit OAuth providers only while a login flow is active (`loginFlow`).
@@ -66,10 +66,13 @@ The user can open up to eight chat windows (`MAX_CHAT_WINDOWS`, `src/main/window
 
 ## Data flow of a chat line
 
-1. `dgg-socket.ts` receives `MSG {...}` and forwards `{type:'message', data}` over IPC.
-2. `DggSource` parses the frame and emits `DISPATCH` (which updates the user cache) and then the `MSG` handler.
-3. `Chat.onMSG` decides combo / own-message echo / new line, then `Chat.addMessage`. That step sets `/me`, mentions, tags, highlight, continuation, ignore and censor state.
-4. `ChatWindow.addMessage` calls `message.render(ctx)` (`ui/messages.ts`). It formats text through `formatText` → tokens → DOM, with the classes the dgg stylesheets need (see [PROTOCOL.md](PROTOCOL.md#the-emoteflair-stylesheet-contract)).
+`DggSource` owns frame parsing and reconnect timing on both platforms. The native socket supplies the lifecycle events and raw frames.
+
+1. The native socket receives a `MSG` frame and delivers it through the bridge. `DggSource` parses the frame and emits `DISPATCH` to update the user cache before the `MSG` handler runs.
+2. `Chat` applies mentions, highlights and other line state. `ChatWindow` renders the formatted message into the timeline.
+3. When a signed-in user submits an ordinary public message, `Chat` shows a pending line and sends the encoded frame through the native socket. The matching server echo updates that line with its server timestamp.
+
+Whisper tabs send `PRIVMSG`. A standalone emote waits for the server echo so the chat can combine consecutive matching emotes. The message renderer turns tokens into text nodes and elements, and checks link destinations with `safeHref`. [Frame dispatch](../src/renderer/core/source.ts) · [Send and receive handlers](../src/renderer/chat.ts) · [Message rendering](../src/renderer/ui/messages.ts) · [Emote and flair DOM contract](PROTOCOL.md#the-emoteflair-stylesheet-contract)
 
 ## Other chats (power users, desktop)
 
@@ -135,7 +138,7 @@ Windows installer builds and macOS builds open their platform installer. Debian 
 
 ### Message sources (other chats)
 
-`DggSource` is one implementation of a transport-backed event source. To add another chat (Twitch IRC, Kick, …), the plan is to implement a source that produces the same normalized events: user + text + timestamp + origin. Then add a source/origin field to `ChatMessage` so lines can be labelled and styled. See [ROADMAP.md](ROADMAP.md).
+The desktop readers publish `ExternalChatMessage` through the bridge. The renderer checks each message with `normalizeExternalMessage`, then renders an `ExternalMessage` in the same public timeline used by destiny.gg. `DggSource` handles the destiny.gg protocol. [External message contract](../src/shared/external-chats.ts) · [Desktop chat integrations](#other-chats-power-users-desktop)
 
 ### Settings
 
