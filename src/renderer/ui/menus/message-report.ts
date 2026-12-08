@@ -11,8 +11,17 @@ export class MessageReportMenu extends Menu {
   }
 
   openFor(message: UserMessage): void {
-    if (!message.publicChatLine || message.target || !message.user || !message.timestamp.isValid()) return;
-    this.returnFocus = message.el.querySelector('.message-actions-trigger');
+    if (
+      !message.isPublicUserLine ||
+      !message.publicChatLine ||
+      !message.user ||
+      !message.timestamp.isValid() ||
+      !this.chat.mainWindow.visible ||
+      !this.chat.mainWindow.messages.includes(message) ||
+      !message.el.isConnected
+    )
+      return;
+    this.returnFocus = message.el;
     const sender = message.user.displayName;
     const time = message.timestamp.toISOString();
     const text = message.message;
@@ -61,7 +70,7 @@ export class MessageReportMenu extends Menu {
 
   protected override onHide(): void {
     this.body.replaceChildren();
-    if (this.returnFocus?.isConnected) this.returnFocus.focus({ preventScroll: true });
+    if (this.returnFocus?.isConnected && this.chat.mainWindow.visible) this.returnFocus.focus({ preventScroll: true });
     this.returnFocus = null;
   }
 }

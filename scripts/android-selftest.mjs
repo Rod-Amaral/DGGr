@@ -296,6 +296,64 @@ async function main() {
 
   await testMessageReport(R, check);
 
+  // Send an Android touchscreen gesture to the actual WebView, including its long-press timeout.
+  const gestureLine = 'Long press this guest fixture';
+  await inject(`MSG ${user('GestureFixture', { id: 92018, data: gestureLine })}`);
+  const longPressMs = Math.max(900, (Number(shell('settings get secure long_press_timeout')) || 500) + 300);
+  await R(`
+    // Center the real row even in an empty backlog, away from the pinned banner and arriving chat.
+    const row = c.mainWindow.messages.find(m => m.message === ${JSON.stringify(gestureLine)}).el;
+    const before = document.createElement('div');
+    before.style.height = '100vh';
+    const after = before.cloneNode();
+    row.before(before); row.after(after);
+    const { userInfo, rustleLogs } = c.api;
+    c.api.userInfo = async () => ({ nick: 'GestureFixture', id: 92018, roles: [], features: [] });
+    c.api.rustleLogs = async () => [];
+    window.__restoreGestureProfile = () => {
+      before.remove(); after.remove(); c.mainWindow.scrollBottom();
+      c.api.userInfo = userInfo; c.api.rustleLogs = rustleLogs;
+    };
+  `);
+  try {
+    for (const [part, selector, menu] of [
+      ['text', '.text', 'message-actions'],
+      ['sender', '.user', 'user-info'],
+    ]) {
+      const point = await R(`
+        const row = c.mainWindow.messages.find(m => m.message === ${JSON.stringify(gestureLine)})?.el;
+        const target = row?.querySelector(${JSON.stringify(selector)});
+        if (!target) return null;
+        getSelection()?.removeAllRanges();
+        target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        c.mainWindow.wasPinned = c.mainWindow.pinned;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        const rect = [...range.getClientRects()].find(r => r.width > 0 && r.height > 0);
+        if (!rect) return null;
+        const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+        if (!target.contains(document.elementFromPoint(x, y))) return null;
+        return { x: Math.round((screenX + x) * devicePixelRatio), y: Math.round((screenY + y) * devicePixelRatio) };
+      `);
+      if (point) shell(`input touchscreen swipe ${point.x} ${point.y} ${point.x} ${point.y} ${longPressMs}`);
+      const visible = `c.menus.get('${menu}').visible`;
+      const offered =
+        point &&
+        (await waitFor(
+          () =>
+            R(`return ${visible} &&
+      [...c.menus.get('${menu}').body.querySelectorAll('button')].some(b => b.getClientRects().length &&
+        b.textContent.includes('Report to destiny.gg'));`),
+          5000,
+        ));
+      check(`long-press on message ${part} opens its report action`, !!offered);
+      check(`Android Back dismisses the ${part} menu and keeps chat open`, await pressBack(visible, `!(${visible})`));
+    }
+  } finally {
+    await R('window.__restoreGestureProfile(); delete window.__restoreGestureProfile; return true');
+  }
+
   // Rendering of injected server frames (nothing is sent).
   await inject(`MSG ${user('LinkPoster', { data: 'look nsfw https://example.com/x' })}`);
   const nsfw = await R(

@@ -24,6 +24,12 @@ const HISTORY_COUNT = 50;
 /** Right-click a username: profile details, recent messages and actions. */
 export class UserInfoMenu extends Menu {
   private nick = '';
+  private reportMessage: UserMessage | null = null;
+  private readonly reportButton = h(
+    'button',
+    { class: 'action-btn', type: 'button', hidden: true },
+    'Report to destiny.gg…',
+  );
   private header = h('div', { class: 'user-info-header' });
   private details = h('div', { class: 'user-info-details' });
   private actions = h('div', { class: 'user-info-actions' });
@@ -52,7 +58,26 @@ export class UserInfoMenu extends Menu {
     super(chat, 'user-info', '', { floating: true, closesOnOutside: false, className: 'user-info-menu' });
     const close = h('button', { class: 'menu-close', type: 'button', title: 'Close' }, icon('close'));
     close.addEventListener('click', () => this.hide());
-    this.body.append(h('div', { class: 'user-info-top' }, this.header, close), this.details, this.profileControls);
+    const clearReport = () => {
+      if (document.activeElement === this.reportButton) close.focus({ preventScroll: true });
+      this.setReportMessage(null);
+    };
+    chat.mainWindow.on('remove', (removed) => {
+      if (this.reportMessage && removed.includes(this.reportMessage)) clearReport();
+    });
+    chat.mainWindow.on('hide', clearReport);
+    this.reportButton.addEventListener('click', () => {
+      const message = this.reportMessage;
+      if (!message) return;
+      this.hide();
+      this.chat.menus.get('message-report')?.openFor(message);
+    });
+    this.body.append(
+      h('div', { class: 'user-info-top' }, this.header, close),
+      this.details,
+      this.reportButton,
+      this.profileControls,
+    );
   }
 
   /** `messageEl` is the chat line that was clicked (its text is shown first). */
@@ -62,13 +87,24 @@ export class UserInfoMenu extends Menu {
     const req = ++this.request;
     const cached = this.chat.users.get(this.nick) ?? new ChatUser(nick);
     let latest = -Infinity;
+    let reportMessage: UserMessage | null = null;
     for (const line of this.chat.mainWindow.messages) {
+      if (
+        line.el === messageEl &&
+        line instanceof UserMessage &&
+        line.isPublicUserLine &&
+        line.publicChatLine &&
+        line.user?.username === this.nick
+      ) {
+        reportMessage = line;
+      }
       for (const message of line instanceof ComboMessage ? line.messages : [line]) {
         if (message.type === 'USER' && !message.target && message.user?.username === this.nick) {
           latest = Math.max(latest, message.timestamp.valueOf());
         }
       }
     }
+    this.setReportMessage(reportMessage);
     this.showLastMessage(latest);
     this.profileControls.hidden = false;
     this.renderUser(cached);
@@ -80,7 +116,7 @@ export class UserInfoMenu extends Menu {
         ? messageEl.cloneNode(true)
         : null;
     if (clicked instanceof HTMLElement) {
-      clicked.querySelector('.message-actions-trigger')?.remove();
+      clicked.removeAttribute('tabindex');
       this.history.append(clicked);
     }
     this.historyStatus.textContent = 'Loading history…';
@@ -127,6 +163,16 @@ export class UserInfoMenu extends Menu {
       .catch(() => {
         if (req === this.request) this.historyStatus.textContent = 'Could not load message history.';
       });
+  }
+
+  protected override onHide(): void {
+    this.setReportMessage(null);
+    this.request++;
+  }
+
+  private setReportMessage(message: UserMessage | null): void {
+    this.reportMessage = message;
+    this.reportButton.hidden = !message;
   }
 
   private showLastMessage(timestamp: number): void {

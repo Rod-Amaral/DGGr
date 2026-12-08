@@ -12,21 +12,6 @@ export function bindInteractions(chat: Chat): void {
   output.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
 
-    const mute = target.closest<HTMLButtonElement>('button[data-kick-mute]');
-    if (mute) {
-      const sender = mute.closest('.msg-source-kick')?.querySelector('.external-user')?.textContent;
-      if (sender)
-        void chat.bridge.externalChats?.setKickMute(Number(mute.dataset.kickMute), sender).then((ok) => {
-          if (!ok) chat.error('Could not save this Kick mute.');
-        });
-      return;
-    }
-    const actions = target.closest<HTMLElement>('.message-actions-trigger');
-    if (actions) {
-      const msg = actions.closest<HTMLElement>('.msg-chat');
-      if (msg) chat.menus.get('message-actions')?.openFor(msg, actions);
-      return;
-    }
     const eventButton = target.closest<HTMLElement>('.event-button');
     if (eventButton) {
       const uuid = eventButton.closest<HTMLElement>('[data-uuid]')?.dataset.uuid ?? '';
@@ -85,20 +70,50 @@ export function bindInteractions(chat: Chat): void {
     }
   });
 
+  // Android WebView can select a word before delivering the long-press contextmenu.
+  // Keep the native copy menu if the reader had already selected text before touching the line.
+  let selectionAtTouchStart: boolean | undefined;
+  output.addEventListener('pointerdown', (event) => {
+    selectionAtTouchStart = event.pointerType === 'touch' ? window.getSelection()?.isCollapsed === false : undefined;
+  });
   output.addEventListener('contextmenu', (e) => {
-    const target = e.target as HTMLElement;
+    const target = e.target as Element;
+    const selection = window.getSelection();
+    const beforeTouch = selectionAtTouchStart;
+    selectionAtTouchStart = undefined;
+    const handled = () => {
+      e.preventDefault();
+      if (beforeTouch === false && !selection?.isCollapsed) selection?.removeAllRanges();
+    };
     const emote = target.closest<HTMLElement>('.text .emote, .event-bottom .emote, .event-info .emote');
     if (emote?.dataset.emote) {
-      e.preventDefault();
+      handled();
+      chat.menus.get('message-actions')?.hide();
       chat.menus.get('emote-tooltip')?.open(emote.dataset.emote, e.clientX, e.clientY);
       return;
     }
+    // Leave link, image and selected-text actions to the browser or native host.
+    if (target.closest('a[href], img, button') || (beforeTouch ?? selection?.isCollapsed === false)) return;
+    const row = target.closest<HTMLElement>('.msg-chat');
     const user = target.closest<HTMLElement>('.user, .chat-user');
     if (user && !user.classList.contains('tier') && !user.classList.contains('non-chat-user')) {
-      e.preventDefault();
-      const msg = user.closest<HTMLElement>('.msg-chat');
-      chat.menus.get('user-info')?.open(user.textContent ?? '', msg, e.clientX, e.clientY);
+      handled();
+      chat.menus.get('message-actions')?.hide();
+      chat.menus
+        .get('user-info')
+        ?.open(user.textContent ?? '', user.matches('.user') ? row : null, e.clientX, e.clientY);
+      return;
     }
+    if (row && chat.menus.get('message-actions')?.openFor(row, e.clientX, e.clientY)) handled();
+  });
+
+  output.addEventListener('keydown', (e) => {
+    selectionAtTouchStart = undefined;
+    if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+    const row = e.target as HTMLElement;
+    if (!row.matches('.msg-chat[tabindex="0"]')) return;
+    const bounds = row.getBoundingClientRect();
+    if (chat.menus.get('message-actions')?.openFor(row, bounds.left + 8, bounds.bottom)) e.preventDefault();
   });
 
   // Emote picker items can be right-clicked too.

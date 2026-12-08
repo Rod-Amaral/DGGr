@@ -15,14 +15,28 @@ const message = (id, userId, name = sender, channel = 'fixture') => ({
 const row = (id) => `c.mainWindow.messages.find(m => m.md5 === ${JSON.stringify('kick:mute-test-' + id)})`;
 const ready = 'return c.externalChats.powerUser && c.externalChats.kick.show';
 const getMutes = 'return (await c.bridge.prefs.get()).kickMutes';
-const muteButton = (id) => `document.querySelector('[data-kick-mute="${id}"]')`;
 const unmuteButton = (id) => `document.querySelector('[data-kick-unmute="${id}"]')`;
+
+// Exercise both pointer entry points, even when the real window is small or scrolled.
+async function muteFromRow(R, messageId, selector) {
+  return R(`const row = ${row(messageId)}.el;
+    row.querySelector(${JSON.stringify(selector)}).dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2, clientX: 50, clientY: 50
+    }));
+    const menu = c.menus.get('message-actions');
+    const choices = [...menu.body.querySelectorAll('[role=menuitem]')].filter(el => el.getClientRects().length);
+    const mute = choices.find(el => el.textContent === 'Mute in DGGr');
+    if (!menu.visible || !mute || c.menus.get('user-info').visible ||
+        !choices.some(el => el.textContent === 'Report on Kick') || choices.length !== 2) return false;
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'End' }));
+    const focused = document.activeElement === mute;
+    mute.click(); return focused && !menu.visible;`);
+}
 
 exports.prepare = async function prepare({ R, check, waitFor, settingsOnDisk }) {
   await waitFor(() => R(ready), 5000);
   const added = await R(`return c.addExternalMessage(${JSON.stringify(message('saved', savedId))})`);
-  const clicked = await R(`const button = ${muteButton(savedId)}; if (!button) return false;
-    button.click(); return button.getAttribute('aria-label') === 'Mute KickFixture in DGGr';`);
+  const clicked = added && (await muteFromRow(R, 'saved', '.text'));
   check(
     'muting a Kick sender immediately removes the row and saves only the ID and name',
     added &&
@@ -68,15 +82,16 @@ exports.verify = async function verify({ R, otherR, check, waitFor, deliver }) {
     deliver([message('other-channel', secondId, sender, 'other'), message('keep', secondId + 1, 'OtherFixture')]);
     await waitFor(() => both(`return !!${row('other-channel')} && !!${row('keep')}`), 5000);
     await both(`c.mainWindow.keep(${row('namesake')}); return true;`);
-    await otherR(`const button = ${muteButton(secondId)}; button.click();`);
+    const clicked = await muteFromRow(otherR, 'namesake', '.user');
     check(
       'muting from an extra window clears that sender across channels, including kept references, in both windows',
-      await waitFor(
-        () =>
-          both(`return !${row('namesake')} && !${row('other-channel')} &&
-        !!${row('keep')} && !${muteButton(secondId)} && !c.mainWindow.kept.some(m => m.md5 === 'kick:mute-test-namesake')`),
-        5000,
-      ),
+      clicked &&
+        (await waitFor(
+          () =>
+            both(`return !${row('namesake')} && !${row('other-channel')} &&
+        !!${row('keep')} && !c.menus.get('message-actions').visible && !c.mainWindow.kept.some(m => m.md5 === 'kick:mute-test-namesake')`),
+          5000,
+        )),
     );
     const invalid = await R(`return await c.bridge.externalChats.setKickMute(-1, 'Invalid')`);
     const mutes = await R(getMutes);

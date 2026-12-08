@@ -1042,7 +1042,7 @@ export class Chat implements RenderContext {
     if (index === -1) return false;
     const [message] = this.unresolved.splice(index, 1);
     message!.publicChatLine = hasReportTime(timestamp);
-    message!.el.classList.toggle('msg-public-report', message!.publicChatLine);
+    if (message!.publicChatLine) message!.el.tabIndex = 0;
     message!.timestamp = toTime(timestamp);
     message!.generateHash();
     const time = message!.el.querySelector(':scope > time');

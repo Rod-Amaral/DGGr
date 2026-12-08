@@ -7,7 +7,7 @@ Planned work, roughly in priority order. Move items to `CHANGELOG.md` when they 
 - **Custom emotes in skins.** Skins already carry emotes (`skin.emotes`, the `skin` emote provider; see [SKINS.md](SKINS.md)), and Default has the DGGr emote. Next: adding your own emotes in the Skin emotes section, and changing or hiding destiny.gg's (the `skin` provider then has to win over destiny.gg's for chosen codes). Waiting for review before it's built.
 - **Emote behaviour changes.** Per-emote options: disable an animation, change size, alias, show as text. Stored as app-only settings, never synced to the dgg profile.
 - **Android app** (prototype in [ANDROID.md](ANDROID.md)):
-  - phase 2: notifications with an optional "stay connected" mode, uploads (file picker, "share to DGGr"), long-press message actions, checking a login key before saving it;
+  - phase 2: notifications with an optional "stay connected" mode, uploads (file picker, "share to DGGr"), checking a login key before saving it;
   - phase 3: tablet layout, battery options, a signed APK in GitHub Releases, maybe Google Play.
   - not planned: Kick and YouTube chats (power users). Android can't receive Kick's webhooks without a server, and Google's sign-in for a user's own project doesn't fit a phone app well; they stay desktop-only.
 - **Other chats in the same window** (desktop only; see ARCHITECTURE.md › Other chats). Release builds support Kick. YouTube live chat requires an explicitly enabled desktop source build. Official APIs only, with the user's own keys; DGGr ships none. Built: reading, sending, "All", the target icon and changeable shortcuts, "My channel" / "My stream", /ban, /timeout and /unban, Kick emotes as images, and the setup guides. Left:
