@@ -37,11 +37,13 @@ When a newer release is available, select **Update** in the notification or at t
 **On top of that, on every platform:**
 
 - **Uploads:** an upload button next to the emotes and whispers buttons. Choose kappalol.com (default) or Litterbox to upload a file and insert its link into your draft. With Litterbox you can set when the file expires. Choosing Imgur opens it in your default browser so you can upload there and copy the link into chat.
+- **Report a message:** right-click a public destiny.gg message on desktop or long-press it on Android, then choose **Report to destiny.gg…** to review an email draft. The sender’s card also offers a report for the selected message. With a keyboard, focus the message and press Shift+F10 or the Menu key.
 - **Notifications:** for mentions and whispers. You can limit them to people you've tagged (`/tag`).
 - **Skins:** change colours, the background (image, texture or digital rain), name colours and effects (yours, tagged people's, anyone's), icons, font and animations. Comes with **Default** and **Matrix**. Make your own, and export/import them between your devices. See [docs/SKINS.md](docs/SKINS.md).
 
 **Desktop:**
 
+- **Kick message actions:** right-click a Kick message or its sender to report it on Kick or mute the sender in DGGr. The K mark and channel name link to the source channel. You can unmute senders in Settings.
 - **Runs in the system tray:** closing the window keeps you connected. Optional start at login.
 - **Several chat windows:** File › New Window (Ctrl+Shift+N), the tray menu or starting DGGr again opens another chat window with its own settings and skin; the main window keeps the saved ones (desktop).
 - **Native notifications:** click one to jump back in.

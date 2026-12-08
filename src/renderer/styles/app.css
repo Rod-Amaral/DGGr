@@ -431,22 +431,6 @@ a {
   vertical-align: middle;
   object-fit: contain;
 }
-/* Keep the action out of the reading line until its row is hovered or the button has keyboard focus. */
-.kick-mute {
-  margin-inline-start: 0.45em;
-  color: inherit;
-  font: inherit;
-  font-size: 0.85em;
-  background: none;
-  border: 0;
-  text-decoration: underline;
-  cursor: pointer;
-}
-@media (hover: hover) {
-  .msg-source-kick:not(:hover):not(:focus-within) .kick-mute {
-    opacity: 0;
-  }
-}
 .kick-channel-link {
   color: inherit;
   text-decoration: underline;
@@ -454,6 +438,7 @@ a {
 .source-icon {
   display: none;
 }
+.kick-channel-link .source-icon,
 #app.chat-multi-source .source-icon {
   display: inline-block;
   width: 1em;
@@ -464,6 +449,7 @@ a {
   overflow: hidden;
   background-size: cover;
 }
+.kick-channel-link .source-icon svg,
 #app.chat-multi-source .source-icon svg {
   display: block;
   width: 100%;
@@ -472,11 +458,6 @@ a {
 /* destiny.gg's own icon, loaded from their site at runtime (AGENTS.md rule 6). */
 #app.chat-multi-source .source-icon-dgg {
   background-image: url('https://www.destiny.gg/favicon.ico');
-}
-.kick-report-link {
-  margin-inline-start: 0.6em;
-  color: var(--text-muted);
-  font-size: 0.85em;
 }
 .msg-chat .external-user {
   cursor: default;
@@ -656,50 +637,9 @@ a {
   content: '\2013';
 }
 
-/* Public message actions and moderator spotlight. */
-.message-actions-trigger {
-  display: none;
-  position: absolute;
-  right: 4px;
-  top: 3px;
-  width: 22px;
-  height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: var(--bg-hover);
-  color: var(--text-muted);
-  align-items: center;
-  justify-content: center;
-}
-.message-actions-trigger .icon {
-  width: 14px;
-  height: 14px;
-}
-.chat-mod .chat-lines .msg-user:not(.msg-whisper):hover > .message-actions-trigger,
-.chat-mod .msg-user.msg-menu-open > .message-actions-trigger {
-  display: inline-flex;
-}
-
-.msg-public-report > .message-actions-trigger {
-  display: inline-flex;
-  opacity: 0;
-}
-.msg-public-report:hover > .message-actions-trigger,
-.msg-public-report.msg-menu-open > .message-actions-trigger,
-.msg-public-report > .message-actions-trigger:focus-visible {
-  opacity: 1;
-}
-@media (hover: none) {
-  .msg-public-report {
-    padding-right: 36px;
-  }
-  .msg-public-report > .message-actions-trigger {
-    opacity: 1;
-    width: 32px;
-    min-height: 28px;
-    top: 0;
-  }
+.chat-lines .msg-chat:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
 }
 .message-report .chat-menu-inner {
   display: grid;

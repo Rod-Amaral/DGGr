@@ -414,12 +414,15 @@ export class UserMessage extends ChatMessage {
     this.generateHash();
   }
 
+  get isPublicUserLine(): boolean {
+    return this.type === 'USER' && !this.target && !this.historical;
+  }
+
   override render(ctx: RenderContext): HTMLElement {
     const user = this.user!;
     const classes = this.wrapClasses([
       ...user.features,
       this.isown && 'msg-own',
-      this.publicChatLine && 'msg-public-report',
       this.slashme && 'msg-me',
       this.historical && 'msg-historical',
       this.highlighted && 'msg-highlight',
@@ -439,9 +442,13 @@ export class UserMessage extends ChatMessage {
     else if (this.slashme || this.continued) ctrl = '';
 
     const features = flairIcons(user, ctx);
-    const el = h(
+    return h(
       'div',
-      { class: classes, dataset },
+      {
+        class: classes,
+        dataset,
+        tabindex: this.isPublicUserLine && (this.publicChatLine || ctx.hasModPowers()) ? 0 : undefined,
+      },
       this.buildTime(ctx),
       ' ',
       sourceIcon(this.allChats ? 'all' : 'dgg'),
@@ -451,12 +458,6 @@ export class UserMessage extends ChatMessage {
       ' ',
       this.buildText(ctx, true),
     );
-    if (this.type === 'USER' && !this.target && !this.historical) {
-      el.append(
-        h('button', { class: 'message-actions-trigger', title: 'Message actions', type: 'button' }, icon('more')),
-      );
-    }
-    return el;
   }
 }
 
@@ -509,6 +510,11 @@ export class ExternalMessage extends ChatMessage {
     this.md5 = `${external.source}:${external.id}`;
   }
 
+  get kickChannelUrl(): string | null {
+    const { source, channel } = this.external;
+    return source === 'kick' && isKickChannel(channel) ? safeHref(`https://kick.com/${channel}`) : null;
+  }
+
   override generateHash(): void {
     if (this.external) this.md5 = `${this.external.source}:${this.external.id}`;
     else super.generateHash();
@@ -534,18 +540,28 @@ export class ExternalMessage extends ChatMessage {
       text.append(...(token.t === 'emote' && id ? [kickEmoteImage(token.prefix, id)] : renderTokens([token], ctx)));
     }
     const channel = this.external.channel;
-    const channelUrl = source === 'kick' && isKickChannel(channel) ? safeHref(`https://kick.com/${channel}`) : null;
+    const channelUrl = this.kickChannelUrl;
     const attribution = channelUrl
       ? h(
           'a',
-          { class: 'kick-channel-link', href: channelUrl, target: '_blank', rel: 'noopener noreferrer' },
+          {
+            class: 'kick-channel-link',
+            href: channelUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            'aria-label': `Kick channel ${channel}`,
+          },
           sourceIcon('kick'),
-          `Kick/${channel}`,
+          channel,
         )
       : sourceIcon(this.allChats ? 'all' : source);
     return h(
       'div',
-      { class: this.wrapClasses([`msg-source-${source}`]), dataset: { source } },
+      {
+        class: this.wrapClasses([`msg-source-${source}`]),
+        dataset: { source },
+        tabindex: source === 'kick' && (channelUrl || user.id !== undefined) ? 0 : undefined,
+      },
       this.buildTime(ctx),
       ' ',
       attribution,
@@ -554,33 +570,6 @@ export class ExternalMessage extends ChatMessage {
       h('span', { class: 'ctrl' }, ': '),
       ' ',
       text,
-      channelUrl
-        ? h(
-            'a',
-            {
-              class: 'kick-report-link',
-              href: channelUrl,
-              target: '_blank',
-              rel: 'noopener noreferrer',
-              title:
-                'Open this channel in your browser. Select the message or the chatter in Kick chat, then choose Report.',
-            },
-            'Report on Kick',
-          )
-        : null,
-      source === 'kick' && user.id !== undefined
-        ? h(
-            'button',
-            {
-              type: 'button',
-              class: 'kick-mute',
-              dataset: { kickMute: String(user.id) },
-              'aria-label': `Mute ${user.name} in DGGr`,
-              title: 'Hide this sender’s Kick messages in DGGr',
-            },
-            'Mute',
-          )
-        : null,
     );
   }
 }

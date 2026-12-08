@@ -39,6 +39,8 @@ Security properties carried over from desktop:
 
 Desktop-only behaviour is switched off by the `platform-android` class or `touchFirst()` (coarse pointer). For example, fields aren't auto-focused, so the keyboard only opens when you tap a field.
 
+**Message actions.** Long-press the text of a public destiny.gg message and choose **Report to destiny.gg…** to review an email draft. Long-press the sender instead to open their user card, which also offers the report for that message. With a hardware keyboard, focus the message and press Shift+F10 or the Menu key.
+
 **Link previews:** tap a YouTube or supported image link to preview it, then tap it again to open it in the browser. For an X post, choose **Load X post** in the privacy notice to open its official widget, or **Open on X** to use your browser. Tap elsewhere to dismiss the preview. Other links open on the first tap. **Preview images from any site** in Settings enables previews for HTTPS image links outside the supported hosts.
 
 **Background:** by default DGGr has no background connection. When the app is left, `DggNativePlugin.handleOnPause` closes the websocket, and `wsConnect` is refused until the app is opened again, so there are no reconnect loops and no logins in the background. On return, the web side reconnects once. The upload file picker doesn't count as leaving.
@@ -142,6 +144,6 @@ Next phases, in [ROADMAP.md](ROADMAP.md):
 
 - Checking a login key with the chat server before saving it. Desktop does this; Android saves the key and reports it if chat rejects it.
 - "Share to DGGr" from other apps (the upload button and file picker already work), and Imgur with its own app key.
-- Long-press on a message for its actions, and tap-to-show emote names.
+- Tap-to-show emote names.
 - Google Play, maybe later. Signed APKs are already in GitHub Releases.
 - Encrypted cookie storage (EncryptedSharedPreferences / Keystore).

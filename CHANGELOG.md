@@ -13,15 +13,15 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - Automated tests use local upload fixtures for Catbox and Litterbox.
 - Google sign-in for destiny.gg opens in your default browser on desktop and Android.
 - Amazon links open as posted, including any existing affiliate tag.
-- Kick messages link to their source channel and expire from displayed chat history within 24 hours. Kick sign-in requests fewer permissions.
-- Desktop users can mute a Kick sender on this device and manage muted senders in Settings. DGGr clears the local Kick sign-in, displayed history and mutes when Kick confirms authorization has been revoked or reduced.
+- Kick messages show a linked K mark and channel name. Screen readers announce the Kick channel. Messages expire from displayed history within 24 hours. Kick sign-in requests fewer permissions.
+- On desktop, right-click a Kick message or sender to report it on Kick or mute the sender on this device. Manage muted senders in Settings. DGGr clears the local Kick sign-in, displayed history and mutes when Kick confirms authorization has been revoked or reduced.
 - Release and policy checks respect GitHub’s retry times across open windows on desktop and Android.
 - YouTube live chat is now available only in explicitly enabled desktop source builds. If you previously connected it, you can remove your saved credentials in Settings.
 
 ### Added
 
 - The architecture guide now shows how messages reach the chat timeline on desktop and Android, including the optional Kick and YouTube Live connections on desktop.
-- Guests can report a public destiny.gg message by preparing an email to destiny.gg, or open a Kick message’s channel to report it on Kick.
+- To report a public destiny.gg message, right-click it on desktop or long-press it on Android. Guests and signed-in users can review the email draft before sending. Shift+F10 or the Menu key opens the actions for a focused message.
 - About DGGr shows the installed version, Terms of Service and Privacy Policy on desktop and Android. DGGr checks for published changes daily and lets you read them offline.
 - Android users can sign in through the destiny.gg website inside DGGr. A website session enables settings sync and the whisper inbox.
 - The privacy policy describes what the Android sign-in window stores and when DGGr clears it.

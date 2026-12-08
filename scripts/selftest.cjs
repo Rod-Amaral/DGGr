@@ -210,6 +210,40 @@ module.exports = function selftest(ctx) {
       await R('return c.config'),
     );
 
+    const inputMessage = 'Native pointer report fixture';
+    const point = await R(`c.source.dispatchRaw('MSG ' + JSON.stringify({
+      nick: 'PointerFixture', data: ${JSON.stringify(inputMessage)}, timestamp: Date.now()
+    }));
+    const row = c.mainWindow.messages.find(m => m.message === ${JSON.stringify(inputMessage)}).el;
+    const text = row.querySelector('.text');
+    text.scrollIntoView({ block: 'center' });
+    const bounds = text.getBoundingClientRect();
+    const x = Math.round(bounds.left + 5), y = Math.round(bounds.top + bounds.height / 2);
+    return text.contains(document.elementFromPoint(x, y)) ? { x, y } : null;`);
+    if (point) {
+      win.focus();
+      wc.focus();
+      wc.sendInputEvent({ type: 'mouseDown', button: 'right', clickCount: 1, ...point });
+      wc.sendInputEvent({ type: 'mouseUp', button: 'right', clickCount: 1, ...point });
+    }
+    check(
+      'a native Chromium right-click opens Report on the public chat line',
+      !!point &&
+        (await waitFor(
+          () =>
+            R(`const menu = c.menus.get('message-actions');
+        return menu.visible && menu.body.textContent.includes('Report to destiny.gg…');`),
+          3000,
+        )),
+    );
+    const toolbarPoint = await R(`const r = document.querySelector('[data-tool=settings]').getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };`);
+    wc.sendInputEvent({ type: 'mouseMove', ...toolbarPoint });
+    await R(`c.menus.get('message-actions').hide();
+      const line = c.mainWindow.messages.find(m => m.message === ${JSON.stringify(inputMessage)});
+      if (line) c.mainWindow.removeMessage(line);
+      c.mainWindow.scrollBottom();`);
+
     await require('./test-message-report.cjs')(R, check, opened);
 
     // --- emotes & flairs ----------------------------------------------------
@@ -1268,44 +1302,59 @@ module.exports = function selftest(ctx) {
     await require('./test-x-post-consent.cjs')({ R, check });
 
     // Desktop previews still appear on hover and one click opens the link.
-    opened.length = 0;
-    await sim(
-      `MSG ${JSON.stringify({ ...user('PreviewPoster'), timestamp: Date.now(), data: 'https://youtu.be/DGGrPreview' })}`,
-    );
+    const previewId = 'Ctx' + Date.now().toString(36).slice(-8).padStart(8, '0');
+    const previewUrl = 'https://youtu.be/' + previewId;
+    const frame = 'MSG ' + JSON.stringify({ ...user('PreviewPoster'), timestamp: Date.now(), data: previewUrl });
+    const beforePreview = opened.length;
     const retriedPreview = await R(`
-      const link = document.querySelector('[data-username="previewposter"] a.externallink');
       const original = c.api.youtubeOEmbed;
-      const hover = () => link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-      const leave = () => link.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
       let attempts = 0;
-      c.api.youtubeOEmbed = async () => {
+      c.api.youtubeOEmbed = async (id) => {
+        if (id !== ${JSON.stringify(previewId)}) throw new Error('Other video');
         if (++attempts === 1) throw new Error('simulated offline preview');
         return { title: 'Test preview', author_name: 'Test channel', thumbnail_url: '' };
       };
       try {
+        c.source.dispatchRaw(${JSON.stringify(frame)});
+        const link = c.mainWindow.messages.find(m => m.message === ${JSON.stringify(previewUrl)}).el.querySelector('a.externallink');
+        const hover = () => link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        const leave = () => link.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+        const tip = document.querySelector('.link-preview-tip');
+        // Observe the actual render before a later chat scroll can legitimately dismiss the tooltip.
+        const hoverUntilShown = () => new Promise(resolve => {
+          const finish = ok => { observer.disconnect(); clearTimeout(timeout); resolve(ok); };
+          const observer = new MutationObserver(() => {
+            if (!tip.hidden && tip.querySelector('strong')?.textContent === 'Test preview') finish(true);
+          });
+          const timeout = setTimeout(() => finish(false), 1200);
+          observer.observe(tip, { childList: true, attributes: true });
+          hover();
+        });
         hover();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        const hiddenAfterFailure = document.querySelector('.link-preview-tip').hidden;
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const hiddenAfterFailure = tip.hidden;
         leave();
-        hover();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        const recovered = document.querySelector('.link-preview-tip:not([hidden]) strong')?.textContent === 'Test preview';
+        const recovered = await hoverUntilShown();
         leave();
-        hover();
-        return hiddenAfterFailure && recovered && attempts === 2;
+        const cached = await hoverUntilShown();
+        link.click();
+        return { hiddenAfterFailure, recovered, cached, attempts };
       } finally {
         c.api.youtubeOEmbed = original;
       }
     `);
-    check('link previews retry after a network failure and cache the successful preview', retriedPreview);
-    const previewShown = await waitFor(() =>
-      R("return document.querySelector('.link-preview-tip:not([hidden]) strong')?.textContent === 'Test preview'"),
+    check(
+      'link previews retry after a network failure and cache the successful preview',
+      retriedPreview.hiddenAfterFailure && retriedPreview.recovered && retriedPreview.attempts === 2,
+      retriedPreview,
     );
-    await R('document.querySelector(\'[data-username="previewposter"] a.externallink\').click(); return true');
-    await waitFor(() => opened.length > 0, 3000);
+    const clickedOnce = await waitFor(() => opened.slice(beforePreview).includes(previewUrl), 3000);
     check(
       'desktop links preview on hover and open on the first click',
-      previewShown && opened[0] === 'https://youtu.be/DGGrPreview',
+      retriedPreview.cached &&
+        clickedOnce &&
+        opened.slice(beforePreview).filter((url) => url === previewUrl).length === 1,
+      { ...retriedPreview, opened: opened.slice(beforePreview) },
     );
 
     // --- background app: tray, close-to-tray, notifications --------------------
@@ -2057,11 +2106,12 @@ module.exports = function selftest(ctx) {
         const channel = k?.querySelector('a.kick-channel-link');
         const app = document.getElementById('app');
         app.classList.remove('chat-multi-source');
-        const alwaysVisible = !!channel && channel.getClientRects().length > 0;
+        const alwaysVisible = !!channel && channel.getClientRects().length > 0 && vis(channel.querySelector('.source-icon-kick'));
         app.classList.add('chat-multi-source');
         channel?.click();
         const d = [...document.querySelectorAll('.chat-lines .msg-user')].pop();
-        return { alwaysVisible, href:channel?.href, label:channel?.textContent, count: ext.length, source: k?.dataset.source, name: k?.querySelector('.user')?.textContent,
+        return { alwaysVisible, href:channel?.href, label:channel?.textContent, accessibleName:channel?.getAttribute('aria-label'),
+          noreferrer:channel?.relList.contains('noreferrer'), count: ext.length, source: k?.dataset.source, name: k?.querySelector('.user')?.textContent,
           color: k?.querySelector('.user')?.style.color, html: !!k?.querySelector('.text b'),
           text: k?.querySelector('.text')?.textContent, link: !!k?.querySelector('.text a.externallink'),
           kickIcon: vis(k?.querySelector('.source-icon-kick')), dggIcon: vis(d?.querySelector('.source-icon-dgg')),
@@ -2079,19 +2129,44 @@ module.exports = function selftest(ctx) {
           shown.kickIcon &&
           shown.alwaysVisible &&
           shown.href === 'https://kick.com/report-fixture' &&
-          shown.label.includes('Kick/report-fixture') &&
+          shown.label === 'report-fixture' &&
+          shown.accessibleName?.includes('Kick') &&
+          shown.accessibleName?.includes('report-fixture') &&
+          shown.noreferrer &&
           (await waitFor(() => opened.slice(openedBeforeChannel).includes('https://kick.com/report-fixture'), 3000)) &&
           shown.multi,
         shown,
       );
       const beforeKickReport = opened.length;
-      const usedReport = await R(`const link = document.querySelector('.msg-source-kick a.kick-report-link');
-        if (c.authenticated || link?.textContent !== 'Report on Kick' || link.href !== 'https://kick.com/report-fixture' ||
-            !link.relList.contains('noreferrer') || link.closest('.text')) return false;
-        link.click(); return true;`);
+      const usedReport = await R(`const row = c.mainWindow.messages.find(m => m.md5 === 'kick:pu-1').el;
+        const actions = c.menus.get('message-actions'), profile = c.menus.get('user-info');
+        const context = (selector) => row.querySelector(selector).dispatchEvent(new MouseEvent('contextmenu',
+          { bubbles: true, cancelable: true, button: 2, clientX: 45, clientY: 45 }));
+        const choices = () => [...actions.body.querySelectorAll('button')].filter(el => el.getClientRects().length);
+        const noInlineActions = !row.querySelector('button,.kick-report-link') && !/Report|Mute in DGGr/.test(row.textContent);
+        const nativeSourceLink = context('.kick-channel-link') && !actions.visible;
+        context('.user');
+        const sender = actions.visible && !profile.visible && choices().map(el => el.textContent).join() === 'Report on Kick';
+        actions.hide();
+        context('.text');
+        const report = choices().find(el => el.textContent === 'Report on Kick');
+        const body = actions.visible && !profile.visible && choices().length === 1;
+        report?.click();
+        return { guest: !c.authenticated, noInlineActions, nativeSourceLink, sender, body };`);
+      check(
+        'Kick attribution keeps its link menu and the message has no inline Report or Mute',
+        usedReport.nativeSourceLink && usedReport.noInlineActions,
+        usedReport,
+      );
+      check(
+        'right-clicking an unidentified Kick sender or the message offers only Report on Kick',
+        usedReport.sender && usedReport.body,
+        usedReport,
+      );
       check(
         'a guest can open the originating Kick channel to report a message there',
-        usedReport &&
+        usedReport.guest &&
+          usedReport.body &&
           (await waitFor(() => opened.length > beforeKickReport, 3000)) &&
           opened.slice(beforeKickReport).join() === 'https://kick.com/report-fixture',
       );
@@ -2101,10 +2176,7 @@ module.exports = function selftest(ctx) {
         const msg = ${JSON.stringify(kickLine)};
         for (const [i, channel] of [undefined, '../another', 'https://elsewhere.test/redirect'].entries()) {
           const id = 'kick-report-invalid-' + i;
-          c.addExternalMessage({ ...msg, id, channel });
-          const line = c.mainWindow.messages.find(m => m.md5 === 'kick:' + id);
-          if (line?.el?.querySelector('.kick-report-link')) return false;
-          if (line) c.mainWindow.removeMessage(line);
+          if (c.addExternalMessage({ ...msg, id, channel }) || c.mainWindow.messages.some(m => m.md5 === 'kick:' + id)) return false;
         }
         return true;`),
       );
@@ -2112,14 +2184,6 @@ module.exports = function selftest(ctx) {
         'power user: destiny.gg lines get the destiny.gg icon while two chats are on',
         shown.dggIcon && /destiny\.gg\/favicon\.ico/.test(shown.dggBg),
         shown.dggBg,
-      );
-      await R(
-        "document.querySelector('.chat-lines .msg-external .user').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 50, clientY: 50 })); return true",
-      );
-      await wait(200);
-      check(
-        'power user: right-clicking a Kick name opens no destiny.gg user card',
-        !(await R("return c.menus.get('user-info').visible")),
       );
       // Kick emotes: the words Kick marked show Kick's image (from files.kick.com), as their name
       // in text; a marked word with a bad id, or a word that's only text, stays text.

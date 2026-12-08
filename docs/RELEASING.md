@@ -47,7 +47,7 @@ Review the complete document before merging it to `main`. For the first approved
    - Open a whisper conversation; history loads.
    - Change a setting; it matches on the website after a reload.
    - Restart; still logged in.
-   - Mods: the message actions (⋯) and mute/ban on the user card.
+   - Moderators can open Spotlight for a public destiny.gg message and mute/ban on the user card.
 
 ## Microsoft Store
 
