@@ -113,23 +113,23 @@
     }
   },
   "devDependencies": {
-    "@capacitor/android": "8.6.3",
-    "@capacitor/cli": "8.6.3",
-    "@capacitor/core": "8.6.3",
+    "@capacitor/android": "9.2.0",
+    "@capacitor/cli": "9.2.0",
+    "@capacitor/core": "9.2.0",
     "@types/md5": "2.3.6",
     "@types/ws": "8.18.2",
     "dayjs": "1.11.23",
-    "electron": "45.5.0",
+    "electron": "45.7.0",
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "linkifyjs": "4.4.0",
-    "markdown-it": "15.0.3",
+    "markdown-it": "15.1.0",
     "md5": "2.3.0",
-    "prettier": "3.10.1",
+    "prettier": "3.10.3",
     "qrcode-generator": "2.0.4",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
-    "ws": "8.23.1"
+    "ws": "8.23.2"
   },
   "engines": {
     "node": ">=22"
